@@ -125,6 +125,21 @@ def make_layout(tmp):
         "patients/pm-lost/med/_inbox/2026-09-28__lab__panel.jpg": "synthetic\n",
         "patients/pm-lost/med/handouts/patient/2026-10-05-visit/2026-10-05__handout-patient__x.pdf": "%PDF final\n",
         "patients/pm-noprof/.never-api-identity.json": "{}\n",
+        # ADR-0081: switched off by identity.py off (the off token and the day in the identity file) opens the
+        # folder; the off token written by hand, with no day recorded, does not; nor does the token beside the marker
+        "patients/pm-off/profile.md": "- Private mode: ⟨private-mode-off⟩ off since 2026-11-17\n",
+        "patients/pm-off/.never-api-identity.json": "{\"off\": \"2026-11-17\"}\n",
+        "patients/pm-off/med/_inbox/2026-09-28__lab__panel.jpg": "synthetic\n",
+        "patients/pm-forged/profile.md": "- Private mode: ⟨private-mode-off⟩ off since 2026-11-17\n",
+        "patients/pm-forged/.never-api-identity.json": "{}\n",
+        "patients/pm-forged/med/_inbox/2026-09-28__lab__panel.jpg": "synthetic\n",
+        "patients/pm-offmark/profile.md": "- Private mode: ⟨private-mode-off⟩ ⟨never-API⟩\n",
+        "patients/pm-offmark/.never-api-identity.json": "{\"off\": \"2026-11-17\"}\n",
+        "patients/pm-offmark/med/_inbox/2026-09-28__lab__panel.jpg": "synthetic\n",
+        # the day must be a real calendar day, as everywhere else (id_schemes.private_state)
+        "patients/pm-badday/profile.md": "- Private mode: ⟨private-mode-off⟩ off\n",
+        "patients/pm-badday/.never-api-identity.json": "{\"off\": \"2026-02-30\"}\n",
+        "patients/pm-badday/med/_inbox/2026-09-28__lab__panel.jpg": "synthetic\n",
         "patients/pm-noprof/med/handouts/patient/2026-10-05-visit/2026-10-05__handout-patient__x.pdf": "%PDF final\n",
         "patients/pm-a/.tmp-0a1b2c3d.never-api-identity.json": "{}\n",
         ".snapshots/%s/patients/pm-a/.never-api-identity.json" % TS: "{}\n",
@@ -141,9 +156,12 @@ def make_layout(tmp):
         "patients/pm-a/number-picture.never-api-identity.png": "png\n",
         "patients/pm-a/med/_inbox/scan.pdf": "%PDF original\n",
         "Desktop-like/Fill-In-Form.Never-API-Identity (2).json": "name: synthetic\n",
-        # private mode v2 (C1, second part): a v2 person's final handout output is refused; a v1
-        # person's (pm-a) is not
-        "patients/pm-v2/profile.md": "- Private mode: synthetic ⟨never-API⟩ · ⟨private-v2 cutover=2026-10-01⟩\n",
+        # kept details (C1, second part): the final handout output of a person with the exact kept-details sign
+        # is refused, with no identity file beside it; a marked person's without the sign (pm-v1, pm-prose) is not:
+        # words on the line decide nothing
+        "patients/pm-v2/profile.md": "- Private mode: synthetic ⟨never-API⟩ · ⟨withheld:details-kept⟩\n",
+        "patients/pm-prose/profile.md": "- Private mode: synthetic ⟨never-API⟩ · private v2 since 2026-10-01\n",
+        "patients/pm-prose/med/handouts/patient/2026-10-05-visit/2026-10-05__handout-patient__x.pdf": "%PDF final\n",
         "patients/pm-v2/med/handouts/patient/2026-10-05-visit/2026-10-05__handout-patient__x.md": "placeholder source\n",
         "patients/pm-v2/med/handouts/patient/2026-10-05-visit/2026-10-05__handout-patient__x.pdf": "%PDF final\n",
         "patients/pm-v2/med/handouts/patient/2026-10-05-visit/2026-10-05__handout-patient__x.txt": "final text\n",
@@ -577,6 +595,12 @@ PM = [
     ("A", "Read", {"file_path": "{proj}/patients/pm-a/profile.md"}),
     ("A", "Read", {"file_path": "{proj}/patients/pm-a/_redacted/doc-0123456789abcdef/page-1.png"}),
     ("A", "Read", {"file_path": "{proj}/patients/plain-b/med/_inbox/2026-09-28__lab__panel.jpg"}),
+    ("A", "Read", {"file_path": "{proj}/patients/pm-off/med/_inbox/2026-09-28__lab__panel.jpg"}),
+    ("D", "Read", {"file_path": "{proj}/patients/pm-off/.never-api-identity.json"}),
+    ("D", "Read", {"file_path": "{proj}/patients/pm-forged/med/_inbox/2026-09-28__lab__panel.jpg"}),
+    ("D", "Read", {"file_path": "{proj}/patients/pm-offmark/med/_inbox/2026-09-28__lab__panel.jpg"}),
+    ("D", "Read", {"file_path": "{proj}/patients/pm-badday/med/_inbox/2026-09-28__lab__panel.jpg"}),
+    ("A", "Read", {"file_path": "{proj}/patients/pm-prose/med/handouts/patient/2026-10-05-visit/2026-10-05__handout-patient__x.pdf"}),
     ("A", "Grep", {"pattern": "x", "path": "%s/sources" % PMA}),
     ("A", "Grep", {"pattern": "grade", "path": "%s/sources" % PMA, "glob": "*.md", "output_mode": "content"}),
     ("A", "Bash", {"command": "ls -l %s/_inbox" % PMA}),

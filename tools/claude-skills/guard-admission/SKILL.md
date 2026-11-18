@@ -5,8 +5,10 @@ description: Admission test for a new guard, check, hook, gate, refusal, confirm
 
 # Guard admission
 
-A control is admitted only if it passes all five questions. Put the answers in the pull request
-description, one line each, not in an ADR. A "no" on 1 or 2 ends the proposal. A "no" on 3, 4 or 5 means reshape it and ask again.
+A control is admitted only if it passes questions 1 to 5, and question 6 where that question's own
+scope applies. Put the answers in the pull request description, one line each, not in an ADR. A "no" on 1
+or 2 ends the proposal. A "no" on 3, 4 or 5 means reshape it and ask again. Question 6 ends in the
+operator's choice, not in a yes or no.
 
 1. **A concrete harm on a concrete path.** Name the failure and where it happens: data going where it
    must never go (a private-mode identifier to the AI API; record content into a tracked
@@ -28,6 +30,11 @@ description, one line each, not in an ADR. A "no" on 1 or 2 ends the proposal. A
    existing one (search the repository). Every message it prints names one decision the operator can
    take, or fires once and goes quiet. A legitimate case that trips it has one obvious next step
    that is not a workaround.
+6. **A check on a model's output: propose, the operator decides.** Beyond reading exact fields and
+   holding on unusable data, add no check on your own. When you foresee a failure, say in one line
+   each: what fails, how likely and why, the harm, the smallest check, the cost of testing it. The
+   operator picks: cover now, test first, or leave. Hard guards for confidentiality and record
+   integrity stay under questions 1 to 5.
 
 **Meeting an existing control that fails 1 or 2:** say so to the operator in one plain sentence and
 propose the tear-down. Do not route around it on your own.

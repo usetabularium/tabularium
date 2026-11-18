@@ -110,7 +110,8 @@ It also sets `enabledPlugins` to false for the plugins the CLI ships built in. P
 (2.1.280): a fresh config dir no longer means no plugins — init listed `telemetry@builtin`, and an
 authenticated session added `agents-md@builtin`; with both set false init.plugins is `[]`. CLI
 2.1.289 (2026-10-05) added `cc-plugin-plugin-authoring@builtin` — it stopped the first core run at
-the containment probe, before any trial — and it is switched off too. The init check still refuses
+the containment probe, before any trial — and it is switched off too, as is
+`cc-plugin-privacy@builtin`, added by CLI 2.1.326 (2026-11-18). The init check still refuses
 any plugin, so a future built-in stops the run until it is named here.
 
 Stdlib only, system python3. No side effects at import.
@@ -268,7 +269,9 @@ def make_clean_config(run_root):
     Isolation is the point (ADR-0049 element 5): user-level memory may name real projects and real
     patients, so it must not be within reach of an eval session — it would leak into transcripts
     and un-pin the configuration under test. A fresh config dir was measured to remove hooks,
-    plugins, user agents and user skills, and to redirect ``memory_paths.auto`` into the fresh dir.
+    installed plugins, user agents and user skills, and to redirect ``memory_paths.auto`` into the
+    fresh dir. The CLI's built-in plugins still load; trial sessions switch them off through the
+    eval settings, and the login probe, which has no tools, runs with them.
 
     Auth mode at the time of writing (2026-09-02): **undetermined, and deliberately not assumed.**
     The build environment could not authenticate the CLI at all — not with a fresh config dir, not

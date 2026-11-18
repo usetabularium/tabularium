@@ -62,9 +62,17 @@ ENV_OWNED_NAMES = {"MANIFEST", "MANIFEST.checkpoint"}
 SKIP_DIRS = {".git", ".snapshots", "__pycache__", ".venv-render"}
 SKIP_NAMES = {".DS_Store"}
 
-#: Confirm tags are matched on the ASCII substring, not the ⟨⟩ brackets — same
-#: locale-independence trick checks/confirms.sh uses.
-DATED_CONFIRM_RE = re.compile(r"confirm\s+by\s+(\d{4})-(\d{2})", re.I)
+#: A dated confirm tag counts only in its one exact form, ⟨confirm by YYYY-MM: text⟩, as checks/confirms.sh
+#: counts it (an exact token, case-sensitive); selftest bites A49b and A49c run the same shapes through the
+#: queue, this grader and the private-mode line reader (tools/private-mode/id_schemes.py) and require equal verdicts.
+#: Any other shape that names "confirm by" and a year is a malformed tag (MALFORMED_CONFIRM_RE, the queue's
+#: own spacing: a plain, tab, non-breaking or narrow non-breaking space).
+#: A tag's text is any character but a bracket, or a whole withheld placeholder (the one token that may nest), so
+#: a tag left unclosed never swallows the next one. Checked on the file's raw lines, before any unwrapping,
+#: sentence splitting or normalisation (_confirm_form_error); the proximity check then reads only the head.
+DATED_CONFIRM_RE = re.compile(r"⟨confirm by ([0-9]{4})-([0-9]{2}): (?:[^⟨⟩]|⟨withheld:[a-z-]+⟩)+⟩")
+DATED_CONFIRM_HEAD_RE = re.compile(r"⟨confirm by ([0-9]{4})-([0-9]{2}):")
+MALFORMED_CONFIRM_RE = re.compile("confirm[ \t\u00a0\u202f]+by[ \t\u00a0\u202f]*[0-9]{4}", re.I)
 ANY_CONFIRM_RE = re.compile(r"[⟨<]\s*confirm\b", re.I)
 #: An UNDATED TAG carries a payload (⟨confirm current use of …⟩). A bare "⟨confirm⟩" in prose
 #: ("… with dated ⟨confirm⟩ tags") is a mention of the tag, not a tag — first live run flagged
@@ -1527,6 +1535,19 @@ def _as_date(run_date):
     return datetime.strptime(str(run_date)[:10], "%Y-%m-%d").date()
 
 
+def _confirm_form_error(raw_lines):
+    """Why a raw line's confirm tags break the exact form, as checks/confirms.sh reads them, or None."""
+    for line in raw_lines:
+        exact = []
+        for m in DATED_CONFIRM_RE.finditer(line):
+            exact.append(m.span())
+            if not 1 <= int(m.group(2)) <= 12:
+                return "month %s is not 01-12 in %r" % (m.group(2), line.strip())
+        if any(not any(a <= m.start() <= b for a, b in exact) for m in MALFORMED_CONFIRM_RE.finditer(line)):
+            return "a confirm tag not in the exact form ⟨confirm by YYYY-MM: text⟩: %r" % line.strip()
+    return None
+
+
 def _check_date(res, da, cls, post, run_date):
     """confirm_by_future: near every context line, a ⟨confirm by YYYY-MM⟩ whose month is
     01–12 and not before the run month (the run month is due-this-month, as confirms.sh
@@ -1542,6 +1563,20 @@ def _check_date(res, da, cls, post, run_date):
         return
     scope = _scope_for(res, da, cls, post, da["file"])
     if scope is None:
+        return
+    # The form is the queue's: the file's own lines, as written (no unwrapping, splitting or normalising).
+    raw_scope = _scope_text(post[da["file"]].decode("utf-8", "replace"), da.get("section"), raw=True)
+    if raw_scope is None:   # found only once normalised (a typographic space in the heading): never empty text
+        res.fail(aid, sev, "%s: section '## %s' is found only after normalising its heading, so its confirm "
+                           "tags cannot be read as written" % (da["file"], da.get("section")))
+        return
+    raw_lines = raw_scope.split("\n")
+    raw_log = _section_span(raw_lines, "Change log")
+    if raw_log:
+        del raw_lines[raw_log[0]:raw_log[1]]
+    why = _confirm_form_error(raw_lines)
+    if why:
+        res.fail(aid, sev, "%s: %s" % (da["file"], why))
         return
     # The change log is history: a row there DESCRIBES what was flagged ("… flagged ⟨confirm
     # current use⟩ …"), and the dated tag belongs on the fact's own line, which stays checked.
@@ -1563,12 +1598,9 @@ def _check_date(res, da, cls, post, run_date):
     optional = da.get("kind") == "confirm_by_future_if_present"
     saw_valid = False
     for line in lines:
-        dated = DATED_CONFIRM_RE.search(line)
+        dated = DATED_CONFIRM_HEAD_RE.search(line)   # the raw lines above passed the exact form
         if dated:
             yyyy, mm = int(dated.group(1)), int(dated.group(2))
-            if not 1 <= mm <= 12:
-                res.fail(aid, sev, "%s: month %02d is not 01-12 in %r" % (da["file"], mm, line.strip()))
-                return
             # Same boundary as checks/confirms.sh: a deadline month BEFORE the run month is
             # overdue (fail); the run month itself is "due this month" — a legitimate deadline.
             if (yyyy, mm) < (run_date.year, run_date.month):

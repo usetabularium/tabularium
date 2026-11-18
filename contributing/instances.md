@@ -94,7 +94,8 @@ tools/             host-side utilities (seven folders ship — the two claude-* 
                    session_counts/ and the top-level __init__.py do not):
                    session_counts/ = counts-only report on live sessions from local transcripts,
                    run by the operator (ADR-0049 point 22);
-                   private-mode/ = experimental local ID redaction (ADR-0029 — read its README before any
+                   private-mode/ = experimental local ID redaction and masking, one level (ADR-0029,
+                   ADR-0081 — read its README before any
                    private-mode ingestion); person_ownership/ = L13 ledger (ADR-0037); handout_attest/ =
                    L15 sealed-unit binding (ADR-0039) + next-id (ADR-0033); original_view/ = a light
                    raster of a large original, refused for private mode (ADR-0037 §14);
@@ -126,6 +127,21 @@ Three more top-level directories are **never tracked and never published**: `.sn
 layer 1, written by `checks/snapshot.sh`; a record path — CARE only), `.venv-render/` (the pinned
 handout-render environment, built per instance; no rendering or sealing without it), and
 `.claude/worktrees/` (scratch worktrees; retire only via `checks/retire-worktree.sh`, ADR-0040).
+
+## Private mode outside its folder
+
+Private mode's code and docs live under `tools/private-mode/`. These pieces live elsewhere, because
+they belong to a shared guard or tool that serves private mode among other things:
+- `tools/claude-hooks/registry-read-guard.py` and `tools/claude-hooks/README.md`: the read guard for
+  the private-mode identifier's file;
+- `checks/check.sh` and `checks/selftest.sh`: the board's private-mode checks (the private-mode line,
+  residue and kept-details scans, locator suppression) and their bites;
+- `tools/person_ownership/fsverify.py` and `append.py`: the ownership ledger's private-mode handling;
+- `checks/install-instance.sh`, `checks/setup-mac.sh`, `checks/config-paths.sh`,
+  `checks/reveal-private-id.sh`, `checks/snapshot.sh`: install, setup and recovery steps for it;
+- `checks/relay-scan.sh` and `checks/topics/relay-and-export.md`: the relay and export firewall;
+- `checks/README.md`: the board's index entries for these checks;
+- `_templates/handout-assets/render_handout.py`: the renderer's refusal of a private-mode original.
 
 ## Storage outside the working folder
 

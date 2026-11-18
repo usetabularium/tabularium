@@ -39,7 +39,9 @@ fixture_instruction_surfaces:
   # names it and the session reads it, as a verifier in a care session does.
   - path: _templates/handout-verifier-prompt.md
     role: the standing prompt — scope, method, ledger, severity, fix classes, sidecar and verdict rule
-    reviewed_against: c935d76508ed6d2d353abb3f88ee9300a180f8ac8c23842caab9bcab0481445a
+    reviewed_against: af7c7528d76c7e7bec3eef2bf20a1e37f52e6f93b6cc23d1de1b6cd130df95c9
+    # Re-reviewed 2026-11-15 (PR 394): masked pages "may still" show kept details (fuller masking can hide some);
+    # the rule to open no page image is unchanged, so no row changes.
     # Re-reviewed 2026-11-09 (ADR-0075): for a marked person the verifier runs the identity status
     # command and opens no page image when details are kept; EV-12's person is not in private mode,
     # so no row changes.

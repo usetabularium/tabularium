@@ -1,6 +1,6 @@
 # The Polish number — `pl-id`
 
-Read when: the private-mode line of the person you work for names `pl-id`, or has no exact tag,
+Read when: the private-mode line of the person you work for names `pl-id`, or has no number tag,
 before masking or filing for them (`../README.md` → *Which number*). Every rule there still holds;
 this page adds what belongs to this number.
 
@@ -18,8 +18,13 @@ Any run of eleven digits, inside a longer run too. Digits split by spaces or das
 
 ## What page masking does not cover
 
-Masking reads text only: a printed code (barcode, QR) that may hold the number is not masked; cover
-it by hand before scanning (`../README.md` → *Before you scan*).
+A printed code (barcode, QR) that may hold the number is masked when the barcode reader finds it; one only
+the local model sees holds the page; one both miss can stay visible, so cover codes by hand before scanning
+when unsure (`../topics/masking.md`; `../README.md` → *Before you scan*).
+
+At the look-over, point the operator to the two places where a number left visible was missed in
+the look-over test on invented pages: a sticker or label box beside a barcode, and digits standing
+alone beside a diagnosis.
 
 ## When a run is refused for this number
 

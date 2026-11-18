@@ -15,5 +15,7 @@ tools/handout_attest/test_attest.py
 tools/interview_capture/test_interview_capture.py
 tools/original_view/test_view.py
 tools/person_ownership/test_ownership.py
+tools/private-mode/test_fuller_masking.py
 tools/private-mode/test_identity.py
+tools/private-mode/test_real_tools_check.py
 tools/private-mode/test_redact_ids.py

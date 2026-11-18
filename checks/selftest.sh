@@ -23,7 +23,7 @@
 #   symlink guards, inherited git env, the export commit's fixed identity, the hold, the release path (the
 #   tag's refusals, tree and note, the append, no force, and the whole route from a tag to a stranger's green
 #   first care session), the wrapped-brand lane (an accented pair included) and the eval-case classification. Run it before any export and after changing
-#   the export script; CI runs it on every run. The hold is bitten in all three directions: a dry build under
+#   the export script; CI runs it on the events its workflow selects (not on pull requests). The hold is bitten in all three directions: a dry build under
 #   it still runs; a held `--push` with `REMOTE` aborts before any git call; `--push` without `REMOTE` refuses.
 #   The `--push` bites run the fixture's copy of the publisher with the hold present, `REMOTE` a missing path
 #   inside the fixture and network transport off for every git call; each has a negative control (its check
@@ -392,6 +392,23 @@ mk_ownership "$d"
 assert_quiet "$d" L6 "L6 stays quiet on a conforming source name and ignores .DS_Store cruft"
 d="$(l6_fx)"; pm_mark "$d/patients/sztloc/profile.md"; mk_ownership "$d"
 assert_warn "$d" L6 "$LOC_PRIV" "scanner-default-name" "L6 warning withholds a private-mode person's mis-named source"
+# the marker edited away, the identity file still there: private mode stays on (id_schemes.private_state), so the
+# board withholds the name though it reds for the lost marker; switched off with a real day, the name prints
+d="$(l6_fx)"; mk_ownership "$d"; printf '{}\n' > "$d/patients/sztloc/.never-api-identity.json"
+l6_out="$(bash "$CHECK" "$d" 2>&1)"
+printf -- '- Private mode: ⟨private-mode-off⟩ off since 2026-11-17\n' >> "$d/patients/sztloc/profile.md"
+printf '{"off": "2026-11-17"}\n' > "$d/patients/sztloc/.never-api-identity.json"
+l6_off="$(bash "$CHECK" "$d" 2>&1)"; rm -rf "$d"
+# no profile at all beside the identity file: private too, so no roster scan lets a file name print
+d="$(l6_fx)"; mk_ownership "$d"; printf '{}\n' > "$d/patients/sztloc/.never-api-identity.json"
+rm -f "$d/patients/sztloc/profile.md"; l6_noprof="$(bash "$CHECK" "$d" 2>&1)"; rm -rf "$d"
+if grep -q "^WARN \[L6\].*$LOC_PRIV" <<<"$l6_out" && ! grep -qF "scanner-default-name" <<<"$l6_out" \
+   && grep -q "^WARN \[L6\]" <<<"$l6_noprof" && ! grep -qF "scanner-default-name" <<<"$l6_noprof" \
+   && grep -q "^WARN \[L6\].*patients/sztloc/med/sources/scanner-default-name.pdf" <<<"$l6_off"; then
+  echo "BITE  OK  (the board withholds a person's file names while their identity file keeps private mode on, and prints them once switched off)"; pass=$((pass+1))
+else
+  echo "BITE  MISS (board locator by the one on/off rule)"; printf '%s\n--- off:\n%s\n' "$l6_out" "$l6_off" | sed 's/^/      /'; fail=$((fail+1))
+fi
 
 # L7 — the moving-date incident (ADR-0025): a doc that adopts the open-items table but restates a FUTURE
 # date in the live body. Far-future date, so the case is clock-stable. mk_l7ok = the correct shape.
@@ -581,9 +598,15 @@ l10_says "$(tag_fx " ⟨id-scheme ${L10KEY}⟩" '' "$L10TOK")" "$L10_RES" "L10: 
 assert_pass "$(tag_fx " ⟨id-scheme ${L10KEY}⟩" '' 'nothing shaped like a number')" "L10: a named scheme with clean notes stays green"
 l10_says "$(tag_fx ' ⟨id-scheme zz-none⟩' '' 'clean')" "the private-mode number tag in one profile names a scheme the number list does not know" "L10: a tag naming an unknown scheme reds"
 l10_says "$(tag_fx " ⟨id-scheme ${L10KEY}⟩ ⟨id-scheme ${L10KEY}⟩" '' 'clean')" "the private-mode number tag appears more than once" "L10: a repeated tag reds"
-l10_says "$(tag_fx " ⟨id scheme ${L10KEY}⟩" '' 'clean')" "the private-mode number tag is malformed" "L10: a mistyped tag on the marker line reds"
-l10_says "$(tag_fx " ⟨id – scheme ${L10KEY}⟩" '' 'clean')" "the private-mode number tag is malformed" "L10: a tag joined by a spaced dash reds"
-l10_says "$(tag_fx " ⟨id-sceme ${L10KEY}⟩" '' 'clean')" "the private-mode number tag is malformed" "L10: a key of the list outside the exact tag reds"
+L10_BR="the private-mode line in one profile holds a ⟨…⟩ token that is not a known tag in its exact form"
+l10_says "$(tag_fx " ⟨id scheme ${L10KEY}⟩" '' 'clean')" "$L10_BR" "L10: a mistyped tag on the marker line reds (an unknown head)"
+l10_says "$(tag_fx " ⟨id – scheme ${L10KEY}⟩" '' 'clean')" "$L10_BR" "L10: a tag joined by a spaced dash reds"
+l10_says "$(tag_fx " ⟨id-sceme ${L10KEY}⟩" '' 'clean')" "$L10_BR" "L10: a misspelt tag reds, never read as no tag"
+l10_says "$(tag_fx " ⟨id-scheme ${L10KEY}:x⟩" '' 'clean')" "the private-mode number tag is malformed" "L10: the number tag's head in another form reds as malformed"
+l10_says "$(tag_fx " ⟨id-scheme ${L10KEY}⟩ ⟨maskng:fuller⟩" '' 'clean')" "$L10_BR" "L10: a misspelt fuller-masking tag reds"
+assert_warn "$(tag_fx " ⟨id-scheme ${L10KEY}⟩ ⟨masking:fuller⟩ ⟨masking:fuller⟩" '' 'clean')" L10 "the retired fuller-masking tag" "" "L10: a leftover fuller-masking tag only warns (ADR-0081: one level)"
+l10_says "$(tag_fx " ⟨id-scheme ${L10KEY}⟩ ⟨private-mode-of⟩" '' 'clean')" "$L10_BR" "L10: a damaged off token beside the marker reds"
+assert_pass "$(tag_fx " ⟨id-scheme ${L10KEY}⟩ ⟨masking:fuller⟩ ⟨confirm by 2026-12: the card⟩ — id scheme in words" '' 'clean')" "L10: known tags in their exact form, and words outside brackets, stay green"
 id_fx(){ # $1 = line after the marker line in an Identity section, $2 = note -> dir
   local d p; d="$(mk)"; p="$d/patients/sztpm/profile.md"; valid_profile "$p"
   printf -- '\n## Identity & basics\n- Private mode (synthetic): the designated identifier is ⟨never-API⟩\n%s\n' "$1" >> "$p"
@@ -594,7 +617,7 @@ l10_says "$(id_fx "  ⟨id-scheme ${L10KEY}⟩" 'clean')" "the private-mode numb
 assert_pass "$(tag_fx ' ⟨id-scheme unlisted⟩ — synthetic country' '' "$L10TOK")" "L10: a number not on the list (the key unlisted) is searched with no shape"
 l10_says "$(tag_fx " ⟨id-scheme ${L10KEY},unlisted⟩" '' "$L10TOK")" "$L10_RES" "L10: beside the key unlisted, a listed scheme is still searched"
 l10_says "$(tag_fx ' — number not on the list (synthetic country)' '' "$L10TOK")" "$L10_RES" "L10: the words \"number not on the list\" never narrow the search (ADR-0077)"
-l10_says "$(tag_fx ' — number not on the list; ⟨id-' "scheme ${L10KEY}⟩" "$L10TOK")" "$L10_RES" "L10: a tag cut over two lines beside those words still searches every row"
+l10_says "$(tag_fx ' — number not on the list; ⟨id-' "scheme ${L10KEY}⟩" "$L10TOK")" "the private-mode line in one profile holds a ⟨…⟩ token that is not a known tag in its exact form, or a bracket that does not close" "L10: a tag cut over two lines leaves a bracket open and reds (ADR-0079)"
 # The shipped second row (the US number, separated forms only; 987-65-432N is never a person's number):
 # its tag reds it, a Polish tag narrows the search away from it, and no tag searches it too (ADR-0077)
 L10US='987-65-4321'
@@ -786,9 +809,9 @@ done
 d="$(mk)"; p="$d/patients/sztcare/profile.md"; valid_profile "$p"
 printf -- '- Private mode (synthetic): the designated identifier is ⟨never-API⟩\n- Name / role: Synthia Testperson\n' >> "$p"
 IDT="$ROOT/tools/private-mode/identity.py"; f="$d/patients/sztcare/fill-in-form.never-api-identity.json"
-seen="$(python3 "$IDT" --root "$d" form sztcare --keep patient_names,dob --no-open 2>&1)"; rc1=$?
+seen="$(python3 "$IDT" --root "$d" form sztcare --no-open 2>&1)"; rc1=$?
 sed -e 's|^name: .*|name: Synthia / Testperson|' -e 's|^date of birth: .*|date of birth: 23.02.1901|' \
-    -e 's|^date of birth again: .*|date of birth again: 23.02.1901|' "$f" > "$d/filled.tmp" && cat "$d/filled.tmp" > "$f"; rm -f "$d/filled.tmp"
+    "$f" > "$d/filled.tmp" && cat "$d/filled.tmp" > "$f"; rm -f "$d/filled.tmp"
 seen="$seen
 $(python3 "$IDT" --root "$d" take-form sztcare 2>&1)"; rc2=$?
 seen="$seen
@@ -947,7 +970,11 @@ assert_confirms "$d" 1 "A45 a stray NUL byte does not hide the file's tags" "OVE
 # A49 — MALFORMED, exit 1, file:line named; prose, the undated tag and the templates' YYYY-MM placeholders
 # are not tags
 for c in "month 13|⟨confirm by 2999-13: x⟩" "short month|⟨confirm by 2999-1: x⟩" \
-         "non-breaking space|⟨confirm"$'\xc2\xa0'"by 2999-12: x⟩"; do
+         "non-breaking space|⟨confirm"$'\xc2\xa0'"by 2999-12: x⟩" \
+         "capital letter|⟨Confirm by 2999-12: x⟩" "capitals|⟨CONFIRM BY 2999-12: x⟩" \
+         "day after the month|⟨confirm by 2999-12-31: x⟩" "no colon and text|⟨confirm by 2999-12 x⟩" \
+         "no text|⟨confirm by 2999-12⟩" "no opening bracket|confirm by 2999-12: x⟩" \
+         "no closing bracket|⟨confirm by 2999-12: x"; do
   d="$(conf_fx)"; printf '# Profile — t\n%s\n' "${c#*|}" > "$d/$CONF_P"
   assert_confirms "$d" 1 "A49 a tag with a ${c%%|*} is MALFORMED" "MALFORMED $CONF_P:2"
 done
@@ -956,10 +983,109 @@ assert_confirms "$d" 1 "A49 an open-items row dated month 13 is MALFORMED" "MALF
 d="$(conf_fx)"
 printf '# Profile — t\nAsk the clinic to confirm by phone; they confirm by 10 June.\n%s\n%s\n' \
   '⟨confirm current use of example drug⟩ ⟨confirm by YYYY-MM: placeholder⟩' \
-  '⟨confirm by 2999-12: x⟩ ⟨confirm by 2999-12-31: y⟩' > "$d/$CONF_P"
+  '⟨confirm by 2999-12: x⟩ ⟨confirm by 2999-11: y⟩' > "$d/$CONF_P"
 assert_confirms "$d" 0 "A49 twin: prose, the undated tag and a placeholder are not tags; well-formed ones are" "2 future, 0 malformed"
 d="$(conf_fx)"; cp "$ROOT/_templates/profile.md" "$d/$CONF_P"; cp "$ROOT/_templates/medications.md" "$d/patients/sztconf/medications.md"
 assert_confirms "$d" 0 "A49 twin: a person scaffolded from the templates queues nothing" "0 malformed — 2 file(s) scanned"
+d="$(conf_fx)"; printf '# Profile — t\n%s\n%s\n' '⟨confirm by 2999-12: ask the GP — the patient’s own list⟩' \
+  '⟨confirm by 2999-11: ask ⟨withheld:other-name⟩ for the letter⟩' > "$d/$CONF_P"
+assert_confirms "$d" 0 "A49 twin: an em dash, a curly apostrophe or a placeholder in a tag's text is still one tag" "2 future, 0 malformed"
+d="$(conf_fx)"; printf '# Profile — t\n%s\n' '⟨confirm by 2999-12: reconcile medicines; ⟨confirm by 2000-01: obtain the test⟩' > "$d/$CONF_P"
+assert_confirms "$d" 1 "A49 a tag left unclosed is MALFORMED and never hides the overdue tag after it" "OVERDUE  2000-01  $CONF_P:2"
+d="$(conf_fx)"; printf '# Profile — t\n%s\n' '⟨confirm by 2999-12: reconcile medicines; ⟨confirm by 2000-01: obtain the test⟩' > "$d/$CONF_P"
+assert_confirms "$d" 1 "A49 twin: ... and the unclosed one is reported" "MALFORMED $CONF_P:2"
+# A49d — the grader's date check reads the form on the file's raw lines, before it splits sentences or
+# normalises spaces: a tag whose text has several sentences passes, a non-breaking space in the fixed part fails
+gd="$(cd "$ROOT" && python3 -c '
+from datetime import date
+from evals.harness.grader import GradeResult, _check_date
+da = {"id": "D1", "kind": "confirm_by_future", "file": "p.md", "context_regex": "Medication"}
+for text in ("Medication use unverified ⟨confirm by 2999-12: Ask the GP. Obtain the discharge list⟩",
+             "Medication use unverified ⟨confirm by"+chr(0xa0)+"2999-12: obtain the list⟩",
+             "Medication use unverified ⟨confirm by 2999-12:"+chr(0xa0)+"obtain the list⟩",
+             "Medication use unverified ⟨confirm by 2999-12: reconcile; ⟨confirm by 2999-11: obtain it⟩"):
+    r = GradeResult(); _check_date(r, da, "core", {"p.md": ("# P\n" + text + "\n").encode()}, date(2026, 11, 16))
+    print(r.verdict)
+da = dict(da, section="Current status")
+r = GradeResult()
+_check_date(r, da, "core", {"p.md": ("# P\n## Current"+chr(0xa0)+"status\nMedication use unverified ⟨confirm by 2026-13: obtain the list⟩\n").encode()}, date(2026, 11, 16))
+print(r.verdict)
+' 2>&1 | tr '\n' ' ')"
+if [ "$gd" = "pass fail fail fail fail " ]; then echo "CONF  OK  (A49d the grader's date check reads the raw form: several sentences pass; a non-breaking space in the fixed part, an unclosed tag, or a section found only once normalised fails)"; pass=$((pass+1))
+else echo "CONF  FAIL (A49d the grader's date check): expected 'pass fail fail fail fail', got '$gd'"; fail=$((fail+1)); fi
+# A49b — the eval grader reads the same exact form as the queue (evals/harness/grader.py, DATED_CONFIRM_RE and
+# MALFORMED_CONFIRM_RE): every shape above, one per line, gets the same verdict from both
+d="$(conf_fx)"
+{ printf '# Profile — t\n'
+  printf '%s\n' '⟨confirm by 2999-13: x⟩' '⟨confirm by 2999-1: x⟩' '⟨confirm'$'\xc2\xa0''by 2999-12: x⟩' \
+    '⟨confirm'$'\xe2\x80\xaf''by 2999-12: x⟩' '⟨confirm'$'\t''by 2999-12: x⟩' '⟨confirm'$'\xe2\x80\x89''by 2999-12: x⟩' '⟨Confirm by 2999-12: x⟩' \
+    '⟨CONFIRM BY 2999-12: x⟩' '⟨confirm by 2999-12-31: x⟩' '⟨confirm by 2999-12 x⟩' '⟨confirm by 2999-12⟩' \
+    'confirm by 2999-12: x⟩' '⟨confirm by 2999-12: x' '⟨confirm by20291: x⟩' 'reconfirm by 2999-12: x⟩' \
+    'Ask the clinic to confirm by phone; they confirm by 10 June.' '⟨confirm current use of example drug⟩' \
+    '⟨confirm by YYYY-MM: placeholder⟩' '⟨confirm by 2999-12: x⟩ ⟨confirm by 2999-11: y⟩' \
+    '⟨confirm by 2999-12: ask the GP — the patient’s own list⟩' '⟨confirm by 2999-11: ask ⟨withheld:other-name⟩ again⟩' \
+    '⟨confirm by 2999-12: x⟩ and confirm by 2999-10 later' \
+    '⟨confirm by 2999-12: reconcile medicines; ⟨confirm by 2999-10: obtain the test⟩' \
+    '⟨confirm by 2999-12: Ask the GP. Obtain the discharge list⟩' '⟨confirm by'$'\xc2\xa0''2999-12: x⟩' \
+    '⟨confirm by 2999-12:'$'\xc2\xa0''x⟩' '⟨confirm by 2999-12: x'$'\xc2\xa0''y⟩' '⟨confirm by 2999-12: ask ⟨foo⟩ again⟩' \
+    '⟨confirm by 2999-12: a ⟨withheld:other-name⟩'
+} > "$d/$CONF_P"
+q="$(bash "$CONFIRMS" "$d" 2>&1 | sed -nE 's/^(future|due|OVERDUE) +([0-9]{4}-[0-9]{2})  [^:]*:([0-9]+)$/\3 \2/p; s/^MALFORMED [^:]*:([0-9]+) .*/\1 M/p' | sort)"
+g="$(cd "$ROOT" && python3 -c '
+import sys
+from evals.harness.grader import DATED_CONFIRM_RE as E, MALFORMED_CONFIRM_RE as L, _confirm_form_error
+for n, line in enumerate(open(sys.argv[1], encoding="utf-8").read().split("\n"), 1):
+    spans, out = [], []
+    for m in E.finditer(line):
+        spans.append(m.span()); out.append("%s-%s" % m.groups() if 1 <= int(m.group(2)) <= 12 else "M")
+    out += ["M" for m in L.finditer(line) if not any(a <= m.start() <= b for a, b in spans)]
+    if ("M" in out) != (_confirm_form_error([line]) is not None):
+        out.append("the date check disagrees")
+    for v in out: print(n, v)
+' "$d/$CONF_P" 2>&1 | sort)"
+if [ -n "$q" ] && [ "$q" = "$g" ]; then echo "CONF  OK  (A49b the eval grader and the queue give every shape the same verdict)"; pass=$((pass+1))
+else echo "CONF  FAIL (A49b the eval grader and the queue differ on a shape)"; diff <(echo "$q") <(echo "$g") | sed 's/^/      /'; fail=$((fail+1)); fi
+chmod -R u+rwX "$d" 2>/dev/null; rm -rf "$d"
+# A49c — the private-mode line reader (tools/private-mode/id_schemes.py, BRACKET_FORMS['confirm']) takes the same
+# exact form: every bracketed tag shape, one per line, gets the same verdict from the queue, the grader and the
+# reader. Only lines holding bracketed tags alone: the reader reads nothing outside brackets and refuses its whole
+# line where the queue still reads a later tag, so prose and a second tag after an unclosed one are left to A49b.
+d="$(conf_fx)"
+{ printf '# Profile — t\n'
+  printf '%s\n' '⟨confirm by 2999-12: x⟩' '⟨confirm by 2999-13: x⟩' '⟨confirm by 2999-00: x⟩' '⟨confirm by 2999-1: x⟩' \
+    '⟨confirm'$'\xc2\xa0''by 2999-12: x⟩' '⟨confirm'$'\t''by 2999-12: x⟩' '⟨Confirm by 2999-12: x⟩' \
+    '⟨CONFIRM BY 2999-12: x⟩' '⟨confirm by 2999-12-31: x⟩' '⟨confirm by 2999-12 x⟩' '⟨confirm by 2999-12⟩' \
+    '⟨confirm by 2999-12:x⟩' '⟨confirm by 2999-12: ⟩' '⟨confirm by 2999-12:  x⟩' '⟨confirm by 2999-12: x' \
+    '⟨confirm by20291: x⟩' '⟨confirm by 2999-12: x⟩ ⟨confirm by 2999-11: y⟩' \
+    '⟨confirm by 2999-12: ask the GP — the patient’s own list⟩' '⟨confirm by 2999-11: ask ⟨withheld:other-name⟩ again⟩' \
+    '⟨confirm by 2999-12: ask ⟨foo⟩ again⟩' '⟨confirm by 2999-12: a ⟨withheld:other-name⟩' \
+    '⟨confirm by 2999-12: Ask the GP. Obtain the discharge list⟩' '⟨confirm by'$'\xc2\xa0''2999-12: x⟩' \
+    '⟨confirm by 2999-12:'$'\xc2\xa0''x⟩' '⟨confirm by 2999-12: x'$'\xc2\xa0''y⟩'
+} > "$d/$CONF_P"
+q="$(bash "$CONFIRMS" "$d" 2>&1 | sed -nE 's/^(future|due|OVERDUE) +([0-9]{4}-[0-9]{2})  [^:]*:([0-9]+)$/\3 \2/p; s/^MALFORMED [^:]*:([0-9]+) .*/\1 M/p' | sort)"
+gr="$(cd "$ROOT" && python3 -c '
+import re, sys
+sys.path.insert(0, "tools/private-mode")
+from evals.harness.grader import DATED_CONFIRM_RE as E, MALFORMED_CONFIRM_RE as L
+import id_schemes as I
+g, r = [], []
+for n, line in enumerate(open(sys.argv[1], encoding="utf-8").read().split("\n"), 1):
+    if not line.startswith("⟨"):
+        continue
+    spans = []
+    for m in E.finditer(line):
+        spans.append(m.span()); g.append("%d %s" % (n, "%s-%s" % m.groups() if 1 <= int(m.group(2)) <= 12 else "M"))
+    g += ["%d M" % n for m in L.finditer(line) if not any(a <= m.start() <= b for a, b in spans)]
+    try:
+        r += ["%d %s" % (n, re.match("⟨confirm by ([0-9]{4}-[0-9]{2})", t).group(1)) for t in I.marker_tokens(line, n)]
+    except I.SchemeError:
+        r.append("%d M" % n)
+print("\n".join(sorted(g))); print("--"); print("\n".join(sorted(r)))
+' "$d/$CONF_P" 2>&1)"
+g="${gr%%$'\n'--*}"; r="${gr#*--$'\n'}"
+if [ -n "$q" ] && [ "$q" = "$g" ] && [ "$q" = "$r" ]; then echo "CONF  OK  (A49c the queue, the eval grader and the private-mode line reader give every bracketed tag the same verdict)"; pass=$((pass+1))
+else echo "CONF  FAIL (A49c the queue, the grader and the line reader differ on a bracketed tag)"; { echo "queue / grader:"; diff <(echo "$q") <(echo "$g"); echo "queue / reader:"; diff <(echo "$q") <(echo "$r"); } | sed 's/^/      /'; fail=$((fail+1)); fi
+chmod -R u+rwX "$d" 2>/dev/null; rm -rf "$d"
 # A50 — analysis notes at any depth (drafts included) are scanned; a sealed handout is not (immutable: an
 # overdue tag there has no fix); a private-mode person's note name is withheld
 d="$(conf_fx)"; printf '# Profile — t\n' > "$d/$CONF_P"; mkdir -p "$d/patients/sztconf/med/analysis/notes"
@@ -2480,6 +2606,8 @@ else
       imagemagick) printf '#!/bin/sh\nexit 0\n' > '$b/bin/magick'; chmod +x '$b/bin/magick' ;;
       tesseract) printf '#!/bin/sh\nprintf \"List:\\\\neng\\\\nosd\\\\n\"; [ -e %s/pack-in ] && printf \"pol\\\\ndeu\\\\n\"; exit 0\n' '$b' > '$b/bin/tesseract'; chmod +x '$b/bin/tesseract' ;;
       tesseract-lang) touch '$b/pack-in' ;;
+      zbar) printf '#!/bin/sh\nexit 0\n' > '$b/bin/zbarimg'; chmod +x '$b/bin/zbarimg' ;;
+      ollama) printf '#!/bin/sh\necho \"\$*\" >> %s/ollama-args; exit 0\n' '$b' > '$b/bin/ollama'; chmod +x '$b/bin/ollama' ;;
     esac; done; exit 0"; }
 
   b="$(sm_box Darwin 0)"; sm_run "$b" private-mode pol
@@ -2489,14 +2617,40 @@ else
   rm -rf "$b"
 
   b="$(sm_box Darwin 0)"; sm_pm "$b"; sm_run "$b" private-mode deu
-  if [ "$rc" -eq 0 ] && [ "$(sed -n 1p "$b/brew-args" 2>/dev/null)" = "poppler tesseract imagemagick" ] && [ "$(sed -n 2p "$b/brew-args" 2>/dev/null)" = "tesseract-lang" ] \
+  if [ "$rc" -eq 0 ] && [ "$(sed -n 1p "$b/brew-args" 2>/dev/null)" = "poppler tesseract imagemagick zbar ollama" ] && [ "$(sed -n 2p "$b/brew-args" 2>/dev/null)" = "tesseract-lang" ] \
      && grep -qxF 'ok      text recognition (deu)' <<<"$out" && grep -qxF 'ok      text recognition (eng)' <<<"$out" \
      && grep -qxF 'private mode setup: complete' <<<"$out" && grep -qxF "setup: private mode's tools complete" <<<"$out"; then
-    sm_ok "private mode installs what is missing plus the language pack, and ends on the read-only check's word"
+    sm_ok "private mode installs what is missing, masking's barcode reader and Ollama included (ADR-0081), plus the language pack, and ends on the read-only check's word"
   else sm_miss "private mode install (rc=$rc; brew: $(tr '\n' '|' < "$b/brew-args" 2>/dev/null))" "$out"; fi
   : > "$b/brew-args"; sm_run "$b" private-mode deu
   if [ "$rc" -eq 0 ] && [ ! -s "$b/brew-args" ]; then sm_ok "a second private mode run installs nothing"
   else sm_miss "private mode second run (rc=$rc)" "$out"; fi
+  rm -rf "$b"
+
+  # masking's model: with neither measured model on this Mac, the second is pulled by its exact tag, never the plain
+  # one; with one of them (masking's own manifest check says HAVE), nothing is pulled
+  b="$(sm_box Darwin 0)"; sm_pm "$b"; sm_stub "$b/bin/curl" "exit 0"; sm_stub "$b/bin/ollama" "echo \"\$*\" >> '$b/ollama-args'; exit 0"
+  sm_stub "$b/bin/python3" "if [ \"\$1\" = - ]; then echo NONE; else echo 3.9.6; fi"
+  sm_run "$b" private-mode deu; rc1=$rc; pulled="$(cat "$b/ollama-args" 2>/dev/null)"
+  : > "$b/ollama-args"; sm_stub "$b/bin/python3" "if [ \"\$1\" = - ]; then echo 'HAVE qwen3.5:9b'; else echo 3.9.6; fi"
+  sm_run "$b" private-mode deu
+  if [ "$rc1" -eq 0 ] && [ "$pulled" = "pull qwen3.5:9b-q4_K_M" ] && [ "$rc" -eq 0 ] && [ ! -s "$b/ollama-args" ]; then
+    sm_ok "private mode pulls masking's model by its exact tag, and only when this Mac has neither measured model"
+  else sm_miss "masking's model pull (rc=$rc1, $rc; pulled: $pulled)" "$out"; fi
+  # the q4_K_M tag present with other weights: pulling it again would fetch the same weights, so nothing is pulled
+  mkdir -p "$b/home/.ollama/models/manifests/registry.ollama.ai/library/qwen3.5"; echo moved > "$b/home/.ollama/models/manifests/registry.ollama.ai/library/qwen3.5/9b-q4_K_M"
+  : > "$b/ollama-args"; sm_stub "$b/bin/python3" "if [ \"\$1\" = - ]; then echo NONE; else echo 3.9.6; fi"
+  sm_run "$b" private-mode deu
+  if [ ! -s "$b/ollama-args" ] && grep -qxF "note: this Mac has weights under qwen3.5:9b-q4_K_M that private mode was not measured with; pulling again does not change them; private mode cannot mask on this Mac until a measured model is installed" <<<"$out"; then
+    sm_ok "private mode does not re-pull a tag whose weights are not the measured ones, and says why"
+  else sm_miss "masking's model, moved weights (rc=$rc; ollama: $(cat "$b/ollama-args" 2>/dev/null))" "$out"; fi
+  # masking's own model check cannot run (no answer): nothing is pulled, and the step says so
+  rm -f "$b/home/.ollama/models/manifests/registry.ollama.ai/library/qwen3.5/9b-q4_K_M"; echo a > "$b/home/.ollama/models/manifests/registry.ollama.ai/library/qwen3.5/9b"
+  : > "$b/ollama-args"; sm_stub "$b/bin/python3" "if [ \"\$1\" = - ]; then echo 'Traceback' >&2; exit 1; else echo 3.9.6; fi"
+  sm_run "$b" private-mode deu
+  if [ ! -s "$b/ollama-args" ] && grep -qxF "note: masking's own model check could not run, so no model was fetched — bash tools/private-mode/check-setup.sh says what is missing" <<<"$out"; then
+    sm_ok "a masking model check that cannot run pulls nothing and says so"
+  else sm_miss "masking's model, check failed (rc=$rc; ollama: $(cat "$b/ollama-args" 2>/dev/null))" "$out"; fi
   rm -rf "$b"
 
   # English chosen, and the number list's language still needed: the pack comes anyway, because the check says so
@@ -2507,6 +2661,60 @@ else
   : > "$b/brew-args"; sm_run "$b" private-mode eng
   if [ "$rc" -eq 0 ] && [ ! -s "$b/brew-args" ]; then sm_ok "with the check content, English needs no language pack"
   else sm_miss "English, nothing needed (rc=$rc)" "$out"; fi
+  rm -rf "$b"
+
+  # masking's tools come out only once no person here has private mode on (ADR-0081)
+  b="$(sm_box Darwin 0)"; sm_pm "$b"; mkdir -p "$b/root/patients/pa"
+  # the one on/off rule answers for each person folder (id_schemes.py --state); only its reader runs real Python
+  cp "$ROOT/tools/private-mode/id_schemes.py" "$b/root/tools/private-mode/id_schemes.py"
+  sm_stub "$b/bin/python3" "case \"\$1\" in */id_schemes.py) exec '$b/bin/python3-real' \"\$@\" ;; esac; echo 3.9.6"
+  printf -- '- Private mode: national ID ⟨never-API⟩\n' > "$b/root/patients/pa/profile.md"
+  sm_run "$b" private-mode-remove; rc1=$rc; out1="$out"
+  printf -- '- Private mode: ⟨private-mode-off⟩ off since 2026-11-17\n' > "$b/root/patients/pa/profile.md"
+  : > "$b/brew-args"; sm_run "$b" private-mode-remove
+  if [ "$rc1" -eq 0 ] && grep -qxF "kept: private mode's tools (another person on this install has private mode on)" <<<"$out1" \
+     && [ "$rc" -eq 0 ] && grep -q "^removed: zbar, .*Ollama's login service (stopped; Ollama itself stays)$" <<<"$out" \
+     && grep -qF "kept: text recognition (the intake uses it); the local model (not on this Mac)" <<<"$out"; then
+    sm_ok "private-mode-remove keeps the tools while anyone has private mode on, and after says per tool what it removed or kept"
+  else sm_miss "private-mode-remove (rc=$rc1, $rc)" "$out1 / $out"; fi
+  # the one on/off rule (id_schemes.private_state): the marker edited away while the identity file stands keeps
+  # the tools, and so does a folder with the identity file and no profile, and an answer that cannot be had;
+  # switched off with a real day recorded, they come out
+  printf -- '- Private mode — none\n' > "$b/root/patients/pa/profile.md"
+  printf '{}\n' > "$b/root/patients/pa/.never-api-identity.json"
+  : > "$b/brew-args"; sm_run "$b" private-mode-remove; rc1=$rc; out1="$out"
+  mkdir -p "$b/root/patients/pb"; printf '{}\n' > "$b/root/patients/pb/.never-api-identity.json"
+  printf -- '- Private mode: ⟨private-mode-off⟩ off since 2026-11-17\n' > "$b/root/patients/pa/profile.md"
+  printf '{"off": "2026-11-17"}\n' > "$b/root/patients/pa/.never-api-identity.json"
+  sm_run "$b" private-mode-remove; rc3=$rc; out3="$out"; rm -rf "$b/root/patients/pb"
+  mv "$b/root/tools/private-mode/id_schemes.py" "$b/id_schemes.py"
+  sm_run "$b" private-mode-remove; rc4=$rc; out4="$out"; mv "$b/id_schemes.py" "$b/root/tools/private-mode/id_schemes.py"
+  printf -- '- Private mode: ⟨private-mode-off⟩ off since 2026-11-17\n' > "$b/root/patients/pa/profile.md"
+  printf '{"off": "2026-02-30"}\n' > "$b/root/patients/pa/.never-api-identity.json"
+  sm_run "$b" private-mode-remove; rc2=$rc; out2="$out"
+  printf '{"off": "2026-11-17"}\n' > "$b/root/patients/pa/.never-api-identity.json"
+  sm_run "$b" private-mode-remove
+  if grep -qxF "kept: private mode's tools (another person on this install has private mode on)" <<<"$out1" \
+     && grep -qxF "kept: private mode's tools (another person on this install has private mode on)" <<<"$out2" \
+     && grep -qxF "kept: private mode's tools (another person on this install has private mode on)" <<<"$out3" \
+     && grep -qxF "kept: private mode's tools (another person on this install has private mode on)" <<<"$out4" \
+     && [ "$rc" -eq 0 ] && grep -q "^removed: zbar, " <<<"$out"; then
+    sm_ok "private-mode-remove keeps the tools while the identity file stands without a recorded switch-off (a real day)"
+  else sm_miss "private-mode-remove by the one rule (rc=$rc1, $rc2, $rc3, $rc4, $rc)" "$out1 / $out2 / $out3 / $out4 / $out"; fi
+  # a removal that fails is named, and the step fails
+  mkdir -p "$b/home/.ollama/models/manifests/registry.ollama.ai/library/qwen3.5"; echo x > "$b/home/.ollama/models/manifests/registry.ollama.ai/library/qwen3.5/9b"
+  sm_run "$b" private-mode-remove
+  if [ "$rc" -eq 1 ] && grep -qF "the local model qwen3.5:9b (Ollama could not remove it" <<<"$out" && grep -qF "partly removed" <<<"$out"; then
+    sm_ok "private-mode-remove names a removal that failed and exits 1"
+  else sm_miss "private-mode-remove failing (rc=$rc)" "$out"; fi
+  # both measured models on this Mac: each is removed by its own tag
+  echo y > "$b/home/.ollama/models/manifests/registry.ollama.ai/library/qwen3.5/9b-q4_K_M"
+  sm_stub "$b/bin/ollama" "echo \"\$*\" >> '$b/ollama-args'; exit 0"; sm_run "$b" private-mode-remove
+  if grep -q "^removed: the local model qwen3.5:9b, the local model qwen3.5:9b-q4_K_M, " <<<"$out" \
+     && grep -qxF "note: the measured qwen3.5:9b cannot be downloaded again in this form; setup would then install the q4_K_M build, whose US figures are weaker" <<<"$out" \
+     && [ "$(tr '\n' '|' < "$b/ollama-args" 2>/dev/null)" = "rm qwen3.5:9b|rm qwen3.5:9b-q4_K_M|" ]; then
+    sm_ok "private-mode-remove warns that the measured model cannot be fetched again, then removes each model by its tag"
+  else sm_miss "private-mode-remove, two models (rc=$rc; ollama: $(tr '\n' '|' < "$b/ollama-args" 2>/dev/null))" "$out"; fi
   rm -rf "$b"
 
   # a check that stays unhappy after the install fails the step
@@ -2587,10 +2795,10 @@ fi
 # tools/private-mode/check-setup.sh — private mode's first-time setup check. Each case runs it with PATH reduced to
 # a stub directory (uname and the tools as stubs, grep and awk linked in), so it sees exactly the machine the case
 # describes. Test: a Mac with a too-old Python, tesseract without English, no ImageMagick and no Homebrew
-# — each named with its install command, Homebrew first, exit 1; an Ollama holding other weights is reported,
-# never required, and so is another row's missing language. Control: a Linux machine with every tool needed now
-# and none of local masking's — macOS only said, no install command, complete, exit 0, and --summary prints that
-# one line. Extra: a placeholder python3 that fails and a missing osd, with --summary's failing line; a Linux
+# — each named with its install command, Homebrew first, exit 1; an Ollama holding other weights and a missing
+# zbar are named too (ADR-0081: masking's tools are private mode's own); another row's missing language is
+# reported, never required. Control: a Linux machine with every tool private mode needs — macOS only said, no
+# install command, complete, exit 0, and --summary prints that one line. Extra: a placeholder python3 that fails and a missing osd, with --summary's failing line; a Linux
 # machine missing tools names them without install commands, exit 1.
 PMS_SRC="$ROOT/tools/private-mode/check-setup.sh"
 if [ ! -f "$PMS_SRC" ]; then
@@ -2607,16 +2815,18 @@ else
     pms_stub "$b/tesseract" "printf 'List of available languages (n):\\n$3\\n'"
     printf '%s\n' "$b"; }
   pb="$(pms_dir Darwin 3.8.10 'osd')"
-  pms_stub "$pb/ollama" "printf 'NAME ID SIZE MODIFIED\\nqwen3.5:9b 0123456789ab 6.6GB yesterday\\n'"
-  out="$(PATH="$pb" "$BASH" "$PMS_SRC" 2>&1)"; rc=$?
+  pms_stub "$pb/ollama" "exit 0"; ln -s "$(command -v shasum)" "$pb/shasum"
+  mkdir -p "$pb/home/.ollama/models/manifests/registry.ollama.ai/library/qwen3.5"; echo other > "$pb/home/.ollama/models/manifests/registry.ollama.ai/library/qwen3.5/9b"
+  out="$(HOME="$pb/home" PATH="$pb" "$BASH" "$PMS_SRC" 2>&1)"; rc=$?
   if [ "$rc" -eq 1 ] \
      && [ "$(sed -n 2p <<<"$out")" = "  MISSING  Homebrew, which the brew commands below need — install it first: https://brew.sh" ] \
      && grep -qxF "  MISSING  Python 3.9 or newer (this one is 3.8.10) — install: brew install python" <<<"$out" \
      && grep -qxF "  MISSING  tesseract's language data (eng) — install: brew reinstall tesseract" <<<"$out" \
-     && grep -qxF "  absent   tesseract's language data (pol), needed for a person whose number row or documents are in that language — install: brew install tesseract-lang" <<<"$out" \
+     && grep -qxF "  MISSING  tesseract's language data (pol) (masking reads in it on every page) — install: brew install tesseract-lang" <<<"$out" \
      && grep -qxF "  MISSING  ImageMagick — install: brew install imagemagick" <<<"$out" \
-     && grep -qF "qwen3.5:9b model, but not the weights the masking benchmark tested" <<<"$out" \
-     && [ "$(tail -n 1 <<<"$out")" = "private mode setup: incomplete — missing Python 3.9 or newer, tesseract's language data (eng), ImageMagick (install commands above)" ]; then
+     && grep -qxF "  MISSING  the weights masking was measured with (this Mac has other weights under qwen3.5:9b; masking refuses to run with them; about 6.6 GB) — install: ollama pull qwen3.5:9b-q4_K_M" <<<"$out" \
+     && grep -qxF "  MISSING  zbar — install: brew install zbar" <<<"$out" \
+     && [ "$(tail -n 1 <<<"$out")" = "private mode setup: incomplete — missing Python 3.9 or newer, tesseract's language data (eng), tesseract's language data (pol), ImageMagick, the weights masking was measured with, zbar (install commands above)" ]; then
     echo "BITE  OK  (private-mode setup check: a missing or too-old tool is named with its install command, exit 1)"; pass=$((pass+1))
   else
     echo "BITE  MISS (private-mode setup check, missing tools — rc=$rc)"; echo "$out" | sed 's/^/      /'; fail=$((fail+1))
@@ -2627,26 +2837,37 @@ else
   pb="$(pms_dir Darwin 3.9.6 'eng\npol')"
   pms_stub "$pb/python3" "echo 'xcrun: error: invalid active developer path' >&2; exit 1"
   pms_stub "$pb/magick" "exit 0"
-  out="$(PATH="$pb" "$BASH" "$PMS_SRC" 2>&1)"; rc=$?
-  sum="$(PATH="$pb" "$BASH" "$PMS_SRC" --summary 2>&1)"; src=$?
+  out="$(HOME="$pb/home" PATH="$pb" "$BASH" "$PMS_SRC" 2>&1)"; rc=$?
+  sum="$(HOME="$pb/home" PATH="$pb" "$BASH" "$PMS_SRC" --summary 2>&1)"; src=$?
   if [ "$rc" -eq 1 ] && [ "$src" -eq 1 ] \
      && grep -qxF "  MISSING  Python 3.9 or newer (python3 is on PATH but does not run; on a Mac, Apple's command line tools are missing) — install: xcode-select --install" <<<"$out" \
      && grep -qxF "  MISSING  tesseract's orientation data (osd) — install: brew reinstall tesseract" <<<"$out" \
-     && [ "$sum" = "private mode setup: incomplete — missing Python 3.9 or newer, tesseract's orientation data (osd). Every instance needs Python, the rest only a person in private mode; install commands: bash tools/private-mode/check-setup.sh (tools/private-mode/topics/setup.md)" ]; then
+     && grep -qxF "  MISSING  Ollama and its model (about 6.6 GB) — install: brew install ollama; then: ollama pull qwen3.5:9b-q4_K_M" <<<"$out" \
+     && [ "$sum" = "private mode setup: incomplete — missing Python 3.9 or newer, tesseract's orientation data (osd), Ollama and its model, zbar. Every instance needs Python, the rest only a person in private mode; install commands: bash tools/private-mode/check-setup.sh (tools/private-mode/topics/setup.md)" ]; then
     echo "BITE  OK  (private-mode setup check: a python3 that does not run and missing osd are caught, and --summary exits 1 naming Python as every instance's)"; pass=$((pass+1))
   else
     echo "BITE  MISS (private-mode setup check, placeholder Python — rc=$rc, summary rc=$src: $sum)"; echo "$out" | sed 's/^/      /'; fail=$((fail+1))
   fi
   rm -rf "$pb"
-  pb="$(pms_dir Linux 3.9.6 'eng\nosd\npol')"
+  # masking's tools as stubs: Ollama with a manifest standing for the measured weights, zbar, and a python3 that
+  # answers the Pillow probe with the measured version
+  pms_masking(){ # $1 = stub directory
+    pms_stub "$1/ollama" "exit 0"; pms_stub "$1/zbarimg" "exit 0"; ln -s "$(command -v shasum)" "$1/shasum"
+    mkdir -p "$1/home/.ollama/models/manifests/registry.ollama.ai/library/qwen3.5"
+    echo measured > "$1/home/.ollama/models/manifests/registry.ollama.ai/library/qwen3.5/9b"
+    pms_stub "$1/python3" "if [ \"\$1\" = - ]; then echo PILLOW 12.3.0 12.3.0 PYOK pip install; else echo 3.10.4; fi"; }
+  pms_qwen="$(printf 'measured\n' | shasum -a 256)"; pms_qwen="${pms_qwen%% *}"
+  pms_q4="$(printf 'q4\n' | shasum -a 256)"; pms_q4="${pms_q4%% *}"
+  pb="$(pms_dir Linux 3.10.4 'eng\nosd\npol')"; pms_masking "$pb"
   pms_stub "$pb/convert" "exit 0"; pms_stub "$pb/identify" "exit 0"
-  out="$(PATH="$pb" "$BASH" "$PMS_SRC" 2>&1)"; rc=$?
-  sum="$(PATH="$pb" "$BASH" "$PMS_SRC" --summary 2>&1)"; src=$?
-  pms_done="private mode setup: complete (local masking's tools are not needed in this release)"
+  out="$(HOME="$pb/home" PMS_TEST_QWEN="$pms_qwen" PATH="$pb" "$BASH" "$PMS_SRC" 2>&1)"; rc=$?
+  sum="$(HOME="$pb/home" PMS_TEST_QWEN="$pms_qwen" PATH="$pb" "$BASH" "$PMS_SRC" --summary 2>&1)"; src=$?
+  pms_done="private mode setup: complete"
   pms_mac="  NOTE     Tabularium supports macOS only; this system (Linux) gets no install commands"
   if [ "$rc" -eq 0 ] && ! grep -qF 'MISSING' <<<"$out" && [ "$(tail -n 1 <<<"$out")" = "$pms_done" ] \
      && [ "$(sed -n 2p <<<"$out")" = "$pms_mac" ] \
-     && grep -qxF "  absent   zbar" <<<"$out" && grep -qxF "  absent   Ollama" <<<"$out" \
+     && grep -qxF "  ok       zbar (zbarimg)" <<<"$out" && grep -qxF "  ok       the qwen3.5:9b model, the weights masking was measured with" <<<"$out" \
+     && grep -qxF "  ok       Pillow 12.3.0 (Python imaging), the version masking was measured with" <<<"$out" \
      && grep -qxF "  ok       tesseract's language data (pol)" <<<"$out" \
      && ! grep -qiE 'apt-get|brew|install:' <<<"$out" \
      && [ "$src" -eq 0 ] && [ "$sum" = "$pms_done" ]; then
@@ -2655,10 +2876,43 @@ else
     echo "BITE  MISS (private-mode setup check, complete Linux machine — rc=$rc, summary rc=$src)"; echo "$out" | sed 's/^/      /'; fail=$((fail+1))
   fi
   rm -rf "$pb"
+  # the second measured model: accepted alone, and when the first tag holds other weights; neither on this Mac names
+  # the second by its exact tag
+  pb="$(pms_dir Darwin 3.10.4 'eng\nosd\npol')"; pms_masking "$pb"; pms_stub "$pb/magick" "exit 0"; pms_stub "$pb/brew" "exit 0"
+  q="$pb/home/.ollama/models/manifests/registry.ollama.ai/library/qwen3.5"
+  rm -f "$q/9b"; echo q4 > "$q/9b-q4_K_M"
+  o1="$(HOME="$pb/home" PMS_TEST_QWEN="$pms_qwen" PMS_TEST_QWEN_Q4="$pms_q4" PATH="$pb" "$BASH" "$PMS_SRC" 2>&1)"; r1=$?
+  echo other > "$q/9b"
+  o2="$(HOME="$pb/home" PMS_TEST_QWEN="$pms_qwen" PMS_TEST_QWEN_Q4="$pms_q4" PATH="$pb" "$BASH" "$PMS_SRC" 2>&1)"; r2=$?
+  echo moved > "$q/9b-q4_K_M"
+  o4="$(HOME="$pb/home" PMS_TEST_QWEN="$pms_qwen" PMS_TEST_QWEN_Q4="$pms_q4" PATH="$pb" "$BASH" "$PMS_SRC" 2>&1)"; r4=$?
+  rm -f "$q/9b" "$q/9b-q4_K_M"
+  o3="$(HOME="$pb/home" PMS_TEST_QWEN="$pms_qwen" PMS_TEST_QWEN_Q4="$pms_q4" PATH="$pb" "$BASH" "$PMS_SRC" 2>&1)"; r3=$?
+  pms_q4ok="  ok       the qwen3.5:9b-q4_K_M model, the weights masking was measured with"
+  if [ "$r1" -eq 0 ] && grep -qxF "$pms_q4ok" <<<"$o1" && [ "$r2" -eq 0 ] && grep -qxF "$pms_q4ok" <<<"$o2" \
+     && [ "$r3" -eq 1 ] && grep -qxF "  MISSING  the qwen3.5:9b-q4_K_M model (about 6.6 GB) — install: ollama pull qwen3.5:9b-q4_K_M" <<<"$o3" \
+     && [ "$r4" -eq 1 ] && grep -qxF "  MISSING  the weights masking was measured with (this Mac has weights under qwen3.5:9b and qwen3.5:9b-q4_K_M that private mode was not measured with; pulling again does not change them; private mode cannot mask on this Mac until a measured model is installed)" <<<"$o4" \
+     && ! grep -qF "ollama pull" <<<"$o4"; then
+    echo "BITE  OK  (private-mode setup check: the q4_K_M build is accepted alone or beside other weights, named by its exact tag when neither model is here, and never offered again over moved weights)"; pass=$((pass+1))
+  else
+    echo "BITE  MISS (private-mode setup check, second model — rc=$r1, $r2, $r3, $r4)"; printf '%s\n---\n%s\n---\n%s\n---\n%s\n' "$o1" "$o2" "$o3" "$o4" | sed 's/^/      /'; fail=$((fail+1))
+  fi
+  rm -rf "$pb"
+  # Ollama missing while a model is already in its store: install Ollama only, never offer a pull
+  pb="$(pms_dir Darwin 3.10.4 'eng\nosd\npol')"; pms_stub "$pb/magick" "exit 0"; pms_stub "$pb/brew" "exit 0"; pms_stub "$pb/zbarimg" "exit 0"
+  mkdir -p "$pb/home/.ollama/models/manifests/registry.ollama.ai/library/qwen3.5"; echo a > "$pb/home/.ollama/models/manifests/registry.ollama.ai/library/qwen3.5/9b"
+  out="$(HOME="$pb/home" PATH="$pb" "$BASH" "$PMS_SRC" 2>&1)"; rc=$?
+  if [ "$rc" -eq 1 ] && grep -qxF "  MISSING  Ollama (a model is already in Ollama's store; run this check again once Ollama is installed) — install: brew install ollama" <<<"$out" \
+     && ! grep -qF "ollama pull" <<<"$out"; then
+    echo "BITE  OK  (private-mode setup check: Ollama missing with a model already in its store names Ollama only, no pull)"; pass=$((pass+1))
+  else
+    echo "BITE  MISS (private-mode setup check, Ollama missing over a stored model — rc=$rc)"; echo "$out" | sed 's/^/      /'; fail=$((fail+1))
+  fi
+  rm -rf "$pb"
   # off macOS a missing tool is still named, without an install command, and still exits 1
-  pb="$(pms_dir Linux 3.9.6 'eng\nosd\npol')"; rm -f "$pb/pdftoppm"
-  out="$(PATH="$pb" "$BASH" "$PMS_SRC" 2>&1)"; rc=$?
-  sum="$(PATH="$pb" "$BASH" "$PMS_SRC" --summary 2>&1)"; src=$?
+  pb="$(pms_dir Linux 3.10.4 'eng\nosd\npol')"; pms_masking "$pb"; rm -f "$pb/pdftoppm"
+  out="$(HOME="$pb/home" PMS_TEST_QWEN="$pms_qwen" PATH="$pb" "$BASH" "$PMS_SRC" 2>&1)"; rc=$?
+  sum="$(HOME="$pb/home" PMS_TEST_QWEN="$pms_qwen" PATH="$pb" "$BASH" "$PMS_SRC" --summary 2>&1)"; src=$?
   if [ "$rc" -eq 1 ] && [ "$src" -eq 1 ] && [ "$(sed -n 2p <<<"$out")" = "$pms_mac" ] \
      && grep -qxF "  MISSING  poppler" <<<"$out" && grep -qxF "  MISSING  ImageMagick" <<<"$out" \
      && ! grep -qiE 'apt-get|brew|install:' <<<"$out" \

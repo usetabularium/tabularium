@@ -59,6 +59,15 @@ import approve_redaction as A
 import verify_approved as V
 
 PREFIX = '010203'   # from synthetic DOB 1901-02-03
+
+
+class _Client:
+    """What fuller_masking.preflight returns, for the tests: a client and the model tag it chose."""
+    def __init__(self, model='qwen3.5:9b-q4_K_M'):
+        self.model = model
+
+
+CLIENT = _Client()
 LABEL = 'IDNR'
 SYN_RUN = '20260101T000000Z-0000abcd'  # a syntactically-valid synthetic run id (RUN_ID_RE)
 
@@ -526,7 +535,7 @@ def _write_tsv(path, words):
         f.write('\n'.join(lines) + '\n')
 
 
-ALL_LANGS = ('eng', 'osd', 'pol', 'ces', 'slk', 'fra')   # every language the tool's schemes name
+ALL_LANGS = ('eng', 'osd', 'pol', 'xaa', 'xab', 'xbb')   # every language the tool's schemes and the fixture rows name
 
 
 def _langs_installed(test, langs=ALL_LANGS):
@@ -674,6 +683,81 @@ class PipelineOrchestrationTests(unittest.TestCase):
     def _manifest(self):
         with open(os.path.join(self._only_doc(), 'manifest.json')) as f:
             return json.load(f)
+
+    # ---- fuller masking's hook (fuller_masking.py): after the number's verify loop it only adds ----
+    def _fuller_run(self, page, words=None):
+        router = ToolRouter()
+        router.set('pdftoppm', _default_pdftoppm(n_pages=1))
+        router.set('tesseract', _default_tesseract(words=words or _clean_page_words()))
+        router.set('identify', _default_identify())
+        router.set('convert', _default_convert())
+        calls = []
+
+        class Step:
+            @staticmethod
+            def page(work_png, words, W, H, known, label, client, tmpdir=None, model=None, us=False):
+                calls.append(dict(words=len(words), known=known, client=client, tmpdir=tmpdir, us=us,
+                                  model=model))
+                return page()
+        out = self._run(router, fuller=Step, fuller_known={'first': 'X'}, fuller_client=CLIENT,
+                        masking_model=CLIENT.model)
+        return out, calls
+
+    def test_fuller_masking_adds_masks_and_holds(self):
+        (results, run_id, code, run_result), calls = self._fuller_run(lambda: ([[10, 10, 50, 30]], ['OWNER_MISMATCH']))
+        self.assertEqual(len(calls), 1)
+        self.assertEqual((calls[0]['known'], calls[0]['client'], calls[0]['model']),
+                         ({'first': 'X'}, CLIENT, 'qwen3.5:9b-q4_K_M'))
+        self.assertTrue(calls[0]['tmpdir'].startswith(self.work), 'temporary page copies stay in --work')
+        self.assertEqual((run_result, code), ('HOLD', R.EXIT_HOLD))
+        man = self._manifest()
+        pg = man['pages'][0]
+        self.assertEqual(pg['flags'], ['OWNER_MISMATCH'])
+        self.assertIn('personal-detail', pg['reasons'])
+        self.assertEqual(pg['n_masked'], 1)
+        self.assertEqual(R.validate_document_manifest(man, self._only_doc()), [], 'new flags and reason are vocabulary')
+
+    def _seeded(self):
+        """A page today's masking already masks (the number) and holds (the mocked re-read still shows it)."""
+        return _clean_page_words() + [W('01020312340', 400, 1200, line=('90', '1', '1'))]
+
+    def test_fuller_masking_keeps_todays_masks_and_holds(self):
+        router = ToolRouter()
+        router.set('pdftoppm', _default_pdftoppm(n_pages=1))
+        router.set('tesseract', _default_tesseract(words=self._seeded()))
+        router.set('identify', _default_identify())
+        router.set('convert', _default_convert())
+        self._run(router)
+        before = self._manifest()['pages'][0]
+        self.assertTrue(before['n_masked'] >= 1 and before['flags'], 'the seed: a mask and a hold today')
+        self.assertIn('id-prefix', before['reasons'])
+        for add, flags in (([], []), ([[10, 10, 50, 30]], ['OWNER_MISMATCH'])):
+            with self.subTest(add=add):
+                self._fuller_run(lambda: (add, flags), words=self._seeded())
+                after = self._manifest()['pages'][0]
+                self.assertTrue(set(before['flags']) <= set(after['flags']), 'no hold of today is lost')
+                self.assertTrue(set(before['reasons']) <= set(after['reasons']), 'no mask reason of today is lost')
+                self.assertEqual(after['n_masked'], before['n_masked'] + len(add))
+                self.assertEqual(set(after['flags']) - set(before['flags']), set(flags))
+                self.assertEqual(after['converged'], before['converged'])
+
+    def test_fuller_masking_with_nothing_to_add_leaves_the_page_as_it_was(self):
+        (results, run_id, code, run_result), _ = self._fuller_run(lambda: ([], []))
+        self.assertEqual((run_result, code), ('CLEAN', R.EXIT_OK_AWAITING_OPERATOR))
+        pg = self._manifest()['pages'][0]
+        self.assertEqual((pg['flags'], pg['reasons'], pg['n_masked']), ([], [], 0))
+
+    def test_fuller_masking_failure_fails_the_page_closed(self):
+        def boom():
+            raise RuntimeError('the step broke')
+        (results, run_id, code, run_result), _ = self._fuller_run(boom)
+        self.assertEqual(code, R.EXIT_PROCESS_ERROR)
+        self.assertFalse(os.path.exists(os.path.join(self._only_doc(), 'page-01.png')), 'no raster for a failed page')
+
+    def test_fuller_flags_are_hold_flags(self):
+        import fuller_masking as F
+        self.assertTrue(F.FLAGS <= R.HOLD_FLAGS)
+        self.assertTrue(set(F.FLAG_OF.values()) <= R.HOLD_FLAGS)
 
     def test_clean_run_no_identifier(self):
         router = ToolRouter()
@@ -1894,6 +1978,23 @@ class ManifestSchemaTests(unittest.TestCase):
         d, man = self._valid(); man['surprise'] = 1
         self.assertTrue(any('unknown top-level field' in e for e in self._errs(man, d)))
 
+    def test_the_masking_model_is_one_of_the_two_measured(self):
+        for model in R.MASKING_MODELS:
+            d, man = self._valid(label=model.replace(':', '-')); man['masking_model'] = model
+            man['notes'] = man['notes'] + ['FULLER_MASKING']
+            self.assertFalse(any('masking model' in e for e in self._errs(man, d)), model)
+        for bad in ('qwen3.5:latest', '', {}, None):
+            d, man = self._valid(label='bad-model-%d' % len(str(bad))); man['masking_model'] = bad
+            self.assertTrue(any('malformed masking model' in e for e in self._errs(man, d)), bad)
+
+    def test_the_masking_note_and_the_model_come_together(self):
+        d, man = self._valid(label='note-no-model'); man['notes'] = man['notes'] + ['FULLER_MASKING']
+        self.assertTrue(any('masking model missing' in e for e in self._errs(man, d)), 'note without model')
+        d, man = self._valid(label='model-no-note'); man['masking_model'] = R.MASKING_MODELS[0]
+        self.assertTrue(any('masking model missing' in e for e in self._errs(man, d)), 'model without note')
+        d, man = self._valid(label='neither')
+        self.assertFalse(any('masking model' in e for e in self._errs(man, d)), 'a number-only manifest names none')
+
     def test_extra_page_field_rejected(self):
         d, man = self._valid(); man['pages'][0]['surprise'] = 1
         self.assertTrue(any('unknown field' in e for e in self._errs(man, d)))
@@ -3024,9 +3125,8 @@ class SchemeChoiceTests(unittest.TestCase):
 
 
 # ---------------------------------------------------------------------------
-# The token schemes (us-ssn, cz-sk-rc, fr-nir). Every number below is generated or a never-issued
-# value: 987-65-432N is the range SSA keeps for advertising; the others are built here from invented
-# dates and endings, with their check computed by this file (not by the code under test).
+# The token scheme (us-ssn). Every number below is a never-issued value: 987-65-432N is the range SSA
+# keeps for advertising.
 # ---------------------------------------------------------------------------
 SSN = '987-65-4321'
 SSN_BARE = '987654321'
@@ -3041,33 +3141,12 @@ def row(*texts, top=500, left=100, conf=95, line=('1', '1', '1'), gap=15):
     return out
 
 
-def tdetect(words, scheme, dob=None, rules=R.DEFAULT_RULES, label_boxes=None, signals=None, label_token=None):
+def tdetect(words, scheme, dob=None, rules=R.DEFAULT_RULES, label_boxes=None, label_token=None):
     prefix = R._pl_id_prefix(dob) if dob and 'pl-id' in scheme.split(',') else (PREFIX if 'pl-id' in scheme else None)
     return R.detect(words, 2000, 2000, prefix, rules=rules, label_token=label_token, scheme=scheme,
-                    label_boxes=label_boxes, dob=dob, signals=signals)
+                    label_boxes=label_boxes, dob=dob)
 
 
-def cz(head, divisible=True, tail='123'):
-    """A ten-digit Czech/Slovak number on `head` (YYMMDD), divisible by 11 or not."""
-    for n in range(int(tail), int(tail) + 20):
-        for d in '0123456789':
-            s = head + '%03d' % n + d
-            if (int(s) % 11 == 0) == divisible:
-                return s
-    raise AssertionError('no ending found')
-
-
-CZ_SLASH = cz('900102')[:6] + '/' + cz('900102')[6:]   # an invented date, written with its slash
-
-
-def nir(body):
-    """A 15-character French number: the 13 + their key, Corsica's 2A/2B counted as 19/18."""
-    n = int(body[:5] + {'2A': '19', '2B': '18'}.get(body[5:7], body[5:7]) + body[7:])
-    return body + '%02d' % (97 - n % 97)
-
-
-FR_BODY = '1900199999123'          # man, born 1990-01, abroad (99), invented country and order
-FR_CORSICA = '285072A004123'       # woman, born 1985-07, Corse-du-Sud
 FILLER = [W(f'w{i}', 100, 900 + 40 * i, line=(str(i + 10), '1', '1')) for i in range(5)]   # lines far below
 
 
@@ -3092,7 +3171,8 @@ def _token_router(plain, dark=(), langs=ALL_LANGS):
 class TokenSchemeUSTests(unittest.TestCase):
     def test_separated_print_forms(self):
         for words in ([W(SSN, 100, 500, width=220)], row('987', '65', '4321'), row('987-', '65-4321'),
-                      row('987', '-', '65', '-', '4321'), row('SSN:' + SSN)):
+                      row('987', '-', '65', '-', '4321'), row('SSN:' + SSN),
+                      row(*SSN)):                                       # one character per box
             h, _, _ = tdetect(words, 'us-ssn')
             self.assertIn('id-shape', reasons(h), [w['text'] for w in words])
 
@@ -3152,7 +3232,7 @@ class TokenSchemeUSTests(unittest.TestCase):
             self.assertIn('id-last-four', reasons(h), [w['text'] for w in words])
         for words in (row('XXX-XX-ABCD'), row('XXX-XX-43lI')):
             self.assertNotIn('id-last-four', reasons(tdetect(words, 'us-ssn')[0]), [w['text'] for w in words])
-        self.assertFalse(tdetect(row('XXX-XX-4321'), 'cz-sk-rc')[0], 'a US form only for a US run')
+        self.assertFalse(tdetect(row('XXX-XX-4321'), 'pl-id')[0], 'a US form only for a US run')
 
     def test_four_digits_after_an_ssn_label_mask_as_any_number_beside_it(self):
         h, lab, lnc = tdetect(row('SSN', '4321'), 'us-ssn')
@@ -3162,12 +3242,11 @@ class TokenSchemeUSTests(unittest.TestCase):
 
     def test_a_label_or_sign_glued_on_without_a_colon(self):
         for t, scheme in (('SSN' + SSN, 'us-ssn'), ('SS#' + SSN, 'us-ssn'), ('#' + SSN, 'us-ssn'),
-                          ('No.' + SSN, 'us-ssn'), ('RČ' + CZ_SLASH, 'cz-sk-rc'), ('n°' + CZ_SLASH, 'cz-sk-rc'),
-                          ('NIR' + nir(FR_BODY), 'fr-nir')):
+                          ('No.' + SSN, 'us-ssn'), ('n°' + SSN, 'us-ssn')):
             self.assertIn('id-shape', reasons(tdetect(row(t), scheme)[0]), t)
 
     def test_a_separator_binds_only_towards_a_number(self):
-        for words, scheme in ((row('Name', '—', SSN), 'us-ssn'), (row('Pacient', '-', CZ_SLASH), 'cz-sk-rc'),
+        for words, scheme in ((row('Name', '—', SSN), 'us-ssn'), (row('Name', '-', SSN), 'us-ssn'),
                               (row(SSN + '/'), 'us-ssn'), (row('"' + SSN + '"'), 'us-ssn'), (row('*' + SSN), 'us-ssn'),
                               (row('Tel', '-', SSN), 'us-ssn'), (row(SSN, '-', 'Name'), 'us-ssn')):
             self.assertIn('id-shape', reasons(tdetect(words, scheme)[0]), [w['text'] for w in words])
@@ -3185,13 +3264,6 @@ class TokenSchemeUSTests(unittest.TestCase):
         h, lab, lnc = tdetect(row('Social', 'Security', 'Administration') + FILLER, 'us-ssn')
         self.assertTrue(lab)
         self.assertFalse(lnc)
-
-    def test_the_abbreviated_french_label_is_strong(self):
-        for first in ('N°', 'Nº', 'No'):
-            h, lab, lnc = tdetect(row(first, 'de', 'sécurité', 'sociale', ':', 'voir', 'carte') + FILLER, 'fr-nir')
-            self.assertTrue(lab and lnc, first)
-        h, lab, _ = tdetect(row('régime', 'de', 'sécurité', 'sociale') + FILLER, 'fr-nir')
-        self.assertFalse(lab, 'the words alone are not the label')
 
     def test_short_labels_are_whole_words_in_capitals(self):
         for words in (row('Tin', 'box', '12345'), row('patients', '12345'), row('TINCTURE', '12345'),
@@ -3213,187 +3285,39 @@ class TokenSchemeUSTests(unittest.TestCase):
         h, _, lnc = tdetect(row('Social', 'Security', 'STATISTICS'), 'us-ssn')
         self.assertFalse(h)
 
-
-class TokenSchemeCzSkTests(unittest.TestCase):
-    DOB = '1990-01-02'
-
-    def test_slash_forms_mask_without_divisibility(self):
-        n = cz('900102', divisible=False)
-        for words in (row(n[:6] + '/' + n[6:]), row(n[:6], '/', n[6:]), row(n[:6] + '/', n[6:]),
-                      row(n[:6], '/' + n[6:]), row('RČ:' + n[:6] + '/' + n[6:]), row('900102/123')):
-            h, _, _ = tdetect(words, 'cz-sk-rc')
-            self.assertIn('id-shape', reasons(h), [w['text'] for w in words])
-
-    def test_bare_ten_needs_divisibility_and_a_month(self):
-        self.assertEqual(reasons(tdetect(row(cz('900102')), 'cz-sk-rc')[0]), ['id-shape'])
-        self.assertEqual(reasons(tdetect(row(cz('900102')[:6], cz('900102')[6:]), 'cz-sk-rc')[0]), ['id-shape'])
-        self.assertFalse(tdetect(row(cz('900102', divisible=False)), 'cz-sk-rc')[0], 'near-miss checksum')
-        self.assertFalse(tdetect(row(cz('901302')), 'cz-sk-rc')[0], 'month 13 is not a month')
-        for head in ('905102', '902102', '907102', '900142', '900152'):      # women, RČ+, EČP, insured
-            self.assertEqual(reasons(tdetect(row(cz(head)), 'cz-sk-rc')[0]), ['id-shape'], head)
-
-    def test_bare_nine_masks_as_bare(self):
-        self.assertEqual(reasons(tdetect(row('450102123'), 'cz-sk-rc')[0]), ['id-shape-bare'])
-        self.assertEqual(reasons(tdetect(row('450145123'), 'cz-sk-rc')[0]), ['id-shape-bare'])  # day +40
-        for t in ('450102000', '451302123', '450135123', '450100123'):    # ending 000, month 13, day 35, day 0
-            self.assertFalse(tdetect(row(t), 'cz-sk-rc')[0], t)
-
-    def test_remainder_ten_and_a_slashed_ending_000(self):
-        self.assertEqual(int('700101005') % 11, 10)                    # issued with the check digit 0
-        self.assertEqual(reasons(tdetect(row('7001010050'), 'cz-sk-rc')[0]), ['id-shape'])
-        self.assertFalse(tdetect(row('7001010051'), 'cz-sk-rc')[0])
-        self.assertEqual(reasons(tdetect(row('535101/000'), 'cz-sk-rc')[0]), ['id-shape'])
-
-    def test_the_dob_prefix_set(self):
-        heads = R._cz_sk_prefixes(self.DOB)
-        self.assertEqual(len(heads), 12)
-        self.assertIn('907152', heads)
-        for head in heads:
-            for n in (cz(head, divisible=False), head + '123'):
-                h, _, _ = tdetect(row(n), 'cz-sk-rc', dob=self.DOB)
-                self.assertEqual(reasons(h), ['id-prefix'], n)
-        # without the DOB, the same not-divisible ten digits do not mask: shape alone
-        self.assertFalse(tdetect(row(cz('900102', divisible=False)), 'cz-sk-rc')[0])
-        # with another person's DOB, the prefix does not help
-        self.assertFalse(tdetect(row(cz('900102', divisible=False)), 'cz-sk-rc', dob='1991-05-06')[0])
-
-    def test_confusables(self):
-        self.assertEqual(reasons(tdetect(row('9OO1O2/1234'), 'cz-sk-rc')[0]), ['id-shape-fuzzy'])
-        self.assertEqual(reasons(tdetect(row('9OO1O2/1234'), 'cz-sk-rc', dob=self.DOB)[0]), ['id-prefix-fuzzy'])
-
-    def test_decoys(self):
-        digest = hashlib.sha256(b'synthetic').hexdigest()
-        for words in (row('603', '123', '456'), row('+420', '603', '123', '456'), row('110', '00'),
-                      row('1.', '2.', '1990'), row('02.01.1990'), row('č.j.', '1234/2024'), row('123456/2024'),
-                      row('Glukóza', '5.4', 'mmol/l'), row(digest), row('12345678901234'),
-                      row('900102/12345'), row('4501021234567')):
-            self.assertFalse(tdetect(words, 'cz-sk-rc')[0], [w['text'] for w in words])
-
-    def test_labels(self):
-        for words in (row('Rodné', 'číslo:'), row('rodne', 'cislo'), row('RODNÉ', 'ČÍSLO')):
-            h, lab, lnc = tdetect(words + FILLER, 'cz-sk-rc')
-            self.assertTrue(lab and lnc, [w['text'] for w in words])
-        h, lab, lnc = tdetect(row('RČ') + FILLER, 'cz-sk-rc')
+    def test_a_printed_date_stays_visible_beside_a_label(self):
+        h, lab, _ = tdetect(row('SSN', 'DOB', '01/15/1990') + FILLER, 'us-ssn')
         self.assertTrue(lab)
-        self.assertFalse(lnc, 'a weak label only masks')
-        self.assertFalse(tdetect(row('Rč', '12345') + FILLER, 'cz-sk-rc')[1])
-        h, lab, lnc = tdetect(row('Rodné', 'číslo:', '4501', '02', '123'), 'cz-sk-rc')
-        self.assertFalse(lnc)
+        self.assertFalse(h, 'the DOB stays visible')
+
+    def test_a_faint_label_still_masks_the_number_beside_it(self):
+        h, lab, lnc = tdetect([W('SSN', 100, 500, width=60, conf=20)] + row('4321', left=180) + FILLER, 'us-ssn')
         self.assertIn('id-label-proximity', reasons(h))
+        self.assertTrue(lab)
+        self.assertFalse(lnc)
 
-
-class TokenSchemeFrTests(unittest.TestCase):
-    DOB = '1990-01-15'
-
-    def test_keyed_print_forms(self):
-        n = nir(FR_BODY)
-        for words in (row(n), row('1', '90', '01', '99', '999', '123', n[13:]), row(n[:13] + '/' + n[13:]),
-                      row(n[:13], '/', n[13:]), row('1', '90', '01', '99', '999', '123', '-', n[13:]),
-                      row(*n)):                                          # one digit per box
-            h, _, _ = tdetect(words, 'fr-nir')
-            self.assertEqual(reasons(h), ['id-shape'], [w['text'] for w in words])
-
-    def test_near_miss_key_does_not_mask(self):
-        n = nir(FR_BODY)
-        bad = n[:13] + '%02d' % ((int(n[13:]) % 97) + 1)
-        self.assertFalse(tdetect(row(bad), 'fr-nir')[0])
-
-    def test_corsica_and_its_ocr_misreads(self):
-        n = nir(FR_CORSICA)
-        self.assertEqual(reasons(tdetect(row(n), 'fr-nir')[0]), ['id-shape'])
-        self.assertEqual(reasons(tdetect(row(n.replace('2A', '24')), 'fr-nir')[0]), ['id-shape'])  # A read as 4
-        b = nir(FR_CORSICA.replace('2A', '2B'))
-        self.assertEqual(reasons(tdetect(row(b), 'fr-nir')[0]), ['id-shape'])
-        self.assertEqual(reasons(tdetect(row(b.replace('2B', '28')), 'fr-nir')[0]), ['id-shape'])
-        dordogne = nir(FR_CORSICA.replace('2A', '24'))                    # a real 24, read as 2A
-        self.assertEqual(reasons(tdetect(row(dordogne.replace('24', '2A', 1)), 'fr-nir')[0]), ['id-shape'])
-        body = '190019A999123'                     # a letter where the place is not Corsica's 2_
-        n = int(body.replace('A', '0')) - 1000000
-        self.assertNotEqual(97 - n % 97, 97 - int(body.replace('A', '4')) % 97)
-        self.assertFalse(tdetect(row(body + '%02d' % (97 - n % 97)), 'fr-nir')[0], 'a letter only for Corsica')
-
-    def test_first_digit(self):
-        for first in '5690':
-            self.assertFalse(tdetect(row(nir(first + FR_BODY[1:])), 'fr-nir')[0], first)
-        for first in '123478':
-            self.assertTrue(tdetect(row(nir(first + FR_BODY[1:])), 'fr-nir')[0], first)
-
-    def test_keyless_thirteen_needs_a_second_sign(self):
-        self.assertFalse(tdetect(row(FR_BODY), 'fr-nir')[0])
-        self.assertFalse(tdetect(row(FR_BODY), 'fr-nir', dob='1991-02-03')[0])
-        self.assertEqual(reasons(tdetect(row(FR_BODY), 'fr-nir', dob=self.DOB)[0]), ['id-prefix'])
-        for label in (('NIR',), ('Mat', 'INS'), ('matricule', 'INS'), ('numéro', 'INSEE')):
-            h, _, _ = tdetect(row(*label, '1', '90', '01', '99', '999', '123'), 'fr-nir')
-            self.assertIn('id-shape', reasons(h), label)
-        h, _, _ = tdetect([W('NIR', 100, 460, line=('0', '1', '1'))] + row(FR_BODY, top=500), 'fr-nir')  # above
-        self.assertIn('id-shape', reasons(h))
-        n = nir(FR_BODY)                                                   # the DOB strengthens a bad key too
-        bad = n[:13] + '%02d' % ((int(n[13:]) % 97) + 1)
-        self.assertEqual(reasons(tdetect(row(bad), 'fr-nir', dob=self.DOB)[0]), ['id-prefix'])
-
-    def test_a_faint_label_beside_a_clear_keyless_thirteen(self):
-        h, _, _ = tdetect([W('NIR', 100, 500, width=60, conf=20)] + row(FR_BODY, left=180), 'fr-nir')
-        self.assertIn('id-shape', reasons(h))
-
-    def test_confusables(self):
-        n = nir(FR_BODY)
-        self.assertEqual(reasons(tdetect(row(n.replace('0', 'O')), 'fr-nir')[0]), ['id-shape-fuzzy'])
-
-    def test_decoys(self):
-        digest = hashlib.sha256(b'synthetic').hexdigest()
-        for words in (row('1234567890123'), row('01', '23', '45', '67', '89'), row('75001', 'Paris'),
-                      row('insuline', '12', 'UI'), row('INSULINE', '12', 'UI'), row(digest),
-                      row('15/01/1990'), row('Glycémie', '1.05', 'g/l'), row(FR_BODY + '/12' + '3')):
-            h, lab, _ = tdetect(words, 'fr-nir')
-            self.assertFalse(h, [w['text'] for w in words])
-            self.assertFalse(lab, [w['text'] for w in words])
-
-    def test_labels(self):
-        for words in (row('NIR'), row('Numéro', 'de', 'sécurité', 'sociale'), row('numero', 'de', 'securite', 'sociale')):
-            self.assertTrue(tdetect(words + FILLER, 'fr-nir')[2], [w['text'] for w in words])
-        for words in (row('INS'), row('ouvrant', 'droit'), row('NIA')):
-            h, lab, lnc = tdetect(words + FILLER, 'fr-nir')
-            self.assertTrue(lab)
-            self.assertFalse(lnc, [w['text'] for w in words])
-        self.assertFalse(tdetect(row('NIR', '1', '90', '01', '99', '999', '123', '45'), 'fr-nir')[2])
-        self.assertFalse(tdetect(row('INS', 'né', 'le', '15/01/1990'), 'fr-nir')[0], 'the DOB stays visible')
-
-    def test_scannable_code_signal(self):
-        for words in (row('INS', 'à', 'scanner'), row('ins', 'a', 'SCANNER'), row('INS', 'à'), row('INSàscanner')):
-            signals = set()
-            tdetect(words, 'fr-nir', signals=signals)
-            self.assertEqual(signals, {'scan-code'} if 'scanner' in ' '.join(w['text'] for w in words).lower()
-                             else set(), [w['text'] for w in words])
-        signals = set()
-        tdetect(row('INS', 'à', 'scanner', conf=10), 'fr-nir', signals=signals)
-        self.assertEqual(signals, {'scan-code'}, 'read below the confidence floor still holds')
-        signals = set()
-        tdetect(row('INS', 'à', 'scanner'), 'us-ssn,cz-sk-rc', signals=signals)
-        self.assertEqual(signals, set(), 'a French sign only for a French run')
-
-    def test_the_scan_caption_wrapped_over_two_lines(self):
-        signals = set()
-        tdetect(row('INS', 'à') + row('scanner', top=540, line=('1', '1', '2')) + FILLER, 'fr-nir', signals=signals)
-        self.assertEqual(signals, {'scan-code'})
+    def test_shipped_labels_are_accent_folded(self):
+        accented = dict(window='token', lengths=(10,), dob_prefix=None, match=lambda *a: None,
+                        labels=(('Numéro patient', True),))
+        with mock.patch.dict(R.SCHEMES, {'xa-test': accented}):
+            for words in (row('Numéro', 'patient'), row('numero', 'patient'), row('NUMÉRO', 'PATIENT')):
+                h, lab, lnc = tdetect(words + FILLER, 'xa-test')
+                self.assertTrue(lab and lnc, [w['text'] for w in words])
 
 
 class TokenSchemeSharedTests(unittest.TestCase):
     def test_several_schemes_in_one_run(self):
         words = (row('90010212346', top=100, line=('1', '1', '1')) + row(SSN, top=200, line=('2', '1', '1'))
-                 + row(nir(FR_BODY), top=300, line=('3', '1', '1'))
-                 + row(cz('900102'), top=400, line=('4', '1', '1')))
+                 + row('987-65-4320', top=300, line=('3', '1', '1')))
         self.assertLessEqual({'id-prefix', 'id-shape'},
-                             set(reasons(tdetect(words, 'pl-id,us-ssn,cz-sk-rc,fr-nir', dob='1990-01-02')[0])))
-        self.assertEqual(len([h for h in tdetect(words, 'us-ssn,fr-nir')[0] if h['reason'] == 'id-shape']), 2)
+                             set(reasons(tdetect(words, 'pl-id,us-ssn', dob='1990-01-02')[0])))
+        self.assertEqual(len([h for h in tdetect(words, 'us-ssn')[0] if h['reason'] == 'id-shape']), 2)
         self.assertNotIn('id-shape', reasons(tdetect(words, 'pl-id')[0]), 'pl-id alone stays as it was')
 
     def test_low_confidence(self):
         h, _, _ = tdetect([W(SSN, 100, 500, width=220, conf=20)], 'us-ssn')
         self.assertEqual(reasons(h), ['id-low-confidence'])
-        h, _, _ = tdetect(row('1', '90', '01') + row('99', '999', '123', nir(FR_BODY)[13:], left=260, conf=12),
-                          'fr-nir')
-        self.assertIn('id-low-confidence', reasons(h))
-        self.assertEqual(reasons(tdetect([W('9876S432l', 100, 500, width=220, conf=15)], 'cz-sk-rc')[0]),
+        self.assertEqual(reasons(tdetect([W('9876S432l', 100, 500, width=220, conf=15)], 'us-ssn')[0]),
                          ['id-low-confidence'])                               # nine, identifier-shaped
         self.assertFalse(tdetect([W(SSN, 100, 500, width=220, conf=20)], 'us-ssn',
                                  rules=('prefix', 'checksum', 'label'))[0])
@@ -3401,9 +3325,6 @@ class TokenSchemeSharedTests(unittest.TestCase):
             self.assertFalse(tdetect([W(t, 100, 500, conf=15)], 'us-ssn')[0], t)
 
     def test_rules_toggle(self):
-        n = nir(FR_BODY)
-        self.assertFalse(tdetect(row(n), 'fr-nir', rules=('prefix', 'label', 'lowconf'))[0])
-        self.assertFalse(tdetect(row(cz('900102')), 'cz-sk-rc', rules=('prefix', 'label', 'lowconf'))[0])
         self.assertFalse(tdetect(row(SSN), 'us-ssn', rules=('checksum', 'label', 'lowconf'))[0])
         self.assertFalse(tdetect(row('SSN', '4321'), 'us-ssn', rules=('prefix', 'checksum'))[1])
 
@@ -3414,12 +3335,9 @@ class TokenSchemeSharedTests(unittest.TestCase):
         self.assertEqual([found for _, found in boxes], [False])
 
     def test_a_number_split_over_two_ocr_lines(self):
-        key = nir(FR_BODY)[13:]
         for words, scheme in (
                 (row('Patient', '987-65-') + row('4321', left=410, line=('1', '1', '2')), 'us-ssn'),        # same row
-                (row('Patient', '987-65-') + row('4321', top=540, left=255, line=('1', '1', '2')), 'us-ssn'),  # below
-                (row(CZ_SLASH[:7]) + row(CZ_SLASH[7:], left=255, line=('1', '1', '2')), 'cz-sk-rc'),
-                (row('1', '90', '01') + row('99', '999', '123', key, left=245, line=('1', '1', '2')), 'fr-nir')):
+                (row('Patient', '987-65-') + row('4321', top=540, left=255, line=('1', '1', '2')), 'us-ssn')):  # below
             h, _, _ = tdetect(words, scheme)
             self.assertIn('id-shape', reasons(h), [w['text'] for w in words])
             self.assertEqual(len(h), 2, 'one box per line')
@@ -3498,14 +3416,23 @@ class KnownNumberTests(unittest.TestCase):
         self.assertEqual(R.SCHEMES['us-ssn']['shown'](SSN_BARE), SSN)
 
 
-def _number_list(path, keys=('pl-id', 'us-ssn', 'cz-sk-rc', 'fr-nir')):
-    """A temporary number list holding the waiting rows too, so the CLI accepts their keys."""
-    rows = {'pl-id': 'pol\t[0-9]{11}', 'us-ssn': 'eng\t[0-9]{3}-[0-9]{2}-[0-9]{4}',
-            'cz-sk-rc': 'ces+slk\t[0-9]{6}/[0-9]{3,4}', 'fr-nir': 'fra+eng\t[0-9]{13}'}
+# Two invented token schemes with their own languages, so the CLI's generic checks (a key without its row,
+# several keys, joined and missing languages) run beside the shipped ones. They match nothing.
+_FIXTURE_ROWS = {'pl-id': 'pol\t[0-9]{11}', 'us-ssn': 'eng\t[0-9]{3}-[0-9]{2}-[0-9]{4}',
+                 'xa-test': 'xaa+xab\t[0-9]{10}', 'xb-test': 'xbb+eng\t[0-9]{13}'}
+_FIXTURE_SCHEMES = {k: dict(window='token', lengths=(n,), dob_prefix=None, match=lambda *a: None, labels=())
+                    for k, n in (('xa-test', 10), ('xb-test', 13))}
+
+
+@contextlib.contextmanager
+def _number_list(path, keys=tuple(_FIXTURE_ROWS)):
+    """A temporary number list holding the invented rows too, and the invented entries beside the tool's."""
     with open(path, 'w', encoding='utf-8') as f:
-        f.write(''.join('%s\t%s\tsynthetic row\n' % (k, rows[k]) for k in keys))
+        f.write(''.join('%s\t%s\tsynthetic row\n' % (k, _FIXTURE_ROWS[k]) for k in keys))
     real = R.id_schemes.load
-    return mock.patch.object(R.id_schemes, 'load', lambda p=None: real(path))
+    with mock.patch.object(R.id_schemes, 'load', lambda p=None: real(path)), \
+            mock.patch.dict(R.SCHEMES, _FIXTURE_SCHEMES):
+        yield
 
 
 class CoveredByHandTests(unittest.TestCase):
@@ -3531,10 +3458,34 @@ class CoveredByHandTests(unittest.TestCase):
         with open(self.profile, 'w', encoding='utf-8') as f:
             f.write(text)
 
-    def _main(self, *argv, extra=(), langs=ALL_LANGS):
+    def _main(self, *argv, extra=(), langs=ALL_LANGS, step=None):
+        # ADR-0081: every run for a marked person takes private mode's masking step; here it is stubbed (the
+        # step's own tests are test_fuller_masking.py), and the run gets the label and, where the line does not
+        # decide them, the papers a session passes
+        import fuller_masking as F
+        try:
+            with open(self.profile, 'rb') as f:
+                data = f.read()
+        except OSError:
+            data = b''
+        if R.id_schemes.MARK.encode('utf-8') in data and step is None:
+            if '--label-token' not in argv:
+                argv = argv + ('--label-token', 'IDLABELX')
+            try:
+                decided = R._papers_from_line(data)
+            except R.id_schemes.SchemeError:
+                decided = None
+            if not decided and '--papers' not in argv:      # the papers the documents' language says
+                lang = argv[argv.index('--lang') + 1] if '--lang' in argv else 'pol'
+                argv = argv + ('--papers', 'us' if lang == 'eng' else 'pl')
+        step = step or {}
         self.router = router = _token_router(extra, langs=langs)
         buf, err = io.StringIO(), io.StringIO()
-        with mock.patch('redact_ids.subprocess.run', side_effect=router), \
+        with mock.patch.object(F, 'preflight', side_effect=step.get('preflight', lambda *a, **k: CLIENT)), \
+             mock.patch.object(F, 'known_from_identity',
+                               side_effect=step.get('known', lambda *a, **k: {'first': 'X', 'dob': '1901-02-03'})), \
+             mock.patch.object(F, 'page', side_effect=lambda *a, **k: ([], [])) as page, \
+             mock.patch('redact_ids.subprocess.run', side_effect=router), \
              mock.patch('redact_ids.shutil.which', side_effect=lambda n: '/usr/bin/' + n if n in ('pdftoppm', 'tesseract') else None), \
              mock.patch('redact_ids._im', return_value={'convert': ['convert'], 'identify': ['identify']}), \
              contextlib.redirect_stdout(buf), contextlib.redirect_stderr(err):
@@ -3543,6 +3494,7 @@ class CoveredByHandTests(unittest.TestCase):
                                '--redacted', self.redacted, '--log', self.log] + list(argv))
             except SystemExit as e:
                 code = ('usage', e.code)
+        self.page = page
         return code, buf.getvalue() + err.getvalue()
 
     def test_alone_it_needs_the_documents_language_before_any_page(self):
@@ -3554,9 +3506,9 @@ class CoveredByHandTests(unittest.TestCase):
 
     def test_alone_its_language_is_checked(self):
         with _number_list(self.table):
-            code, out = self._main('--covered-by-hand', '--lang', 'ces', langs=('eng', 'osd'))
+            code, out = self._main('--covered-by-hand', '--lang', 'xaa', langs=('eng', 'osd'))
         self.assertEqual(code, R.EXIT_INVALID_INVOCATION)
-        self.assertIn("tesseract's language data (ces) is not installed", out)
+        self.assertIn("tesseract's language data (xaa) is not installed", out)
         self.assertEqual(self.router.calls, [], 'no page is read')
 
     def test_alone_it_masks_no_number_and_ends_at_the_gate(self):
@@ -3634,6 +3586,204 @@ class CoveredByHandTests(unittest.TestCase):
         self.assertEqual({h['reason'] for h in hits}, {'id-label-proximity'})
 
 
+class PrivateMaskingTests(unittest.TestCase):
+    """ADR-0081: private mode is one level. Every run for a marked person masks every listed kind of detail after
+    the number; the papers come from the private-mode line, or from the operator when it names both numbers or a
+    number not on the list; the run needs the printed label and every number rule; it reads the papers'
+    language; a Mac or a person it cannot run for is refused before any page is read."""
+    PL = '## Identity\n- Private mode ⟨never-API⟩ ⟨id-scheme pl-id⟩\n'
+    US = '## Identity\n- Private mode ⟨never-API⟩ ⟨id-scheme us-ssn⟩\n'
+    BOTH = '## Identity\n- Private mode ⟨never-API⟩ ⟨id-scheme pl-id,us-ssn⟩\n'
+    NOT_LISTED = PL                     # what setUp writes first
+    setUp, _profile = CoveredByHandTests.setUp, CoveredByHandTests._profile
+
+    def _run(self, *argv, step=None, **kw):
+        self.log = tempfile.mktemp(suffix='.json', dir=self.tmp.name)
+        with _number_list(self.table):
+            return CoveredByHandTests._main(self, *argv, step=step, **kw)
+
+    def _refused(self, code, out, words):
+        self.assertEqual(code, R.EXIT_INVALID_INVOCATION, out)
+        self.assertIn(words, out)
+        self.assertIn('no page was read', out)
+        self.assertNotIn(self.tmp.name, out)
+        self.assertEqual(self.router.calls, [], 'no page is read')
+
+    def _step(self, **over):
+        step = dict(preflight=lambda *a, **k: CLIENT, known=lambda *a, **k: {'first': 'X', 'dob': '1901-02-03'})
+        step.update(over)
+        return step
+
+    def _log(self):
+        with open(self.log) as f:
+            return json.load(f)
+
+    def test_a_polish_line_runs_the_step_on_polish_papers(self):
+        code, out = self._run('--scheme', 'pl-id', '--dob', '1901-02-03', '--label-token', 'IDLABELX', step=self._step())
+        self.assertNotEqual(code, R.EXIT_INVALID_INVOCATION, out)
+        self.assertTrue(self.page.called)
+        self.assertFalse(self.page.call_args.kwargs['us'])
+        self.assertEqual(self.page.call_args.kwargs['model'], 'qwen3.5:9b-q4_K_M', 'the model preflight chose')
+        log = self._log()
+        self.assertEqual((log['args']['private_masking'], log['args']['papers'], log['args']['masking_model']),
+                         (True, 'pl', 'qwen3.5:9b-q4_K_M'))
+        self.assertIn('FULLER_MASKING', log['documents'][0]['notes'])
+        doc = log['documents'][0]['doc']
+        with open(os.path.join(self.redacted, doc, 'manifest.json')) as fh:
+            man = json.load(fh)
+        self.assertEqual(man['masking_model'], 'qwen3.5:9b-q4_K_M', 'the persisted manifest names the model')
+        self.assertIn('FULLER_MASKING', man['notes'])
+        self.assertEqual(R.validate_document_manifest(man, os.path.join(self.redacted, doc)), [])
+
+    def test_a_us_line_runs_the_us_path_in_its_language(self):
+        self._profile(self.US)
+        with mock.patch('identity.recorded_numbers', return_value={'us-ssn': SSN_BARE}):
+            code, out = self._run('--scheme', 'us-ssn', '--number-from-identity', self.tmp.name,
+                                  '--label-token', 'SSN:', step=self._step())
+        self.assertNotEqual(code, R.EXIT_INVALID_INVOCATION, out)
+        self.assertTrue(self.page.call_args.kwargs['us'])
+
+    def test_both_numbers_need_the_operators_papers(self):
+        self._profile(self.BOTH)
+        argv = ('--scheme', 'pl-id,us-ssn', '--dob', '1901-02-03', '--label-token', 'IDLABELX')
+        with mock.patch('identity.recorded_numbers', return_value={'us-ssn': SSN_BARE}):
+            argv += ('--number-from-identity', self.tmp.name)
+            self._refused(*self._run(*argv, step=self._step()), 'private mode needs --papers pl or --papers us')
+            code, out = self._run(*argv + ('--papers', 'us'), step=self._step())
+        self.assertNotEqual(code, R.EXIT_INVALID_INVOCATION, out)
+        self.assertTrue(self.page.call_args.kwargs['us'])
+
+    def test_a_number_not_on_the_list_needs_the_operators_papers(self):
+        # page() takes the Polish prefix from the recorded date of birth itself (ShippedPath in test_fuller_masking)
+        self._profile(CoveredByHandTests.NOT_LISTED)
+        argv = ('--covered-by-hand', '--lang', 'pol', '--label-token', 'IDLABELX')
+        self._refused(*self._run(*argv, step=self._step()), 'private mode needs --papers pl or --papers us')
+        code, out = self._run(*argv + ('--papers', 'pl'), step=self._step())
+        self.assertNotEqual(code, R.EXIT_INVALID_INVOCATION, out)
+        self.assertFalse(self.page.call_args.kwargs['us'])
+
+    def test_papers_against_the_line_are_refused(self):
+        self._refused(*self._run('--scheme', 'pl-id', '--dob', '1901-02-03', '--label-token', 'X', '--papers', 'us',
+                                 step=self._step()), 'their papers are pl')
+        code, out = self._run('--scheme', 'pl-id', '--dob', '1901-02-03', '--label-token', 'X', '--papers', 'pl',
+                              step=self._step())
+        self.assertNotEqual(code, R.EXIT_INVALID_INVOCATION, out)
+
+    def test_another_language_is_refused(self):
+        self._refused(*self._run('--scheme', 'pl-id', '--dob', '1901-02-03', '--label-token', 'X', '--lang', 'pol+eng',
+                                 step=self._step()), 'private mode reads pl papers in pol')
+
+    def test_the_printed_label_is_needed(self):
+        self._refused(*self._run('--scheme', 'pl-id', '--dob', '1901-02-03', step=self._step()),
+                      'private mode needs --label-token')
+
+    def test_every_rule_runs(self):
+        # operator, 2026-11-17: masks stay; a mask is freed by the operator's report, never a rerun
+        self._refused(*self._run('--scheme', 'pl-id', '--dob', '1901-02-03', '--label-token', 'X',
+                                 '--rules', 'prefix,label,lowconf', step=self._step()), 'private mode masks with every rule')
+
+    def test_the_retired_options_are_gone(self):
+        for opt in (('--fuller-masking', self.tmp.name), ('--number-only',)):
+            code, _ = self._run('--scheme', 'pl-id', '--dob', '1901-02-03', '--label-token', 'X', *opt, step=self._step())
+            self.assertEqual(code, ('usage', 2), opt)
+
+    def test_a_retired_tag_changes_nothing(self):
+        self._profile(self.PL.replace('⟩\n', '⟩ ⟨masking:fuller⟩\n'))
+        code, out = self._run('--scheme', 'pl-id', '--dob', '1901-02-03', '--label-token', 'X', step=self._step())
+        self.assertNotEqual(code, R.EXIT_INVALID_INVOCATION, out)
+        self.assertTrue(self.page.called)
+
+    def test_the_readings_language_data_is_checked_before_any_page(self):
+        # cold review of be043c6f (P3): Polish papers for a us-ssn,unlisted tag, and the Polish re-reads on US pages
+        self._profile('## Identity\n- Private mode ⟨never-API⟩ ⟨id-scheme us-ssn,unlisted⟩\n')
+        with mock.patch('identity.recorded_numbers', return_value={'us-ssn': SSN_BARE}):
+            for papers in ('pl', 'us'):
+                with self.subTest(papers=papers):
+                    self._refused(*self._run('--scheme', 'us-ssn', '--number-from-identity', self.tmp.name,
+                                             '--covered-by-hand', '--papers', papers, '--label-token', 'X',
+                                             step=self._step(), langs=('eng', 'osd')),
+                                  "tesseract's language data (pol) is not installed")
+
+    def test_a_lost_marker_beside_an_identity_file_is_refused_never_number_only(self):
+        # cold review of be043c6f (P2-1): the marker removed by an ordinary edit, the identity file still there
+        import identity
+        self.assertEqual(R.IDENTITY_FILE, identity.IDENTITY_NAME)
+        idp = os.path.join(self.tmp.name, 'person', R.IDENTITY_FILE)
+        with open(idp, 'w') as f:
+            f.write('{}')
+        for text in ('## Identity\n- Private mode: none\n',
+                     '## Identity\n- Private mode: ⟨private-mode-off⟩ (written by hand, no day recorded)\n'):
+            self._profile(text)
+            self._refused(*self._run('--scheme', 'pl-id', '--dob', '1901-02-03', step=self._step()),
+                          'no private-mode marker, but their identity file is still here')
+        with open(idp, 'w') as f:
+            f.write('{"off": "2026-02-30"}')       # not a real calendar day: not off (id_schemes.private_state)
+        self._refused(*self._run('--scheme', 'pl-id', '--dob', '1901-02-03', step=self._step()),
+                      'no private-mode marker, but their identity file is still here')
+        with open(idp, 'w') as f:
+            f.write('{"off": "2026-11-17"}')
+        code, out = self._run('--scheme', 'pl-id', '--dob', '1901-02-03', step=self._step())
+        self.assertNotEqual(code, R.EXIT_INVALID_INVOCATION, out)
+        self.assertFalse(self.page.called, 'switched off by identity.py off: nothing new is masked')
+
+    def test_a_person_without_the_marker_takes_no_step(self):
+        for text in ('## Identity\n- Private mode: none\n', '## Identity\n- Private mode: ⟨private-mode-off⟩ off\n'):
+            self._profile(text)
+            code, out = self._run('--scheme', 'pl-id', '--dob', '1901-02-03', step=self._step())
+            self.assertNotEqual(code, R.EXIT_INVALID_INVOCATION, out)
+            self.assertFalse(self.page.called, text)
+
+    def test_a_broken_identity_file_has_its_own_line(self):
+        import fuller_masking as F
+
+        def broken(*a, **k):
+            raise F.IdentityUnreadable('the identity file is not valid JSON')
+        code, out = self._run('--scheme', 'pl-id', '--dob', '1901-02-03', '--label-token', 'X',
+                              step=self._step(known=broken))
+        self._refused(code, out, 'identity file cannot be used (the identity file is not valid JSON)')
+        self.assertIn('repairs it, or restores it from a backup', out)
+
+    def test_name_and_date_of_birth_must_be_recorded(self):
+        import fuller_masking as F
+
+        def none_kept(*a, **k):
+            raise F.NoKnownDetails("this person's identity file records no name or no date of birth")
+        code, out = self._run('--scheme', 'pl-id', '--dob', '1901-02-03', '--label-token', 'X',
+                              step=self._step(known=none_kept))
+        self._refused(code, out, "compares each page with the person's name and date of birth")
+        self.assertIn('through the identity form', out)
+
+    def test_weights_no_pull_can_change_refuse_without_an_install_line(self):
+        import fuller_masking as F
+
+        def moved(*a, **k):
+            raise F.Unavailable('this Mac has weights under qwen3.5:9b-q4_K_M that private mode was not measured '
+                                'with; pulling again does not change them', installable=False)
+        code, out = self._run('--scheme', 'pl-id', '--dob', '1901-02-03', '--label-token', 'X',
+                              step=self._step(preflight=moved))
+        self._refused(code, out, 'pulling again does not change them; private mode cannot mask on this Mac until a '
+                                 'measured model is installed')
+        self.assertNotIn('Start or install', out)
+
+    def test_a_missing_or_silent_model_refuses_the_run(self):
+        import fuller_masking as F
+
+        def silent(*a, **k):
+            raise F.Unavailable('Ollama is not running on this Mac, or not installed')
+        code, out = self._run('--scheme', 'pl-id', '--dob', '1901-02-03', '--label-token', 'X',
+                              step=self._step(preflight=silent))
+        self._refused(code, out, 'private mode cannot mask on this Mac now: Ollama is not running')
+        self.assertIn('check-setup.sh', out)
+        self.assertIn('the pages wait', out)
+        self.assertNotIn('remove', out)
+
+    def test_the_person_is_the_trays_own(self):
+        seen = []
+        known = lambda person, *a, **k: seen.append(person) or {'first': 'X', 'dob': '1901-02-03'}  # noqa: E731
+        self._run('--scheme', 'pl-id', '--dob', '1901-02-03', '--label-token', 'X', step=self._step(known=known))
+        self.assertEqual(seen, [os.path.join(self.tmp.name, 'person')])
+
+
 class SchemesCoverTagTests(unittest.TestCase):
     """A run on a private-mode person's intake tray leaves out no key the profile's tag names (cold review
     2026-11-10): a key left out leaves that number unmasked. Exact tokens only (ADR-0077)."""
@@ -3641,7 +3791,7 @@ class SchemesCoverTagTests(unittest.TestCase):
     setUp, _profile, _main = CoveredByHandTests.setUp, CoveredByHandTests._profile, CoveredByHandTests._main
     REFUSED = 'the run leaves out a number this person\'s profile tag names'
 
-    def _ssn(self, *argv, keys=('pl-id', 'us-ssn', 'cz-sk-rc', 'fr-nir')):
+    def _ssn(self, *argv, keys=tuple(_FIXTURE_ROWS)):
         self.log = tempfile.mktemp(suffix='.json', dir=self.tmp.name)    # a fresh run log for each run
         with _number_list(self.table, keys), mock.patch('identity.recorded_numbers', return_value={'us-ssn': SSN_BARE}):
             return self._main(*argv, extra=row('SSN:', SSN))
@@ -3689,8 +3839,15 @@ class SchemesCoverTagTests(unittest.TestCase):
             else:
                 self._profile(text)
             code, out = self._ssn('--scheme', 'us-ssn', '--number-from-identity', self.tmp.name)
-            self._refused(code, out)
-            self.assertIn('cannot be read); pass in', out, 'no key is printed when the tag cannot be read')
+            if text is None:
+                self._refused(code, out)
+                self.assertIn('cannot be read); pass in', out, 'no key is printed when the tag cannot be read')
+            else:                              # ADR-0079: the line's own refusal comes first, before any page
+                self.assertEqual(code, R.EXIT_INVALID_INVOCATION, out)
+                self.assertIn('no page was read', out)
+                self.assertNotIn(self.tmp.name, out)
+                self.assertNotIn(SSN_BARE, out)
+                self.assertEqual(self.router.calls, [], 'no page is read')
 
     def test_every_tagged_key_runs_and_an_extra_one_only_masks_more(self):
         for argv in (('--scheme', 'us-ssn'), ('--scheme', 'pl-id,us-ssn', '--dob', '1901-02-03')):
@@ -3806,9 +3963,10 @@ class ShippedListTests(unittest.TestCase):
         self.assertEqual(R.run_langs(['us-ssn'], None, table), ['eng'])
         self.assertEqual(R.run_langs(['pl-id', 'us-ssn'], None, table), ['pol', 'eng'])
 
-    def test_the_waiting_entries_are_still_refused(self):
-        for key in ('cz-sk-rc', 'fr-nir'):
-            code, out = self._run('--scheme', key, '--dob', '1990-01-02')
+    def test_an_entry_without_its_row_is_refused(self):
+        for key in _FIXTURE_SCHEMES:
+            with mock.patch.dict(R.SCHEMES, _FIXTURE_SCHEMES):
+                code, out = self._run('--scheme', key, '--dob', '1990-01-02')
             self.assertEqual(code, R.EXIT_INVALID_INVOCATION, key)
             self.assertIn('not in the private-mode number list', out)
             self.assertEqual(self.router.calls, [], 'no page is read')
@@ -3864,7 +4022,7 @@ class TokenSchemeCliTests(unittest.TestCase):
     def test_scheme_list_parses_in_order_once_each(self):
         ap = R.build_arg_parser()
         base = ['--inbox', '/x', '--render', '/r', '--work', '/w', '--redacted', '/red', '--log', '/l.json']
-        self.assertEqual(ap.parse_args(base + ['--scheme', 'fr-nir,us-ssn,fr-nir']).scheme, 'fr-nir,us-ssn')
+        self.assertEqual(ap.parse_args(base + ['--scheme', 'us-ssn,pl-id,us-ssn']).scheme, 'us-ssn,pl-id')
         for bad in ('bogus', 'pl-id,bogus', '', 'pl-id,'):
             with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
                 ap.parse_args(base + ['--scheme', bad])
@@ -3872,16 +4030,16 @@ class TokenSchemeCliTests(unittest.TestCase):
     def test_a_missing_language_refuses_before_any_page_and_names_only_the_language(self):
         self.langs = ('eng', 'osd', 'pol')
         with _number_list(self.table):
-            code, out = self._main('--scheme', 'cz-sk-rc')
+            code, out = self._main('--scheme', 'xa-test')
             self.assertEqual(code, R.EXIT_INVALID_INVOCATION)
-            self.assertIn("tesseract's language data (ces) is not installed", out)
-            self.assertIn("tesseract's language data (slk) is not installed", out)
+            self.assertIn("tesseract's language data (xaa) is not installed", out)
+            self.assertIn("tesseract's language data (xab) is not installed", out)
             self.assertNotIn('(eng)', out)
             self.assertNotIn(self.tmp.name, out)
             self.assertEqual(self.router.calls, [])                  # no page was read
-            code, out = self._main('--scheme', 'pl-id,fr-nir', '--dob', '1990-01-02')
+            code, out = self._main('--scheme', 'pl-id,xb-test', '--dob', '1990-01-02')
             self.assertEqual(code, R.EXIT_INVALID_INVOCATION)
-            self.assertIn('(fra)', out)
+            self.assertIn('(xbb)', out)
             self.assertNotIn('(pol)', out)
             with mock.patch('identity.recorded_numbers', return_value={'us-ssn': SSN_BARE}):
                 code, out = self._main('--scheme', 'us-ssn', '--number-from-identity', self.tmp.name)  # eng is there
@@ -3889,12 +4047,12 @@ class TokenSchemeCliTests(unittest.TestCase):
         self.assertNotIn('language data', out)
 
     def test_an_explicit_lang_is_the_one_checked(self):
-        self.langs = ('eng', 'osd', 'ces', 'slk')
+        self.langs = ('eng', 'osd', 'xaa', 'xab')
         with _number_list(self.table):
-            code, out = self._main('--scheme', 'cz-sk-rc', '--lang', 'ces+fra')
+            code, out = self._main('--scheme', 'xa-test', '--lang', 'xaa+xbb')
         self.assertEqual(code, R.EXIT_INVALID_INVOCATION)
-        self.assertIn('(fra)', out)
-        self.assertNotIn('(slk)', out)
+        self.assertIn('(xbb)', out)
+        self.assertNotIn('(xab)', out)
         with _number_list(self.table):
             code, out = self._main('--scheme', 'us-ssn', '--lang', 'eng+x/y')
         self.assertIn('one named by --lang', out)
@@ -3902,10 +4060,10 @@ class TokenSchemeCliTests(unittest.TestCase):
 
     def test_the_language_list_is_read_from_either_stream_and_a_failure_refuses(self):
         r = subprocess.CompletedProcess
-        with mock.patch('redact_ids.subprocess.run', return_value=r([], 0, '', 'List of available languages in "/a b/" (2):\neng\nces\n')):
-            self.assertEqual(R._installed_langs(), {'eng', 'ces'})
-        with mock.patch('redact_ids.subprocess.run', return_value=r([], 0, 'List of available languages (1):\nfra\n', '')):
-            self.assertEqual(R._installed_langs(), {'fra'})
+        with mock.patch('redact_ids.subprocess.run', return_value=r([], 0, '', 'List of available languages in "/a b/" (2):\neng\nxaa\n')):
+            self.assertEqual(R._installed_langs(), {'eng', 'xaa'})
+        with mock.patch('redact_ids.subprocess.run', return_value=r([], 0, 'List of available languages (1):\nxbb\n', '')):
+            self.assertEqual(R._installed_langs(), {'xbb'})
         with mock.patch('redact_ids.subprocess.run', return_value=r([], 1, '', 'error')):
             self.assertIsNone(R._installed_langs())
         with mock.patch('redact_ids._installed_langs', return_value=None), \
@@ -3946,7 +4104,7 @@ class TokenSchemeCliTests(unittest.TestCase):
         self.assertIn('not in the private-mode number list', out)
         self.assertEqual(self.router.calls, [])
         with _number_list(self.table, keys=('pl-id', 'us-ssn')):
-            code, out = self._main('--scheme', 'us-ssn,fr-nir')
+            code, out = self._main('--scheme', 'us-ssn,xa-test')
         self.assertEqual(code, R.EXIT_INVALID_INVOCATION)
 
     @mock.patch('shutil.which', return_value='/usr/bin/fake')
@@ -3954,10 +4112,10 @@ class TokenSchemeCliTests(unittest.TestCase):
         _langs_installed(self)
         with _number_list(self.table):
             self.assertEqual(R.validate_args(self._ns()), [])
-            self.assertEqual(R.validate_args(self._ns(scheme='cz-sk-rc,fr-nir')), [])
-            self.assertEqual(R.validate_args(self._ns(scheme='cz-sk-rc', dob='1990-01-02')), [])
+            self.assertEqual(R.validate_args(self._ns(scheme='xa-test,xb-test')), [])
+            self.assertEqual(R.validate_args(self._ns(scheme='xa-test', dob='1990-01-02')), [])
             self.assertTrue(any('YYYY-MM-DD' in e for e in R.validate_args(self._ns(scheme='pl-id,us-ssn'))))
-            errs = R.validate_args(self._ns(scheme='fr-nir', dob='1990-02-30'))
+            errs = R.validate_args(self._ns(scheme='xb-test', dob='1990-02-30'))
             self.assertTrue(any('real calendar date' in e for e in errs))
         with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
             self._main('--scheme', 'us-ssn,pl-id')
@@ -4011,28 +4169,6 @@ class TokenSchemePipelineTests(unittest.TestCase):
         pg, _, result = self._run(self._at(row('SSN', SSN_BARE)))
         self.assertEqual((result, pg['flags']), ('CLEAN', []))
 
-    def test_czech_bare_nine_holds_but_not_with_the_dob(self):
-        pg, _, result = self._run(self._at(row('450102123')), scheme='cz-sk-rc')
-        self.assertEqual(pg['flags'], ['BARE_NUMBER_ONLY'])
-        shutil.rmtree(self.redacted); os.makedirs(self.redacted)
-        pg, _, result = self._run(self._at(row('450102123')), scheme='cz-sk-rc', dob='1945-01-02')
-        self.assertEqual((result, pg['flags'], pg['reasons']), ('CLEAN', [], ['id-prefix']))
-
-    def test_french_runs_with_and_without_a_dob(self):
-        pg, _, result = self._run(self._at(row(nir(FR_BODY))), scheme='fr-nir')
-        self.assertEqual((result, pg['reasons']), ('CLEAN', ['id-shape']))
-        shutil.rmtree(self.redacted); os.makedirs(self.redacted)
-        pg, _, result = self._run(self._at(row(FR_BODY)), scheme='fr-nir', dob='1990-01-15')
-        self.assertEqual((result, pg['reasons']), ('CLEAN', ['id-prefix']))
-
-    def test_scannable_code_holds(self):
-        pg, code, result = self._run(self._at(row('INS', 'à', 'scanner')), scheme='fr-nir')
-        self.assertEqual((result, code), ('HOLD', R.EXIT_HOLD))
-        self.assertIn('SCANNABLE_CODE', pg['flags'])
-        with open(self._manifest_path()) as f:
-            man = json.load(f)
-        self.assertEqual(R.validate_document_manifest(man, os.path.dirname(self._manifest_path())), [])
-
     def test_a_number_only_the_darkened_read_sees(self):
         pg, code, result = self._run([], dark=self._at(row(SSN)))
         self.assertEqual((result, pg['flags']), ('HOLD', ['LOW_CONFIDENCE_CANDIDATE']))
@@ -4040,13 +4176,13 @@ class TokenSchemePipelineTests(unittest.TestCase):
         self.assertGreaterEqual(pg['n_masked'], 1)
 
     def test_a_strong_label_only_the_darkened_read_sees(self):
-        pg, _, result = self._run([], dark=self._at(row('NIR')), scheme='fr-nir')
+        pg, _, result = self._run([], dark=self._at(row('SSN')))
         self.assertEqual(pg['flags'], ['LABEL_NO_CANDIDATE'])
         shutil.rmtree(self.redacted); os.makedirs(self.redacted)
-        pg, _, result = self._run([], dark=self._at(row('INS')), scheme='fr-nir')
+        pg, _, result = self._run([], dark=self._at(row('Social', 'Security')))
         self.assertEqual((result, pg['flags']), ('CLEAN', []), 'a weak label never holds')
         shutil.rmtree(self.redacted); os.makedirs(self.redacted)
-        pg, _, result = self._run(self._at(row('NIR', nir(FR_BODY))), dark=self._at(row('NIR')), scheme='fr-nir')
+        pg, _, result = self._run(self._at(row('SSN', SSN)), dark=self._at(row('SSN')))
         self.assertEqual((result, pg['flags']), ('CLEAN', []), 'the plain read saw it with its number')
 
 

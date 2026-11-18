@@ -1,6 +1,6 @@
 # ADR-0062 — Private mode names each person's number from a shared list of schemes
 
-- **Status:** Accepted 2026-11-05; supersedes in part ADR-0029 point 7 (fixed residue shape); superseded in part by ADR-0073 (points 2 and 4) 2026-11-08 and by ADR-0074 (point 5) 2026-11-09
+- **Status:** Accepted 2026-11-05; supersedes in part ADR-0029 point 7 (fixed residue shape); superseded in part by ADR-0073 (points 2 and 4) 2026-11-08 and by ADR-0074 (point 5) 2026-11-09 and by ADR-0078 (point 5) 2026-11-13
 - **Date:** 2026-11-01
 - **Deciders:** operator (+ assistant)
 

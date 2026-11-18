@@ -51,7 +51,7 @@ re-scan. If there is nothing to add, touching the registry file records that the
 quiets the notice until the next filing. A private-mode person's identifier prefix goes into the
 private-mode identifier's own file at intake instead (`_templates/INTAKE.md` step 4); the tokens of a
 person's kept details go there once they are recorded (`tools/private-mode/topics/kept-details.md` →
-*Choosing what to keep*).
+*Recording the details*).
 
 **The token registry — where it lives, how to move it, how to get it back (ADR-0050 Part A2).** The
 publish firewall's four `PII_*` class lines must never be printed into a model session (a
@@ -143,7 +143,7 @@ transcript remains at `12572a0`.
    made before it, or retire that worktree.
 
 **Kept details: moving a person's tokens (ADR-0029 point 13, ADR-0075).** Once a person's kept
-details are recorded (`tools/private-mode/topics/kept-details.md` → *Choosing what to keep*), the tokens
+details are recorded (`tools/private-mode/topics/kept-details.md` → *Recording the details*), the tokens
 the registry holds for those details must stop being readable by sessions. Same
 hands, same places, never inside a model session:
 1. Paste the **current** block below over the old one at the end of the registry (it folds the new lines
@@ -259,9 +259,9 @@ govern the one surviving gate:
     recorded `commit parity` file count — know why if it moved); and a **whole-tree** relay scan over
     every tracked file, not just the ALLOW surface, with every hit accounted for individually (a hit you
     cannot explain is a stop).
-  - **A private-ring push is not a step toward the PUBLIC flip.** They are separate decisions, and
-    each ledger entry says so explicitly. A repository that took a push keeps every release pushed to it,
-    so it is never made public by a visibility change: the public copy starts as an empty repository.
+  - **A private-ring push is not a public release.** A repository that took a push keeps every release
+    pushed to it, so it is never made public by a visibility change; the public repository took only
+    public releases.
   - **Never advise a way around the gate** — `--no-verify`, deleting the sentinel, widening `ALLOW`
     to quiet a scan, or re-running until it passes. An aborted scan is information: fix the content,
     never the gate.

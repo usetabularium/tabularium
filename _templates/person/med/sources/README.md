@@ -62,8 +62,9 @@ is filed only once the copy's hash equals the source's, then continue below.
 
 **0. Private mode?** Read this person's `profile.md` before opening the document, in a step of its
 own. If its Identity section marks an identifier as ⟨never-API⟩
-(experimental, ADR-0029): **no page image or extracted text may reach any model** until the
-local redaction pipeline (`tools/private-mode/` — read its README) has masked the identifier,
+(experimental, ADR-0029): **no page image or extracted text may reach the AI service** until the
+local redaction pipeline (`tools/private-mode/` — read its README) has masked the identifier and the
+other personal details it finds,
 its verify loop converged, and the **operator has eyeballed the redacted rasters**. All later
 vision/OCR steps then use those rasters only; keep them under the person's
 `med/sources/_redacted/<filed-name>/` as the audit trail. Pages that can't be confidently redacted
@@ -127,8 +128,8 @@ the next reader, the fact-check included, meets the transcription first.
 2. **Add one erratum line for the correction** under a `## Errata` heading at the end of the file
    (create the heading the first time; earlier lines stay as they are):
    `- YYYY-MM-DD, page N: <as transcribed> -> <as the original reads>` — the day you checked the
-   original and the page of it you looked at. A v2 private-mode person: placeholders, never a
-   withheld detail.
+   original and the page of it you looked at. A private-mode person who keeps details:
+   placeholders, never a withheld detail.
 3. **Re-bind it:** `python3 -m tools.person_ownership --root . append <handle> retranscribe --relpath med/sources/<original>`
    (the original's path, not the `.ocr.md`'s). It keeps the identity status and refuses, writing
    nothing, without a new erratum line or if the original's bytes changed (that is `rehash`). An

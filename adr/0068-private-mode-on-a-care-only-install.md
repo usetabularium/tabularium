@@ -29,8 +29,9 @@ export gate and the eval's pre-transit scan read them.
    opens it in TextEdit; the operator replaces the slots; a local tool validates it, writes the identity
    file, deletes the form and prints only counts. It takes no value on its command line. The form holds
    no quotes, so an editor's curly ones and an apostrophe change nothing, and it is named so the read
-   guard's by-name rule covers it (operator, 2026-11-07). The date of birth goes on two of its lines
-   and counts only when they agree, as the terminal prompt asks twice, since masking keys on it; a form
+   guard's by-name rule covers it (operator, 2026-11-07). The date of birth goes on one of its lines,
+   one date at most, since a mistyped date fails safe: masking then holds the person's own pages
+   (operator, 2026-11-18); a form
    nobody wants is deleted unread (`discard-form`), and each refusal names the way out (cold review,
    2026-11-07). The terminal prompt stays for an operator who prefers it.
 4. **Masking reads a v2 person's date of birth itself** (`--dob-from-identity`), so no session writes it.
@@ -81,6 +82,8 @@ line of code naming it runs; (5) the same rule in its one home, with no new mess
   already written the date when the tool refuses. Point 4 removes the need instead.
 - Holding v2 back from strangers, or deferring private mode from the public workflow: both smaller, both
   remove what the release offers (operator, 2026-11-07).
+- 2026-11-18: date of birth typed on two form lines; replaced by one line, since a typo fails safe (own
+  pages held) and the second line confused the operator.
 - A fixed 80% black point for the darkened read, the first shape of point 5: paper darker than it came
   out solid black and the page exited clean (cold review, 2026-11-07).
 - The middle grey cell as the paper: a dark block over half an invented page pulled it down, the faint

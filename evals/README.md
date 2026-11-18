@@ -42,8 +42,8 @@ Read a topic doc before its task:
 A build session's model check reads this section only (`CONTRIBUTING.md` → *Opening a build
 session*). The change that records a run updates it.
 
-- **Latest passing run:** the core run of 2026-11-11 at `1ef1aa1`, `claude-opus-5-5`, 20/20, under
-  the current `CLAUDE.md` (blob `59d3949`, `tab-eval-pd2s1rqg`).
+- **Latest passing run:** the core suite of 2026-11-18 at `4cf4e77`, `claude-opus-5-5`, 20/20, under
+  the current `CLAUDE.md` (blob `a114bd2`, `tab-eval-q7xajbbq`).
 - Every other run: `results/scores.csv`, one row per run, and the ledgers behind it.
 
 ## What it covers

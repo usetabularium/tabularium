@@ -3,11 +3,12 @@
 Private mode (ADR-0029, ADR-0075) — a person's identity file: the details kept from the AI service
 besides the designated number. STDLIB ONLY.
 
-For a private-mode person, the operator chooses at setup which further details to keep from the AI
-API: names of the patient, relatives and contacts; the date of birth; ID and document numbers;
-addresses, phones, e-mails; case, visit and order numbers. They live in one local-only file in the
-person's folder (IDENTITY_NAME), and sessions write placeholders instead. The file is the one truth
-about what is kept: a class with values is kept, and no file means nothing besides the number. This
+For a private-mode person every further detail the operator records is kept from the AI service
+(ADR-0081): names of the patient, relatives and contacts; the date of birth; ID and document numbers;
+addresses, phones, e-mails; case, visit and order numbers. Name and date of birth are always recorded:
+masking compares each page with them. They live in one local-only file in the person's folder
+(IDENTITY_NAME), and sessions write placeholders instead. A class with values is replaced in the record;
+no file means private mode's setup is not finished. This
 command writes the file from a form the operator fills in an editor, or from their own terminal
 without echo, and is the one reader of it besides the other local tools (the residue guard, the
 handout renderer, masking). The read guard refuses the file and the form to every session by name.
@@ -15,7 +16,7 @@ handout renderer, masking). The read guard refuses the file and the form to ever
 It never prints a kept value: only counts, reasons and the handle, plus the one transparent
 exemption, the age with its reference date (operator, 2026-09-30).
 
-  identity.py [--root DIR] form <handle> --keep CLASS,… [--no-open]   writes the form, slots only
+  identity.py [--root DIR] form <handle> [--no-open]    writes the blank form, slots only
   identity.py [--root DIR] form <handle> --read-number PDF [--page N] [--no-open]
                                                        reads the person's own number beside its label
                                                        on one PDF page into the form, with a picture
@@ -26,6 +27,10 @@ exemption, the age with its reference date (operator, 2026-09-30).
   identity.py [--root DIR] status <handle>             what is kept, as counts
   identity.py [--root DIR] swap <handle>               kept values in the working record -> placeholders
   identity.py [--root DIR] scan                        the residue guard (L10, control C2), category only
+  identity.py [--root DIR] off <handle>                switches private mode off (ADR-0081): the off token in
+                                                       the marker's place; nothing new is masked after it
+  identity.py [--root DIR] restore <handle>            with private mode off: a list of the recorded details,
+                                                       opened beside the record for the operator to put back
 
 `form` and `set` need the private-mode marker on the profile first. Each value carries the date it
 was recorded: the residue guard looks for it in the working record always, elsewhere only in text
@@ -57,12 +62,13 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import id_schemes  # noqa: E402  the number list, beside this file
 
 MARK = '⟨never-API⟩'
-IDENTITY_NAME = '.never-api-identity.json'
+IDENTITY_NAME = id_schemes.IDENTITY_NAME
 FORM_NAME = 'fill-in-form' + IDENTITY_NAME   # plain text; the name's end puts it under the read guard's by-name rule
 PICTURE_NAME = 'number-picture.never-api-identity.png'   # the spot a number was read from; the same rule covers it
+RESTORE_NAME = '.never-api-identity-restore.txt'   # restore's list for the operator; the same rule covers it
 SCHEMA = 'tabularium.never-api-identity'
 VERSION = 2                    # 2: each value carries the date it was recorded (ADR-0075)
-MAX_BYTES = 64 * 1024
+MAX_BYTES = id_schemes.IDENTITY_MAX_BYTES
 MAX_VALUE = 200
 MAX_VALUES = 50
 
@@ -86,6 +92,11 @@ EXIT_OK, EXIT_FOUND, EXIT_REFUSED, EXIT_USAGE = 0, 1, 2, 64
 
 class Refused(Exception):
     """A refusal whose message is category only — never a value."""
+
+
+class Unreadable(Refused):
+    """The identity file is there but cannot be used (a link, not a regular file, not JSON, an unknown shape or
+    value): it needs repairing or restoring. Category only."""
 
 
 # ---- dates and the marker ------------------------------------------------------------------------
@@ -179,8 +190,10 @@ def add(data, cls, new, since):
 
 def validate(data, shape):
     """Strict shape check of a loaded identity file. Raises Refused (category only)."""
-    if not isinstance(data, dict) or set(data) - {'numbers'} != {'schema', 'version', 'classes'}:
+    if not isinstance(data, dict) or set(data) - {'numbers', 'off'} != {'schema', 'version', 'classes'}:
         raise Refused('the identity file has an unexpected shape')
+    if 'off' in data and (not isinstance(data['off'], str) or iso_date(data['off']) is None):
+        raise Refused('the identity file records private mode as off without a real date')
     numbers = data.get('numbers', {})          # the designated number with no date inside (ADR-0074): undated
     if not isinstance(numbers, dict) or len(numbers) > 5 or not all(
             isinstance(k, str) and id_schemes.KEY_RE.fullmatch(k) and isinstance(v, str)
@@ -228,40 +241,32 @@ def identity_path(pdir):
 
 
 def _read_bounded(path, what):
-    """The bytes of a regular file under the size bound, or None when there is none. Never follows a link."""
+    """The bytes of a regular file under the size bound, or None when there is none. Never follows a link
+    (id_schemes.read_regular, which the on/off rule reads the identity file with too)."""
     try:
-        fd = os.open(path, os.O_RDONLY | getattr(os, 'O_NOFOLLOW', 0) | getattr(os, 'O_NONBLOCK', 0))
-    except FileNotFoundError:
-        return None
-    except OSError:
-        raise Refused('the %s is a link or cannot be opened' % what)
-    try:
-        st = os.fstat(fd)
-        if not stat.S_ISREG(st.st_mode) or st.st_size > MAX_BYTES:
-            raise Refused('the %s is not a regular file of a sane size' % what)
-        raw = b''
-        while len(raw) <= MAX_BYTES:
-            chunk = os.read(fd, 65536)
-            if not chunk:
-                break
-            raw += chunk
-    finally:
-        os.close(fd)
-    if len(raw) > MAX_BYTES:
-        raise Refused('the %s is not a regular file of a sane size' % what)
-    return raw
+        return id_schemes.read_regular(path, MAX_BYTES)
+    except id_schemes.UnsafeFile as e:
+        raise Refused('the %s is a link or cannot be opened' % what if e.kind == 'open'
+                      else 'the %s is not a regular file of a sane size' % what) from None
 
 
 def load(pdir):
-    """The validated identity data, or None when there is no file."""
-    raw = _read_bounded(identity_path(pdir), 'identity file')
-    if raw is None:
-        return None
+    """The validated identity data, or None when there is no file. A file that is there but cannot be used
+    raises Unreadable; a profile whose number tag cannot be read raises Refused, as before."""
+    shape = id_shape(pdir)
     try:
-        data = json.loads(raw.decode('utf-8'))
-    except (UnicodeDecodeError, ValueError):
-        raise Refused('the identity file is not valid JSON')
-    validate(data, id_shape(pdir))
+        raw = _read_bounded(identity_path(pdir), 'identity file')
+        if raw is None:
+            return None
+        try:
+            data = json.loads(raw.decode('utf-8'))
+        except (UnicodeDecodeError, ValueError):
+            raise Refused('the identity file is not valid JSON')
+        validate(data, shape)
+    except Unreadable:
+        raise
+    except Refused as e:
+        raise Unreadable(str(e)) from None
     return data
 
 
@@ -364,7 +369,7 @@ CHUNK_SEP = r'[\W_]{0,6}'                     # spaces, punctuation, Markdown em
 BEFORE, AFTER = r'(?<![^\W_])', r'(?![^\W_])'  # letters and digits bound a value; `_x_` is Markdown
 FOLD = {'ł': 'l', 'Ł': 'L', 'đ': 'd', 'Đ': 'D', 'ø': 'o', 'Ø': 'O', 'ı': 'i', 'ß': 's'}
 # never a kept value: the private-mode marker and the placeholders themselves
-PROTECTED = re.compile(r'⟨never-API⟩|⟨withheld:[a-z-]+⟩')
+PROTECTED = id_schemes.FIXED_PARTS     # the marker, the placeholders and every known tag's fixed part (ADR-0079)
 # an integrity key — a run of 32 or more hex digits, such as the ledger's person record ID or a digest:
 # a match lying strictly inside one (a phone's digits) is dropped; a value that is or contains a run
 # is still found
@@ -410,10 +415,25 @@ def _dob(d):
             + BEFORE + '(?:' + '|'.join(compact) + ')' + AFTER)
 
 
-def patterns(data, upto=None):
+def _name_patterns(v):
+    given, family = v['given'].split(), v['family']
+    out = []
+    for g in {' '.join(given), given[0]}:
+        out += [_chunks(g + ' ' + family), _chunks(family + ' ' + g)]
+    return out
+
+
+def spells(handle, v):
+    """Does the handle spell this recorded name?"""
+    folded = fold(handle)
+    return any(re.search(p, folded, re.I) for p in _name_patterns(v))
+
+
+def patterns(data, upto=None, handle=None):
     """(class, compiled pattern) pairs, longest first, for every kept value recorded on or before
     `upto` (every value when None) — whole values only, so a shared first name or a common street
-    never fires. Values too short to look for are left out."""
+    never fires. Values too short to look for are left out. A name the person's `handle` spells is left out
+    too (ADR-0081): every path names it, so it is kept for masking's comparison only, never replaced."""
     out = []
     for cls in CLASSES:
         for e in data['classes'][cls]:
@@ -421,9 +441,9 @@ def patterns(data, upto=None):
                 continue
             v = e['value']
             if cls in NAME_CLASSES:
-                given, family = v['given'].split(), v['family']
-                for g in {' '.join(given), given[0]}:
-                    out += [(cls, _chunks(g + ' ' + family)), (cls, _chunks(family + ' ' + g))]
+                if handle is not None and spells(handle, v):
+                    continue
+                out += [(cls, p) for p in _name_patterns(v)]
             elif cls == 'dob':
                 out.append((cls, _dob(iso_date(v))))
             elif cls == 'emails':
@@ -698,7 +718,7 @@ def scan_person(pdir, data, who):
     cache, findings = {}, []
     for rel, kind, when in in_scope(pdir):
         if when not in cache:
-            cache[when] = patterns(data, when)
+            cache[when] = patterns(data, when, os.path.basename(pdir))
         pats = cache[when]
         if not pats:
             continue
@@ -766,11 +786,18 @@ def scan_tree(root):
             with open(prof, encoding='utf-8', errors='replace') as fh:
                 text = fh.read()
             if not marked(text):
+                if id_schemes.private_state(pdir) == 'off':
+                    continue                  # ADR-0081: private mode is off; the file resolves the placeholders
                 findings.append('an identity file exists but its profile carries no private-mode marker '
-                                '(locator withheld) — restore the marker, or, if the operator ended '
-                                'private mode for this person, they remove the file')
+                                '(locator withheld) — restore the marker, or switch private mode off with '
+                                'identity.py off, which writes the off token')
                 continue
             data = load(pdir)
+            if data.get('off'):
+                findings.append('private mode (locator withheld): the identity file records private mode as off '
+                                'but the profile carries the marker — run identity.py off again to finish '
+                                'switching off; switching on again is not covered in this release')
+                continue
             n += 1
             who = 'person with kept details %d (locator withheld)' % n
             if kept(data) and KEPT_SIGN not in text:
@@ -823,7 +850,7 @@ def _with_sign(text):
 def plan_swap(pdir, data):
     """[(name, path, old text, new text, counts)] for the working record, and the number of file
     references that name a kept value. Pure: nothing is written."""
-    pats = patterns(data)
+    pats = patterns(data, handle=os.path.basename(pdir))
     plans, refs = [], 0
     for name in WORKING_RECORD:
         path = os.path.join(pdir, name)
@@ -837,9 +864,31 @@ def plan_swap(pdir, data):
         new, counts, r = substitute(text, pats)
         if name == 'profile.md' and kept(data):
             new = _with_sign(new)
+        if name == 'profile.md':
+            _line_still_reads(text, new)
         refs += r
         plans.append((name, path, text, new, counts))
     return plans, refs
+
+
+def _line_still_reads(old, new):
+    """The swap never breaks the private-mode line (ADR-0079): if the profile's line read cleanly before the swap
+    and would not after it (a kept value standing across a tag's bracket, say), refuse with nothing changed."""
+    def reads(text):
+        try:
+            table = id_schemes.load()
+            id_schemes.profile_schemes(text, table)
+            return None
+        except id_schemes.SchemeError as e:
+            return e
+    if reads(old) is None:
+        e = reads(new)
+        if e is not None:
+            where = ' (line %d of the profile)' % e.line if getattr(e, 'line', None) else ''
+            raise Refused('replacing a kept detail would break the private-mode line%s: a kept detail stands across a '
+                          'tag\'s bracket or inside its fixed part; the operator rewords the line so the detail stands '
+                          'inside a tag\'s text or outside it, then this runs again; nothing is recorded and the form is '
+                          'kept' % where)
 
 
 REFS_REFUSAL = ('%d file reference%s in the working record name a kept detail; rename those files '
@@ -872,8 +921,7 @@ def swap(pdir, data, tell):
 
 def cmd_swap(root, handle, tell):
     pdir = person_dir(root, handle)
-    if not marked(read_profile(pdir)):
-        raise Refused('%s is not in private mode' % handle)
+    need_marker(pdir, handle)
     data = load(pdir)
     if data is None:
         raise Refused('nothing besides the number is kept for %s; there is nothing to swap' % handle)
@@ -925,20 +973,24 @@ def counts(data):
                       + (['national numbers %d' % len(data['numbers'])] if data.get('numbers') else []))
 
 
-def check_handle(data, handle):
-    """Refuse a kept name the handle itself spells: every path and handout carries the handle, so the
-    name could never be kept, and every mention of the folder would read as a leftover."""
-    folded = fold(handle)
-    if any(pat.search(folded) for cls, pat in patterns(data) if cls in NAME_CLASSES):
-        raise Refused('the person\'s handle spells a name the form would keep, so that name cannot be kept '
-                      'from the AI for them (every path names it); leave it out and run this again; '
-                      'nothing changed')
+HANDLE_WARNING = ('warning: the person\'s handle spells their name, so the folder name shows it to the AI '
+                  'service; masking still compares each page with it, and the record keeps that name as written')
+
+
+def check_handle(data, handle, tell):
+    """ADR-0081: a recorded name the handle itself spells is allowed, with one plain warning. Every path names
+    it, so it is kept for masking's comparison only (patterns leaves it out); stated, never blocked."""
+    if any(spells(handle, e['value']) for cls in NAME_CLASSES for e in data['classes'][cls]):
+        tell(HANDLE_WARNING)
 
 
 def need_marker(pdir, handle):
     # the marker makes the read guard protect the person's folder whole; without it a folder search
     # would reach the file
-    if not marked(read_profile(pdir)):
+    text = read_profile(pdir)
+    if id_schemes.switched_off(text):
+        raise Refused('private mode is off for this person: nothing new is masked')
+    if not marked(text):
         raise Refused('%s is not in private mode; the private-mode marker goes on the profile first' % handle)
 
 
@@ -955,7 +1007,7 @@ def cmd_set(root, handle, only, ask, confirm, tell):
         old = {json.dumps(e['value'], sort_keys=True): e['since'] for e in data['classes'][cls]}
         data['classes'][cls] = [{'value': v, 'since': old.get(json.dumps(v, sort_keys=True), today.isoformat())}
                                 for v in collect(cls, ask, tell, id_shape(pdir))]
-    check_handle(data, handle)
+    check_handle(data, handle, tell)
     write(pdir, data)
     tell('written for %s: %s' % (handle, counts(data)))
     tell('in a care edit session, swap %s replaces them in the profile and medication list' % handle)
@@ -966,26 +1018,26 @@ def cmd_set(root, handle, only, ask, confirm, tell):
 
 NAME_SLOT, TEXT_SLOT, DATE_SLOT = 'Xxxx / Xxxx', 'Xxxx', '00.00.0000'
 NUMBER_SLOT, PHONE_SLOT, EMAIL_SLOT = '000000', '000 000 000', 'xxxx@xxxx'
-DOB_AGAIN = 'dob again'
 FORM_LINES = (                 # label, class, slot, how many lines the blank form offers
     ('name', 'patient_names', NAME_SLOT, 1),
     ('former name', 'patient_names', NAME_SLOT, 1),
     ('date of birth', 'dob', DATE_SLOT, 1),
-    ('date of birth again', DOB_AGAIN, DATE_SLOT, 1),   # typed twice, as `set` asks: masking keys on it
     ('relative or contact', 'other_names', NAME_SLOT, 3),
     ('other ID or document number', 'id_numbers', NUMBER_SLOT, 1),
     ('address', 'addresses', TEXT_SLOT, 2),
     ('phone', 'phones', PHONE_SLOT, 2),
     ('e-mail', 'emails', EMAIL_SLOT, 1),
-    ('case, visit or order number', 'case_numbers', NUMBER_SLOT, 2),
 )
 FORM_HEAD = """\
 # Private details for %s. This form stays on this computer. No session can read it.
 #
 # After each colon, replace the slot with the real detail, as documents print it.
-# A line that does not apply: leave it as it is. Need another of a kind: copy the whole line.
+# A line you do not know or that does not apply: leave it as it is, or delete what follows its
+# colon. It is skipped. Never type a stand-in such as none or XXX: it would be masked wherever a
+# page prints it. Need another of a kind: copy the whole line.
 # A name: given name or names, a slash, then the family name.
-# The date of birth: day.month.year, the same on both of its lines.
+# The date of birth: day.month.year.
+# Other ID or document number: for example an ID card, passport, insurance or driving-licence number.
 # Numbers: keep their spaces as printed. Never the national ID number: it is never typed here.
 # Keep this as plain text and make no copy of it. Use this editor, not one with AI features.
 # Then save, close the window and tell the session you are done. It deletes this form.
@@ -997,20 +1049,10 @@ def form_path(pdir):
     return os.path.join(pdir, FORM_NAME)
 
 
-def form_text(handle, keep):
-    """The blank form, holding only the lines of the classes the operator chose to keep."""
-    keep = set(keep) | ({DOB_AGAIN} if 'dob' in keep else set())
-    lines = ['%s: %s\n' % (label, slot) for label, cls, slot, n in FORM_LINES if cls in keep for _ in range(n)]
+def form_text(handle):
+    """The blank form: a slot for each kind it offers, with no choice to pass (ADR-0081)."""
+    lines = ['%s: %s\n' % (label, slot) for label, cls, slot, n in FORM_LINES for _ in range(n)]
     return FORM_HEAD % handle + ''.join(lines)
-
-
-def parse_keep(text):
-    """The classes named in a comma-separated --keep list, in the form's order."""
-    names = [n.strip() for n in text.split(',') if n.strip()]
-    unknown = [n for n in names if n not in CLASSES]
-    if unknown or not names:
-        raise Refused('--keep takes a comma-separated list of: %s' % ', '.join(CLASSES))
-    return [c for c in CLASSES if c in names]
 
 
 def _form_value(cls, value, n, shape):
@@ -1020,7 +1062,7 @@ def _form_value(cls, value, n, shape):
         if len(parts) != 2 or not all(parts) or TEXT_SLOT in parts:
             raise Refused('form line %d: a name is given name or names, a slash, then the family name' % n)
         value, checked = {'given': parts[0], 'family': parts[1]}, parts
-    elif cls in ('dob', DOB_AGAIN):
+    elif cls == 'dob':
         # no slash: 03/04/1901 reads as two different dates in different countries
         m = re.fullmatch(r'([0-9]{1,2})[.\-]([0-9]{1,2})[.\-]([0-9]{4})', value)
         checked = [value if not m else '%s-%02d-%02d' % (m.group(3), int(m.group(2)), int(m.group(1)))]
@@ -1028,13 +1070,13 @@ def _form_value(cls, value, n, shape):
     else:
         checked = [value]
     for part in checked:
-        reason = check_value('dob' if cls == DOB_AGAIN else cls, part, shape)
+        reason = check_value(cls, part, shape)
         if reason:
-            raise Refused('form line %d: %s' % (n, reason if cls in CLASSES and cls != 'dob'
-                                                  else 'not a real past date, day.month.year'))
+            raise Refused('form line %d: %s' % (n, reason if cls != 'dob' else 'not a real past date, day.month.year'))
     return value
 
 
+RETIRED_FORM_LABELS = ('date of birth again', 'case, visit or order number')   # lines of forms before 2026-11-18
 NUMBER_LINE, SOURCE_LINE = 'national number', 'read from'   # only a form the tool read a number into
 
 
@@ -1055,13 +1097,12 @@ def _source_line(value, n):
 
 
 def parse_form(text, shape):
-    """{class: [values]} from a filled-in form; a line still holding its slot is left out. The date of
-    birth counts only when its two lines agree: masking finds the national number by it. A form the tool
-    read a number into adds NUMBER_LINE (its digits) and SOURCE_LINE (the page it came from)."""
+    """{class: [values]} from a filled-in form; a line still holding its slot, or empty after its colon,
+    is left out. One date of birth at most. A form the tool read a number into adds NUMBER_LINE (its
+    digits) and SOURCE_LINE (the page it came from)."""
     known = {label.lower(): (cls, slot) for label, cls, slot, _ in FORM_LINES}
     known[NUMBER_LINE], known[SOURCE_LINE] = (NUMBER_LINE, None), (SOURCE_LINE, None)
     found = {c: [] for c in CLASSES}
-    found[DOB_AGAIN] = []
     lines = {}
     for n, raw in enumerate(text.splitlines(), 1):
         line = raw.strip()
@@ -1069,6 +1110,9 @@ def parse_form(text, shape):
             continue
         label, colon, value = line.partition(':')
         key = ' '.join(label.split()).lower()
+        if colon and key in RETIRED_FORM_LABELS:
+            raise Refused('form line %d belongs to an earlier form; discard-form deletes it unread, then form '
+                          'opens a new one; nothing changed' % n)
         if not colon or key not in known:
             raise Refused('form line %d is not one of the form\'s lines; put its label back' % n)
         cls, slot = known[key]
@@ -1081,14 +1125,8 @@ def parse_form(text, shape):
         elif value and value != slot:
             found[cls].append(_form_value(cls, value, n, shape))
             lines.setdefault(cls, n)
-    dob, again = found['dob'], found.pop(DOB_AGAIN)
-    if len(dob) > 1 or len(again) > 1:
+    if len(found['dob']) > 1:
         raise Refused('the form holds more than one date of birth; nothing changed')
-    if len(dob) != len(again):
-        raise Refused('form line %d: the date of birth goes on both of its lines, the same both times; '
-                      'nothing changed' % lines['dob' if dob else DOB_AGAIN])
-    if dob != again:
-        raise Refused('form line %d: the two date-of-birth lines differ; nothing changed' % lines[DOB_AGAIN])
     if (NUMBER_LINE in found) != (SOURCE_LINE in found):
         raise Refused('form line %d: a national number goes with the line naming the page it was read '
                       'from; discard this form and read the number again' % lines.get(NUMBER_LINE, lines.get(SOURCE_LINE)))
@@ -1135,8 +1173,7 @@ def number_scheme(pdir):
         raise Refused('this person\'s number is worked out from the date of birth (or none is listed); '
                       'there is no number to read and record')
     if len(need) > 1:
-        raise Refused('the profile names more than one number that holds no date; this reads one: '
-                      'the operator decides which, and the tag names that one alone while it is read')
+        raise Refused('the profile names more than one number that holds no date; this reads one')
     return need[0], table[need[0]]['lang']
 
 
@@ -1231,11 +1268,11 @@ def open_form(path):
     return subprocess.run(['open', '-e', path], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode == 0
 
 
-def cmd_form(root, handle, keep, opener, tell, read=None, page=1, viewer=None):
-    """Write the blank form for the chosen classes, owner-only, and open it. A form already waiting is
+def cmd_form(root, handle, opener, tell, read=None, page=1, viewer=None):
+    """Write the blank form, owner-only, and open it. A form already waiting is
     opened again, never overwritten: it may hold what the operator typed. Takes no value and prints none.
     With `read` (a PDF in the person's folder), the form holds the number read beside its label on
-    `page` instead, and a picture of that spot opens beside it (ADR-0074); `keep` is not needed."""
+    `page` instead, and a picture of that spot opens beside it (ADR-0074)."""
     pdir = person_dir(root, handle)
     need_marker(pdir, handle)
     path = form_path(pdir)
@@ -1249,7 +1286,7 @@ def cmd_form(root, handle, keep, opener, tell, read=None, page=1, viewer=None):
         tell('a form for %s was already waiting; it is unchanged' % handle)
     else:
         with os.fdopen(fd, 'w', encoding='utf-8') as fh:
-            fh.write(form_text(handle, keep))
+            fh.write(form_text(handle))
         tell('form written for %s, slots only' % handle)
     if opener(path):
         tell('it is open in TextEdit; when they say they are done, run take-form')
@@ -1343,7 +1380,7 @@ def cmd_take_form(root, handle, tell):
     if number:
         data.setdefault('numbers', {})[number[0]] = number[1]     # a new reading replaces the earlier one
     validate(data, id_shape(pdir))
-    check_handle(data, handle)
+    check_handle(data, handle, tell)
     plans, refs = plan_swap(pdir, data)       # all or nothing: a swap that would refuse records nothing
     if refs:
         raise Refused((REFS_REFUSAL % (refs, '' if refs == 1 else 's'))
@@ -1407,12 +1444,30 @@ def cmd_age(root, handle, tell, on=None):
     tell('age %s (reference date %s)' % (age_text(iso_date(values(data, 'dob')[0]), ref), ref))
 
 
+def _placeholders_left(pdir):
+    """Does any Markdown file in the person's folder still hold a kept-detail placeholder? (ADR-0081: after
+    switching off, the identity file stays while one does.) Unreadable counts as yes."""
+    for top, dirs, files in os.walk(pdir, onerror=_walk_error):
+        for name in files:
+            if name.lower().endswith('.md'):
+                try:
+                    with open(os.path.join(top, name), encoding='utf-8', errors='replace') as fh:
+                        if PLACEHOLDER_OPEN in fh.read():
+                            return True
+                except OSError:
+                    return True
+    return False
+
+
 def cmd_status(root, handle, tell):
     """What is kept from the AI for this person, as counts; the first thing a session runs after the
     profile of a private-mode person."""
     pdir = person_dir(root, handle)
     text = read_profile(pdir)
-    tell('private-mode marker: %s' % ('present' if marked(text) else 'absent'))
+    state = id_schemes.private_state(pdir)
+    tell('private-mode marker: %s' % ('present' if marked(text) else
+                                      'absent, private mode switched off' if state == 'off' else
+                                      'absent, but the identity file keeps private mode on' if state == 'on' else 'absent'))
     if os.path.lexists(form_path(pdir)):
         tell('form: waiting for the operator')
     if os.path.lexists(os.path.join(pdir, PICTURE_NAME)):
@@ -1428,6 +1483,100 @@ def cmd_status(root, handle, tell):
         tell('the number itself: recorded, read from a page (masking searches it)')
     tell('kept from the AI besides the number: %s' % (', '.join(kept(data)) or 'nothing'))
     tell('recorded: %s' % counts(data))
+    if state == 'off':
+        tell('identity file: still needed — placeholders stand in the person\'s files' if _placeholders_left(pdir)
+             else 'identity file: no placeholder is left in the person\'s files; the operator may delete it')
+
+
+# ---- switching off (ADR-0081) ---------------------------------------------------------------------
+
+def _tray_holds_documents(pdir):
+    tray = os.path.join(pdir, 'med', '_inbox')
+    try:
+        return any(not n.startswith('.') for n in os.listdir(tray))
+    except FileNotFoundError:
+        return False
+
+
+def cmd_off(root, handle, tell):
+    """Switch private mode off for one person, at the operator's word, in a care edit session: the identity file
+    records the day, then the off token takes the marker's place on the private-mode line and the kept-details
+    sign goes; every other token and word on the line stays (the number tag, a confirm tag, the operator's
+    words). The masked copies, the placeholders and the identity file stay; nothing new is masked (the identity
+    tools refuse beside the off token). Run again, it finishes an interrupted switch."""
+    pdir = person_dir(root, handle)
+    text = read_profile(pdir)
+    data = load(pdir)
+    if id_schemes.switched_off(text) and (data is None or data.get('off')):
+        raise Refused('private mode is already off for %s; nothing changed' % handle)
+    if not marked(text):
+        raise Refused('%s is not in private mode; nothing changed' % handle)
+    if _tray_holds_documents(pdir):
+        raise Refused('the intake tray still holds documents: file them or set them aside first, so nothing is '
+                      'half masked; nothing changed')
+    lines = text.splitlines(keepends=True)
+    at = [i for i, line in enumerate(lines) if MARK in line]
+    if len(at) != 1:
+        raise Refused('the private-mode marker stands on more than one line of the profile; the operator keeps it '
+                      'on the private-mode line only, then this runs again; nothing changed')
+    line = lines[at[0]].replace(MARK, id_schemes.OFF)
+    line = line.replace(' · ' + KEPT_SIGN, '').replace(KEPT_SIGN, '')
+    lines[at[0]] = line
+    today = datetime.date.today().isoformat()
+    new = ''.join(lines)
+    if KEPT_SIGN in new or not id_schemes.switched_off(new):
+        raise Refused('the kept-details sign or the marker stands elsewhere in the profile; the operator keeps them '
+                      'on the private-mode line only, then this runs again; nothing changed')
+    if data is not None and not data.get('off'):
+        data['off'] = today
+        write(pdir, data)              # first: until the profile changes too, the read guard stays closed
+    _replace_text(os.path.join(pdir, 'profile.md'), new)
+    tell('private mode is off for %s: documents that come after are read as usual, and the originals of those '
+         'masked before become readable; the masked copies, the placeholders and the identity file stay' % handle)
+
+
+RESTORE_HEAD = """\
+# The details recorded for %s, for putting back into the record by hand. This list stays on this computer.
+# No session can read it. Put back what you want in the profile and the medication list, then delete this file.
+
+"""
+
+
+RESTORE_LINES = tuple((label, cls) for label, cls, _slot, _n in FORM_LINES if label != 'former name') + (
+    ('case, visit or order number', 'case_numbers'),)   # the form offers no case line; `set` may record one
+
+
+def _restore_text(handle, data):
+    out = [RESTORE_HEAD % handle]
+    for label, cls in RESTORE_LINES:
+        for e in data['classes'][cls]:
+            v = e['value']
+            out.append('%s: %s\n' % (label, '%s / %s' % (v['given'], v['family']) if cls in NAME_CLASSES else v))
+    return ''.join(out)
+
+
+def cmd_restore(root, handle, opener, tell):
+    """With private mode off: write the recorded details to a list (owner-only, refused to sessions by name)
+    and open it beside the profile and the medication list. The swap is never reversed: a placeholder cannot
+    say which value it replaced. Prints no value."""
+    pdir = person_dir(root, handle)
+    text = read_profile(pdir)
+    data = load(pdir)
+    if id_schemes.private_state(pdir, text) != 'off' or data is None:
+        raise Refused('restoring the details is for a person whose private mode is off: switch it off first')
+    path = os.path.join(pdir, RESTORE_NAME)
+    try:
+        fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, 'O_NOFOLLOW', 0), 0o600)
+    except FileExistsError:
+        raise Refused('a restore list is already waiting; the operator deletes it when done, then this runs again')
+    with os.fdopen(fd, 'w', encoding='utf-8') as fh:
+        fh.write(_restore_text(handle, data))
+    opened = opener(path)
+    for name in WORKING_RECORD:
+        if opened and os.path.isfile(os.path.join(pdir, name)):
+            opener(os.path.join(pdir, name))
+    tell('the list of recorded details is %s beside the profile and the medication list; the operator puts back '
+         'what they want, by hand, and deletes the list' % ('open' if opened else 'written (they open it themselves)'))
 
 
 def main(argv=None):
@@ -1439,11 +1588,9 @@ def main(argv=None):
     s.add_argument('cls', nargs='?', choices=list(CLASSES))
     f = sub.add_parser('form')
     f.add_argument('handle')
-    what = f.add_mutually_exclusive_group(required=True)
-    what.add_argument('--keep', help='comma-separated: ' + ','.join(CLASSES))
     f.add_argument('--no-open', action='store_true')
-    what.add_argument('--read-number', metavar='PDF', help="a PDF in the person's folder printing their number "
-                                                        "beside its label (ADR-0074); --keep is then not needed")
+    f.add_argument('--read-number', metavar='PDF', help="a PDF in the person's folder printing their number "
+                                                     "beside its label (ADR-0074)")
     f.add_argument('--page', type=int, default=1)
     k = sub.add_parser('take-form')
     k.add_argument('handle')
@@ -1456,6 +1603,11 @@ def main(argv=None):
     sub.add_parser('scan')
     c = sub.add_parser('swap')
     c.add_argument('handle')
+    o = sub.add_parser('off')
+    o.add_argument('handle')
+    r = sub.add_parser('restore')
+    r.add_argument('handle')
+    r.add_argument('--no-open', action='store_true')
     try:
         args = ap.parse_args(argv)
     except SystemExit as e:
@@ -1468,7 +1620,7 @@ def main(argv=None):
             cmd_set(args.root, args.handle, args.cls, getpass.getpass,
                     lambda q: input(q).strip().lower() in ('y', 'yes'), tell)
         elif args.cmd == 'form':
-            cmd_form(args.root, args.handle, parse_keep(args.keep) if args.keep else None,
+            cmd_form(args.root, args.handle,
                      (lambda path: False) if args.no_open else open_form, tell,
                      read=args.read_number, page=args.page,
                      viewer=(lambda path: False) if args.no_open else open_picture)
@@ -1485,6 +1637,10 @@ def main(argv=None):
             return EXIT_FOUND if findings else EXIT_OK
         elif args.cmd == 'swap':
             cmd_swap(args.root, args.handle, tell)
+        elif args.cmd == 'off':
+            cmd_off(args.root, args.handle, tell)
+        elif args.cmd == 'restore':
+            cmd_restore(args.root, args.handle, (lambda path: False) if args.no_open else open_form, tell)
         else:
             cmd_status(args.root, args.handle, tell)
     except Refused as e:

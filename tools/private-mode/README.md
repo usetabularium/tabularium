@@ -1,21 +1,27 @@
 # Private mode (EXPERIMENTAL) — local identifier redaction before any AI pass
 
-> **Status: early experiment, opt-in only** — a working method under evaluation, not a guarantee; a
-> session never offers it, the operator asks for it (decision record: ADR-0029).
+> **Status: early experiment** — a working method under evaluation, not a guarantee. A session mentions it
+> once at intake and never sets it; the operator asks for it (decision records: ADR-0029, ADR-0081). On, it
+> masks the person's number and every other personal detail it is built for, on their pages and in the
+> record; off, it masks nothing new.
 
 Some operators mandate that a specific identifier — typically the patient's government identity
 number — must **never transit the AI service's API**, even though the AI ingests the patient's
 scanned documents. Every LLM/vision call transits the API, so: **nothing derived from a page (image
-or text) is shown to any model until a local, non-LLM redaction pass has masked the identifier and a
-human has eyeballed the result.** Pipeline *order* is the whole feature.
+or text) is shown to the AI service until a local redaction pass has masked the person's details and a
+human has eyeballed the result**; a local model on this Mac reads the page to mask it. Pipeline *order*
+is the whole feature.
 
 This file holds what every session for a private-mode person needs. Read a topic doc before its task:
 - `tools/private-mode/topics/pipeline.md` — before running `redact_ids.py`, `approve_redaction.py` or
   `verify_approved.py`, presenting the eyeball gate, or filing a masked page.
 - `tools/private-mode/topics/kept-details.md` — when the person's private-mode line carries the
-  kept-details sign `⟨withheld:details-kept⟩`, or before the operator chooses what to keep.
+  kept-details sign `⟨withheld:details-kept⟩`, before the operator records the person's details, or before
+  private mode is switched off.
 - `tools/private-mode/topics/setup.md` — when private mode is chosen, or its tools are reported
   missing.
+- `tools/private-mode/topics/masking.md` — before masking a page or presenting a held one: what
+  masking covers, its holds and its limits.
 
 ## Which number
 
@@ -25,16 +31,17 @@ on the same line: `⟨id-scheme KEY⟩`
 country's number it is, how guard L10 recognises it in text, and the language its pages are read in.
 
 Each listed key has a page, `tools/private-mode/numbers/<key>.md`: before masking or filing for a person,
-read the page of each listed key their exact tag names, or of every listed key when their line has no exact
+read the page of each listed key their exact tag names, or of every listed key when their line has no number
 tag, and no other (`unlisted` has no page). Every page answers the same questions in the same order: how the
 tool learns the person's number; what the guards search for in their notes; what page masking does not cover
 of that number, to cover by hand before scanning; what to do when a run is refused for it; and what setup it
 needs beyond the tools every private-mode person needs.
 
-A line without the exact tag means every row of the list is searched (ADR-0077), and the person's
+A line with no number tag means every row of the list is searched (ADR-0077), and the person's
 pages wait: masking refuses a run that leaves out a row, so before their next pages offer the operator
 the line with the tag naming their number. Setting it is the
-operator's decision: ask which country issued the number printed on the person's papers. If any
+operator's decision: ask which number the person's papers print, naming each number on the list (Poland's
+national number, the US Social Security number) and offering another country. If any
 designated number is not on the list, say the tool cannot mask that number yet and propose covering it
 by hand on every page before scanning, with any printed code (barcode, QR) that may hold it (*Before
 you scan*); name it in the tag with the reserved key `unlisted` (`⟨id-scheme unlisted⟩`; beside a
@@ -45,13 +52,13 @@ alone the guards search that person's text for no number shape; beside it they s
 listed number tagged.
 The tag changes in a care edit session like any profile fact. Keep the tag on the marker's own
 line, spelled exactly. Whenever you read or write a private-mode line, check it yourself: if the
-line, or text near it, holds anything that looks like a damaged tag (cut over lines, another bracket
-or case, a key outside the tag) or speaks of a number not on the list without the key `unlisted`,
-stop and offer the operator the corrected line; the tools read only the exact tag, and a damaged one
-makes them search every listed number. On the line itself the tools also refuse anything that
-looks like the tag (another bracket, case or joiner), and in the Identity section a tag on another
-line as misplaced. Elsewhere a tag is plain text: a change-log entry may quote the scheme tag alone,
-but must not repeat the private-mode marker beside it.
+line, or text near it, holds anything that looks like a damaged tag or speaks of a number not on the
+list without the key `unlisted`, stop and offer the operator the corrected line. The tools read the
+line by its brackets alone: every ⟨…⟩ on it must be a known tag spelled exactly, so a misspelt tag, a
+bracket that does not close on the line (a tag cut over two lines) or a second number tag refuses the
+run and reds the board until the line is fixed; words outside brackets mean nothing to them. In the
+Identity section a tag on another line is refused as misplaced. Elsewhere a tag is plain text: a
+change-log entry may quote the scheme tag alone, but must not repeat the private-mode marker beside it.
 
 ## Opening a private-mode session — `/private`
 
@@ -87,14 +94,21 @@ posture, not a third session kind; the tooling keys on the profile marker, not o
 
 ## Details kept besides the number
 
-The number is always kept from the AI service. Besides it, the operator chooses per person, once, which
-routine details stay on the Mac — names, date of birth, relatives' and contacts' names, phones,
-addresses, e-mails, other numbers — and sessions see the handle, the age and placeholders instead.
+The number is always kept from the AI service, and so are the person's other details. On their pages,
+masking looks for every kind (names, date of birth, relatives' and contacts' names, other ID and
+document numbers, addresses, phones, e-mails, case, visit and order numbers), whether or not a value is
+recorded. In their record, the values the operator records through the identity form are replaced by
+placeholders, except a number or other short value under five letters or digits, too common to look for
+alone (names and e-mails are always looked for): cover such a value by hand — and sessions see the
+handle, the age and placeholders instead.
 The sign is `⟨withheld:details-kept⟩` on the private-mode line, which the identity tool writes there:
 then placeholders for every kept kind, never a request for such a detail in the chat, and the session
-rules, setup steps and tooling in `tools/private-mode/topics/kept-details.md`. No sign: work as above.
+rules, setup steps and tooling in `tools/private-mode/topics/kept-details.md`. No sign: the setup is not
+finished; finish it (`topics/kept-details.md`) before any page.
 
-## What may reach a model — the gate
+## What may reach the AI service — the gate
+
+Masking's local model, on this Mac, is the one model that reads a page before approval.
 
 - **Only an approved, freshly verified page.** `redact_ids.py` takes a page no further than
   `AWAITING_OPERATOR`: a clean exit is never approval. Only the operator's eyeball, recorded by
@@ -104,7 +118,7 @@ rules, setup steps and tooling in `tools/private-mode/topics/kept-details.md`. N
   person's `med/sources/_redacted/` is outside this gate: it holds the bytes a model already saw at
   intake, and the ownership ledger binds them (guard L13). That binding catches a page changed after
   filing, not one filed unmasked: file only pages this gate passed. This never permits a session to
-  open the page image of a person whose details are kept.
+  open the unmasked original of a person whose details are kept.
 - **The eyeball gate is mandatory.** Do not proceed to any model pass until the operator confirms.
   The gate is the backstop for the one residual-risk channel: an identifier rendered in a form local
   OCR cannot read (handwriting, stamps, blur). The verify loop's convergence is **necessary, never
@@ -150,7 +164,8 @@ code that may hold it (*Which number*).
 
 ## What it does not protect
 
-- Guards **the designated number** the tag names (ADR-0062), and other details only where the operator chose to keep them (*Details kept besides the number*); the rest reach the API as in normal operation (the profile itself is API-visible context).
+- Guards **the designated number** the tag names (ADR-0062) and the person's other details: on Polish and US pages those masking finds, not promised (`topics/masking.md`); in the record, those recorded through the identity form (*Details kept besides the number*). The rest reach the AI service as in normal operation (the profile itself is API-visible context).
+- Switching it off opens everything: documents that come after are not masked, and the originals of documents masked before become readable to sessions; their masked copies and the record's placeholders stay. To keep a person's old originals closed, keep private mode on.
 - Single-sided: protects the ingestion path, not anything already pasted into a chat.
 - Stops honest slips in Claude Code, not in other apps, copies or screenshots.
 - An identifier local OCR cannot read, even on a darkened copy of the page (a very faint number),

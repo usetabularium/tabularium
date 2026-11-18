@@ -79,9 +79,10 @@ Visit [usetabularium.com](https://usetabularium.com) for more information.
   copy.
 - **A behavioural eval** (`evals/`) for the care rules no check can hold, so a model change shows up
   in a rerun, not in a handout. [What it shows and does not](evals/README.md#what-the-evidence-shows-and-does-not).
-- **Private mode (experimental, opt-in)**: masks a person's national ID number on your Mac and holds
-  each page for your review before any AI pass. Only Polish and US numbers are supported; any other
-  you cover by hand. It can miss one, so your review is the last line.
+- **Private mode (experimental)**: on Polish and US documents, masks a person's national ID number,
+  names, addresses, phones and other personal details on your Mac with a local model, and holds each page
+  for your review before any AI pass. It can miss some, so your review is the last line. Other languages
+  are not supported yet.
   [Setup and limits](tools/private-mode/README.md).
 
 ## Known limitations

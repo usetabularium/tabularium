@@ -650,6 +650,49 @@ class VerifyTests(unittest.TestCase):
         self.assertNotIn('alpha', out)
         self.assertNotIn('source__a', out)
 
+    def test_identifier_in_a_path_reds_while_identity_file_keeps_private_mode_on(self):
+        # the ledger's predicate is the one rule: with the marker edited away, the identity file still there, the
+        # identifier check on source paths runs and nothing renders the number
+        t = Tree(self); self._one_source_patient(t)
+        with open(os.path.join(t.root, 'patients', 'alpha', '.never-api-identity.json'), 'w') as fh:
+            fh.write('{}\n')
+        self.assertTrue(fsverify.is_private_mode(os.path.join(t.root, 'patients', 'alpha', 'profile.md')))
+        t.src('alpha', '2026-01-02__source__01020312340.pdf', b'B')
+        ok, f = t.is_green(); self.assertFalse(ok)
+        self.assertTrue(any('residue in a path' in x.category for x in f))
+        self.assertNotIn('01020312340', '\n'.join(x.render() for x in f))
+
+    def test_the_identity_file_name_matches_its_owner(self):
+        self.assertEqual(fsverify._IDENTITY_NAME, fsverify._schemes().IDENTITY_NAME)
+
+    def test_identity_file_without_a_profile_is_private(self):
+        t = Tree(self); t.patient('alpha')
+        pdir = os.path.join(t.root, 'patients', 'alpha')
+        os.remove(os.path.join(pdir, 'profile.md'))
+        self.assertEqual(fsverify.person_status(t.root, 'alpha'), 'unknown')
+        with open(os.path.join(pdir, '.never-api-identity.json'), 'w') as fh:
+            fh.write('{}\n')
+        self.assertEqual(fsverify.person_status(t.root, 'alpha'), 'private')
+        self.assertTrue(fsverify.private_mode_in_use(t.root))
+
+    def test_cli_red_withholds_path_while_identity_file_keeps_private_mode_on(self):
+        # the marker edited away, the identity file still there: on by the one rule (id_schemes.private_state)
+        t = Tree(self); self._one_source_patient(t)
+        idf = os.path.join(t.root, 'patients', 'alpha', '.never-api-identity.json')
+        with open(idf, 'w') as fh:
+            fh.write('{}\n')
+        t.src('alpha', '2026-01-01__source__a.pdf', b'DRIFTED')
+        code, out = self._cli_verify(t)
+        self.assertEqual(code, 1)
+        self.assertIn(fsverify.WITHHELD_PRIVATE, out)
+        self.assertNotIn('source__a', out)
+        with open(os.path.join(t.root, 'patients', 'alpha', 'profile.md'), 'a') as fh:
+            fh.write('- Private mode: ⟨private-mode-off⟩ off since 2026-11-17\n')
+        with open(idf, 'w') as fh:
+            fh.write('{"off": "2026-11-17"}\n')
+        code, out = self._cli_verify(t)
+        self.assertIn('patients/alpha/med/sources/2026-01-01__source__a.pdf', out)
+
     def test_cli_shared_path_withheld_only_while_private_mode_in_use(self):
         t = Tree(self); t.patient('alpha')
         t.shared('scan.pdf', b'evidence-shaped')
@@ -1441,6 +1484,16 @@ class AppendWriterTests(unittest.TestCase):
         t = _migrated(self)
         with open(os.path.join(t.root, 'patients', 'alpha', 'profile.md'), 'a', encoding='utf-8') as fh:
             fh.write('\n- Private mode: synthetic ⟨never-API⟩\n')
+        t.src('alpha', '2026-02-02__source__b.pdf', b'BBBB')
+        with self.assertRaisesRegex(append.AppendStop, 'in a new record field'):
+            append.add_source(t.root, 'alpha', 'med/sources/2026-02-02__source__b.pdf',
+                              identity_source='ref 12345678901 basis', today='2026-07-18')
+
+    def test_residue_in_a_new_field_refused_while_identity_file_keeps_private_mode_on(self):
+        # the marker edited away, the identity file still there: the ledger's check on manifest fields still runs
+        t = _migrated(self)
+        with open(os.path.join(t.root, 'patients', 'alpha', '.never-api-identity.json'), 'w') as fh:
+            fh.write('{}\n')
         t.src('alpha', '2026-02-02__source__b.pdf', b'BBBB')
         with self.assertRaisesRegex(append.AppendStop, 'in a new record field'):
             append.add_source(t.root, 'alpha', 'med/sources/2026-02-02__source__b.pdf',

@@ -16,8 +16,8 @@ inline in `HANDOVER.md`.
 ## Decision
 
 What holds now: `contributing/documentation.md`, `CONTRIBUTING.md` → *Open work*,
-`contributing/instances.md`, `checks/RECORD-SET` and `checks/PUBLISH-HOLD`. The care freeze and
-push ledger in point 2 still stand; point 5 states the current development rule.
+`contributing/instances.md`, `checks/RECORD-SET` and `checks/PUBLISH-HOLD`. The care freeze in point 2
+still stands; point 5 states the current development rule.
 
 1. **Claude Code handover prompts are numbered and append-only** (date not recorded), like ADRs,
    so the trail is greppable and gap-evident: `cc-prompts/NNN-<slug>.md`, next free three-digit
@@ -28,7 +28,8 @@ push ledger in point 2 still stand; point 5 states the current development rule.
    development instance where the export runs. So: `cc-prompts/` is frozen at 036 as care history,
    nothing added or renumbered; development continues as numbered `_inbox/` handovers under one
    register and the same rules; the flip-time export runbook, once `cc-prompts/001`, is handover 28;
-   `checks/PUBLISH-HOLD` is both the ledger of executed pushes and the sentinel that gates them. The
+   `checks/PUBLISH-HOLD` is the sentinel that gates pushes; since the public flip (operator,
+   2026-11-11) it keeps no ledger, as the public repository's history records each push. The
    rationale stands; only the folder differs per instance.
 3. **Handovers are cited by number** (2026-10-04), since an archived handover's path went stale.
 4. **Numbering retired** (operator, 2026-10-04). A handover is a plain note with a kickoff block,

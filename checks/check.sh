@@ -64,13 +64,25 @@ LOC_MARK='⟨never-API⟩'
 LOC_ANY_PRIVATE=0
 # $1 = a person folder -> public | private | unknown. Never follows a link, opens only a regular file.
 loc_status(){
-  if [ -L "$1" ] || [ ! -d "$1" ] || [ -L "$1/profile.md" ] || [ ! -f "$1/profile.md" ]; then
-    echo unknown; return
+  if [ -L "$1" ] || [ ! -d "$1" ]; then echo unknown; return; fi
+  if [ -L "$1/profile.md" ] || [ ! -f "$1/profile.md" ]; then
+    # no usable profile beside an identity file: nothing can say off, so private mode is on
+    if [ -e "$1/.never-api-identity.json" ] || [ -L "$1/.never-api-identity.json" ]; then echo private
+    else echo unknown; fi
+    return
   fi
   # Bytes, here and wherever the marker is searched: under a UTF-8 locale grep can miss it after a
   # byte that is not UTF-8, or anywhere after a NUL byte.
   LC_ALL=C grep -qF "$LOC_MARK" "$1/profile.md" 2>/dev/null
-  case $? in 0) echo private ;; 1) echo public ;; *) echo unknown ;; esac
+  case $? in 0) echo private; return ;; 1) ;; *) echo unknown; return ;; esac
+  # The marker edited away while the identity file stands: private mode stays on unless switched off, by the
+  # one rule (id_schemes.py --state, ADR-0081); without python3 it cannot be ruled off, so it is private.
+  if [ -e "$1/.never-api-identity.json" ] || [ -L "$1/.never-api-identity.json" ]; then
+    if [ "$(python3 "$SELF_ROOT/tools/private-mode/id_schemes.py" --state "$1" 2>/dev/null)" = off ]; then echo public
+    else echo private; fi
+    return
+  fi
+  echo public
 }
 # $1 = a tree-relative path -> the person folder it lies in: `…patients/<h>` at any depth (L20 looks
 # for records misplaced anywhere), the parent of a `med/` otherwise, `_shared` for the joint lane,
@@ -813,8 +825,9 @@ l10_scan(){ # file shape
 # tools/private-mode/id_schemes.py, which prints an outcome code and the person's union shape, never a line.
 # Only the exact tag decides (ADR-0077): no tag read means every row of the list is searched. A tag of the
 # key `unlisted` alone (a number not on the list, covered by hand) names no shape: L10_SHAPE is empty and the
-# person's text is not searched. A mistyped tag on a marker line reds; in the Identity section a tag on
-# another line reds as misplaced. An unreadable list reds only here, for a marked person. Sets L10_SHAPE, or
+# person's text is not searched. One structural rule reads the marker line (ADR-0079): a ⟨…⟩ token that is not a
+# known tag in its exact form, or a bracket that does not close on the line, reds; words outside brackets never
+# do; in the Identity section a tag on another line reds as misplaced. An unreadable list reds only here, for a marked person. Sets L10_SHAPE, or
 # reds and returns 1. Without python3 the tag cannot be read, so L10 reds.
 l10_shape(){ # profile
   local res arc nl='
@@ -824,14 +837,16 @@ l10_shape(){ # profile
     0:NOTLISTED) L10_SHAPE=""; return 0 ;;
     "0:TAG "*"${nl}SHAPE "?*) L10_SHAPE="${res#*${nl}SHAPE }"; return 0 ;;
     0:LIST) err L10 "the private-mode number list is missing, malformed or unreadable — L10 is blinded"; return 1 ;;
-    0:MISPLACED)
-      err L10 "the private-mode number tag is in one profile's Identity section but not on the line carrying the private-mode marker (locator withheld) — move it onto that line"; return 1 ;;
-    0:REPEATED)
-      err L10 "the private-mode number tag appears more than once on the private-mode line in one profile (locator withheld) — keep one"; return 1 ;;
-    0:MALFORMED)
-      err L10 "the private-mode number tag is malformed in one profile (locator withheld) — the form is ⟨id-scheme KEY⟩ or ⟨id-scheme KEY,KEY⟩"; return 1 ;;
-    0:UNKNOWN)
-      err L10 "the private-mode number tag in one profile names a scheme the number list does not know (locator withheld) — choose the intended key from the number list; if the number is not on it, use the key unlisted, name its issuing country in words, and cover it by hand before scanning"; return 1 ;;
+    "0:MISPLACED "*)
+      err L10 "the private-mode number tag is in one profile's Identity section but not on the line carrying the private-mode marker (line ${res#MISPLACED } of that profile; locator withheld) — move it onto that line"; return 1 ;;
+    "0:REPEATED "*)
+      err L10 "the private-mode number tag appears more than once on the private-mode line in one profile (line ${res#REPEATED } of that profile; locator withheld) — keep one"; return 1 ;;
+    "0:BRACKET "*)
+      err L10 "the private-mode line in one profile holds a ⟨…⟩ token that is not a known tag in its exact form, or a bracket that does not close on the line (line ${res#BRACKET } of that profile; locator withheld) — fix the line"; return 1 ;;
+    "0:MALFORMED "*)
+      err L10 "the private-mode number tag is malformed in one profile (line ${res#MALFORMED } of that profile; locator withheld) — the form is ⟨id-scheme KEY⟩ or ⟨id-scheme KEY,KEY⟩"; return 1 ;;
+    "0:UNKNOWN "*)
+      err L10 "the private-mode number tag in one profile names a scheme the number list does not know (line ${res#UNKNOWN } of that profile; locator withheld) — choose the intended key from the number list; if the number is not on it, use the key unlisted, name its issuing country in words, and cover it by hand before scanning"; return 1 ;;
     *) err L10 "the private-mode number tag could not be read in one profile (locator withheld) — L10 is blinded (python3 missing or not running — see tools/private-mode/check-setup.sh)"; return 1 ;;
   esac
 }
@@ -869,6 +884,10 @@ for d in patients/*/; do
     fi
     [ "$mrc" -eq 0 ] || continue                            # no marker → not private-mode → out of L10 scope
     L10_ANY_PRIVATE=yes
+    # ADR-0081: private mode is one level; a leftover fuller-masking tag changes nothing (exact token only)
+    if LC_ALL=C grep -qF '⟨masking:fuller⟩' "$prof" 2>/dev/null; then
+      warn L10 "one profile carries the retired fuller-masking tag (locator withheld): remove it when convenient; it changes nothing"
+    fi
     l10_shape "$prof" || continue
     [ -z "$L10_SHAPE" ] || case "|$L10_SHARED_SHAPE|" in *"|$L10_SHAPE|"*) ;; *) L10_SHARED_SHAPE="${L10_SHARED_SHAPE:+$L10_SHARED_SHAPE|}$L10_SHAPE" ;; esac
   else
@@ -995,7 +1014,8 @@ py_people(){ local p; for p in patients/*; do { [ -d "$p" ] || [ -L "$p" ]; } &&
 # and document digit runs, the street with its number — must not stand in the profile or medications,
 # nor in any other *.md named, or (a transcription) filed, on or after the day that value was
 # recorded; nmed/ never. The identity file is read by the local tool only; output is category-only,
-# locators withheld; L10's dated waiver applies. FAIL CLOSED: an identity file without the marker, an
+# locators withheld; L10's dated waiver applies. FAIL CLOSED: an identity file without the marker (or the off
+# token with its off day: ADR-0081), an
 # unreadable ledger, or a placeholder in the profile or medications with the identity file missing
 # reds; without python3, either sign reds. An identity file or a placeholder wakes the scan, so a lost
 # file reds instead of switching the scan off.

@@ -1,6 +1,6 @@
 # The US number — `us-ssn`
 
-Read when: the private-mode line of the person you work for names `us-ssn`, or has no exact tag,
+Read when: the private-mode line of the person you work for names `us-ssn`, or has no number tag,
 before masking or filing for them (`../README.md` → *Which number*). Every rule there still holds;
 this page adds what belongs to this number.
 
@@ -21,17 +21,19 @@ digits (a phone or record number has that shape).
 
 ## What page masking does not cover
 
-Of this number: its last four printed neither masked nor beside a label, and a printed code (barcode,
-QR) that may hold it. Cover those by hand before scanning (`../README.md` → *Before you scan*).
-Medicare and other insurance member numbers, names and addresses are not masked either; covering
-them is the operator's choice.
+Of this number: its last four printed neither masked nor beside a label. Cover it by hand before scanning
+(`../README.md` → *Before you scan*). Names, addresses and other personal details are masked as on any page
+(not promised: `../topics/masking.md`); Medicare and other insurance member numbers were not measured, so
+cover them by hand when they must stay hidden.
+
+At the look-over, point the operator to the two places where a number left visible was missed in
+the look-over test on invented pages: a sticker or label box beside a barcode, and digits standing
+alone beside a diagnosis.
 
 ## When a run is refused for this number
 
 - "none is recorded for us-ssn": check the run passed `--number-from-identity patients/<handle>`; if
   it did, read the number first (*How the tool learns the person's number*); the pages wait.
-- The reading refuses when the line names more than one number that holds no date: the operator
-  decides which is read, the tag names that one alone while it is read, then the full tag returns.
 
 ## Setup beyond the common tools
 

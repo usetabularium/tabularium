@@ -1,6 +1,6 @@
 # ADR-0077 — Private mode decides by the exact tag alone: an unlisted number is a key, no tag searches every row
 
-- **Status:** Accepted 2026-11-10 (operator); supersedes in part ADR-0073 point 1 (no tag means the first row) and point 2, and ADR-0076 point 2 (the phrase "number not on the list" names no scheme)
+- **Status:** Accepted 2026-11-10 (operator); supersedes in part ADR-0073 point 1 (no tag means the first row) and point 2, and ADR-0076 point 2 (the phrase "number not on the list" names no scheme); points 3 and 4 superseded in part by ADR-0079 2026-11-15 (one structural rule for the marker line)
 - **Date:** 2026-11-10
 - **Deciders:** operator (+ assistant)
 

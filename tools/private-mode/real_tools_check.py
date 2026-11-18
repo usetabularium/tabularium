@@ -31,6 +31,22 @@ page 1's masks reused, page 2's mask leaking onto page 1, no rotation, --lang ig
 must fail its own assertion; a
 broken run that passes means this check cannot see that breakage.
 
+With --fuller (private mode's masking, fuller_masking.py, ADR-0081; needs Pillow, zbar, Polish OCR data and
+Ollama with one of the two measured models, so it loads the model: a minute or two) it instead draws one invented Polish page
+with a name, a phone, the number and a drug line, runs redact_ids.py for an invented private-mode person with an
+identity file, and asserts:
+  FULLER_RAN            the manifest notes the step, and the run ends at the gate (exit 0 or 10)
+  MODEL_RECORDED        the manifest names the model preflight chose
+  NAME_HIDDEN, PHONE_HIDDEN, NUMBER_HIDDEN   real tesseract reads none of them from the output page, and every
+                        pixel of every part (given name and surname, each group of the phone, the whole number) is black
+  MODEL_USED            a name only the model can find (not among the kept details, no label beside it) is
+                        hidden, every pixel of both its parts black, and the page carries no MODEL_REPLY_UNREADABLE
+  DRUG_KEPT             the drug line is still read
+with two controls, each of which must give a real page: the same page for a person without private mode must run
+without a pipeline error and show the name, and a run whose model answers with an empty (schema-shaped) list must
+end at the gate with its reply read and leave both parts of the other person's name readable (else the check cannot
+see that inference contributed nothing).
+
 Output is exit tokens and counts only: no number, no OCR text, no path.
 Exit: 0 REAL_TOOLS_OK · 1 CHECK_FAILED · 2 TOOLS_ABSENT · 3 TOOLS_WRONG_VERSION · 4 CONTROL_NOT_CAUGHT ·
       5 SETUP_ERROR (the invented pages or the pipeline could not be made to run) · 64 usage.
@@ -396,6 +412,11 @@ def run_broken(mode, argv):
     """Child mode: redact_ids.main with one fault put in, to prove this check sees it."""
     sys.path.insert(0, HERE)
     import redact_ids as R
+    if '--inbox' in argv:          # the invented care folder's people: the tray's person is found there
+        tray = argv[argv.index('--inbox') + 1]
+        people = os.path.dirname(os.path.dirname(os.path.dirname(tray)))
+        if os.path.basename(people) == 'patients':
+            R.PATIENTS = people
     if mode == 'zero-pad':
         orig = R.pad_clamp
         R.pad_clamp = lambda box, W, H, pad: orig(box, W, H, 0)
@@ -425,16 +446,162 @@ def run_broken(mode, argv):
                 cmd[cmd.index('-r') + 1] = '300'
             return orig(cmd, *a, **k)
         R.run_checked = run_checked
+    elif mode == 'no-inference':     # the local model answers every page with an empty, schema-shaped list
+        import fuller_masking as F
+        F.OllamaClient.chat = lambda self, *a, **k: dict(content=EMPTY_REPLY, done_reason='stop')
     elif mode != 'none':
         return EXIT_USAGE
     return R.main(argv)
 
 
+# ---- private mode's masking on the real tools and the real model (--fuller) ----
+FULLER_NAME = ('Ewa', 'Przykladowa')          # invented
+FULLER_PHONE = '600 123 457'                  # invented
+FULLER_DRUG = 'Metformina'
+FULLER_OTHER = ('Tomasz', 'Zmyslony')         # invented; not in the identity file and no label beside it
+FULLER_LINES = ('Karta informacyjna leczenia szpitalnego', 'Pacjent: %s %s' % FULLER_NAME,
+                'tel. ' + FULLER_PHONE, 'Identity number', 'Zalecenia: %s 500 mg 1-0-1' % FULLER_DRUG,
+                'Na wizyte przyszla z synem %s %s' % FULLER_OTHER, 'Kontrola w poradni za 4 tygodnie')
+EMPTY_REPLY = '{"items": [], "codes": [], "unreadable": [], "owner": "match"}'   # schema-shaped, lists nothing
+
+
+def _glyph_box(line, before, part):
+    """(x, y, w, h) of `part`'s glyphs where line number `line` of the page draws it after the text `before`,
+    measured by ImageMagick as _number_box measures the number: the right edge of `before + part` less the width
+    of `part` alone."""
+    def probe(text):
+        r = _run(_im() + ['-size', f'{PAGE_W}x{PAGE_H}', 'xc:white', '-font', _font(), '-pointsize', '36', '-fill',
+                          'black', '-annotate', f'+100+{200 + 100 * line}', text, '-format', '%@', 'info:'])
+        m = re.fullmatch(r'(\d+)x(\d+)\+(\d+)\+(\d+)', r.stdout.strip())
+        if r.returncode != 0 or not m:
+            raise Setup('a detail box could not be measured')
+        w, h, x, y = map(int, m.groups())
+        return x, y, w, h
+    x, _, w, _ = probe(before + part)
+    _, y, pw, ph = probe(part)
+    return x + w - pw, y, pw, ph
+
+
+def _fuller_boxes():
+    """{what: [glyph boxes]} on the page: every part of the kept name and of the phone, and of the name only the
+    model can find."""
+    name_at, phone_at = FULLER_LINES.index('Pacjent: %s %s' % FULLER_NAME), FULLER_LINES.index('tel. ' + FULLER_PHONE)
+    other_line = 'Na wizyte przyszla z synem %s %s' % FULLER_OTHER
+    other_at, other_before = FULLER_LINES.index(other_line), other_line[:other_line.index(FULLER_OTHER[0])]
+    groups = FULLER_PHONE.split(' ')
+    return {'name': [_glyph_box(name_at, 'Pacjent: ', FULLER_NAME[0]),
+                     _glyph_box(name_at, 'Pacjent: %s ' % FULLER_NAME[0], FULLER_NAME[1])],
+            'other': [_glyph_box(other_at, other_before, FULLER_OTHER[0]),
+                      _glyph_box(other_at, other_before + FULLER_OTHER[0] + ' ', FULLER_OTHER[1])],
+            'phone': [_glyph_box(phone_at, 'tel. ' + ' '.join(groups[:i] + ['']), g) for i, g in enumerate(groups)]}
+
+
+def _fuller_person(root, private):
+    """An invented person in root/patients/person: profile with the marker (or without it), an identity file
+    written through identity.py for a private-mode person only (the pipeline refuses one without the marker),
+    one page in the tray. Its folder."""
+    sys.path.insert(0, HERE)
+    import identity
+    import datetime
+    pdir = os.path.join(root, 'patients', 'person')
+    os.makedirs(os.path.join(pdir, 'med', '_inbox'))
+    with open(os.path.join(pdir, 'profile.md'), 'w', encoding='utf-8') as f:
+        f.write('## Identity\n- Private mode %s\n' % ('%s ⟨id-scheme pl-id⟩' % identity.MARK if private else 'none'))
+    data, day = identity.empty(), datetime.date(2026, 1, 1)
+    identity.add(data, 'patient_names', [dict(given=FULLER_NAME[0], family=FULLER_NAME[1])], day)
+    identity.add(data, 'dob', [DOB], day)
+    identity.add(data, 'phones', [FULLER_PHONE], day)
+    if private:
+        identity.write(pdir, data)
+    png = os.path.join(root, 'page.png')
+    _page_png(png, FULLER_LINES, True, 0)
+    pdf = os.path.join(pdir, 'med', '_inbox', 'page.pdf')
+    if _run(_im() + [png, '-density', str(DPI), '-units', 'PixelsPerInch', pdf]).returncode != 0:
+        raise Setup('a pdf could not be built')
+    return pdir
+
+
+def _fuller_run(root, private, brk='none'):
+    pdir = _fuller_person(root, private)
+    for sub in ('render', 'work', 'redacted'):
+        os.makedirs(os.path.join(root, sub))
+    log = os.path.join(root, 'run.json')
+    # No -I here, unlike the number-only run: care runs redact_ids.py without -I, and setup installs Pillow in
+    # the user site, which -I hides, so masking would refuse for a missing Pillow that care has.
+    cmd = [sys.executable, os.path.abspath(__file__), '--run-broken', brk, '--', '--inbox', os.path.join(pdir, 'med', '_inbox'), '--render',
+           os.path.join(root, 'render'), '--work', os.path.join(root, 'work'), '--redacted',
+           os.path.join(root, 'redacted'), '--log', log, '--scheme', SCHEME, '--dob', DOB, '--dpi', str(DPI)]
+    r = _run(cmd + ['--label-token', 'Identity number'])
+    if not os.path.isfile(log):
+        raise Setup('the pipeline wrote no run log (exit %d)' % r.returncode)
+    doc = json.load(open(log))['documents'][0]
+    png = os.path.join(root, 'redacted', doc['doc'], 'page-01.png')
+    text = ' '.join(_ocr_texts(png)) if os.path.isfile(png) else ''
+    man = os.path.join(root, 'redacted', doc['doc'], 'manifest.json')   # the persisted manifest itself
+    doc['manifest'] = json.load(open(man)) if os.path.isfile(man) else {}
+    return r.returncode, doc, text
+
+
+def main_fuller():
+    sys.path.insert(0, HERE)
+    import fuller_masking
+    try:
+        chosen = fuller_masking.preflight().model
+    except fuller_masking.Unavailable:
+        print('TOOLS_ABSENT fuller-masking')
+        return EXIT_ABSENT
+    root = os.path.realpath(tempfile.mkdtemp(prefix='tabularium-real-tools-fuller-'))
+    try:
+        boxes, number_box = _fuller_boxes(), _number_box()
+        code, doc, text = _fuller_run(os.path.join(root, 'on'), True)
+        off_code, _, plain = _fuller_run(os.path.join(root, 'off'), False)
+        empty_code, empty_doc, empty_text = _fuller_run(os.path.join(root, 'no-inference'), True, 'no-inference')
+        digits = re.sub(r'\D', '', text)
+        out_png = os.path.join(root, 'on', 'redacted', doc['doc'], 'page-01.png')
+        black = lambda bs, pad: all(_dark(out_png, _in_box(b, pad)) for b in bs)
+        flags = lambda d: {f for p in d.get('pages', []) for f in p.get('flags', [])}
+        model_used = (FULLER_OTHER[1].lower() not in text.lower() and black(boxes['other'], 1)
+                      and 'MODEL_REPLY_UNREADABLE' not in flags(doc))
+        results = {'FULLER_RAN': code in (0, 10) and 'FULLER_MASKING' in doc.get('notes', []),
+                   'MODEL_RECORDED': doc['manifest'].get('masking_model') == chosen,
+                   'NAME_HIDDEN': FULLER_NAME[1].lower() not in text.lower() and black(boxes['name'], 1),
+                   'PHONE_HIDDEN': re.sub(r'\D', '', FULLER_PHONE) not in digits and black(boxes['phone'], 1),
+                   'NUMBER_HIDDEN': NUMBER[:6] not in digits and black([number_box], MARGIN),
+                   'MODEL_USED': model_used,
+                   'DRUG_KEPT': FULLER_DRUG.lower() in text.lower()}
+        for a, v in sorted(results.items()):
+            print(('pass ' if v else 'FAIL ') + a)
+        # each control must give a real page: the person without private mode runs with no pipeline error and their
+        # name reads; with the model's empty reply the run ends at the gate, its reply was read, and the name only the
+        # model can find reads whole, so inference added nothing
+        caught_off = off_code in (0, 10) and FULLER_NAME[1].lower() in plain.lower()
+        caught_empty = (empty_code in (0, 10) and 'MODEL_REPLY_UNREADABLE' not in flags(empty_doc)
+                        and all(p.lower() in empty_text.lower() for p in FULLER_OTHER))
+        print(('caught ' if caught_off else 'MISSED ') + 'no-private-mode')
+        print(('caught ' if caught_empty else 'MISSED ') + 'no-inference')
+        caught = caught_off and caught_empty
+        if not all(results.values()):
+            print('CHECK_FAILED failed=%d of %d' % (sum(not v for v in results.values()), len(results)))
+            return EXIT_CHECK_FAILED
+        if not caught:
+            print('CONTROL_NOT_CAUGHT missed=%d of 2' % ((not caught_off) + (not caught_empty)))
+            return EXIT_CONTROL
+        print('REAL_TOOLS_OK fuller checks=%d controls=2' % len(results))
+        return EXIT_OK
+    except Setup as e:
+        print('SETUP_ERROR ' + str(e))
+        return EXIT_SETUP
+    finally:
+        shutil.rmtree(root, ignore_errors=True)
+
+
 def main(argv):
     if len(argv) >= 3 and argv[0] == '--run-broken' and argv[2] == '--':
         return run_broken(argv[1], argv[3:])
+    if argv == ['--fuller']:
+        return main_fuller()
     if argv:
-        print('usage: python3 tools/private-mode/real_tools_check.py   (no arguments)')
+        print('usage: python3 tools/private-mode/real_tools_check.py [--fuller]')
         return EXIT_USAGE
     try:
         absent, old = tool_problems()

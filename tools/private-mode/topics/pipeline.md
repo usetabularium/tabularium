@@ -10,7 +10,8 @@ present the operator eyeball gate, or file a masked page. The rules every privat
 All local; no network. `bash tools/private-mode/check-setup.sh` names each missing tool with its
 install command (the list: `tools/private-mode/topics/setup.md`); poppler's optional
 `pdfinfo` cross-checks the page count. `redact_ids.py` refuses to start (exit 64) if `pdftoppm`,
-`tesseract` or ImageMagick is missing from `PATH`.
+`tesseract` or ImageMagick is missing from `PATH`, and also when the local model, the barcode reader,
+Python 3.10+ or Pillow 12.3.0 is missing (`topics/masking.md`).
 
 ## Run states
 
@@ -95,24 +96,27 @@ python3 tools/private-mode/redact_ids.py \
   tool reads the person's own number from their identity file (`topics/kept-details.md` → *A number with no
   date inside*) and searches it whole, through OCR's misreads, in place of that scheme's shape rules;
   without one it refuses and the pages wait.
-- `--label-token` enables the third detection rule (numeric tokens near the printed label). It is
+- `--papers pl` or `--papers us`: the operator's word on the documents in the tray, asked only when the
+  private-mode line names both numbers or a number not on the list (otherwise the line decides); it picks
+  the reading and the rules. A run that needs it and lacks it, or names other papers than the line, is
+  refused (`topics/masking.md` → *What it needs*).
+- `--label-token` enables the third detection rule (numeric tokens near the printed label) and, on Polish
+  pages, the check for another person's number beside the label; a run without it is refused. It is
   CLI-only by design: tracked files must stay free of the label string (an instance may list it as a publish-firewall token).
   It masks every number near the label, a date printed there included: a date-shaped word can be a
   piece of an identifier OCR broke up, so the tool never frees one on its own.
 - `--rules prefix,checksum,label,lowconf` (default). Over-masking is the chosen failure direction — the gate
   and the untouched original make it recoverable; an under-mask is not, once bytes leave the machine.
-  For **gate-fix reruns**, once the operator has confirmed which hits were false positives, use
-  `--rules prefix,label,lowconf`: for a number with a checksum, checksum matching also masks unrelated
-  numbers (the number's page says how often).
+  A private-mode run uses every rule; one with fewer is refused. A number masked by mistake stays
+  masked: the operator reads the untouched original and reports the value (`masking.md` → *At the
+  look-over*).
   `lowconf` masks and holds identifier-shaped words OCR read below its confidence floor, and what only a
   second read, on a darkened copy of the page, can see (faint ink OCR otherwise reads no word of), so
   each page is read twice. The page's own paper sets how dark the copy goes, the copy is deleted once
-  read, and a page that is mostly dark, or a copy more than a quarter dark, holds; leave `lowconf` out
-  only after the operator has checked on the original that such a box holds no identifier.
-  **A rerun that drops `checksum` frees every number only that rule caught.** If a number built from the
-  date of birth is on the page and only the checksum rule masked it (no `id-prefix` reason on that page), the
-  date of birth used is wrong: correct it first (a kept date of birth: the operator, `identity.py set <handle> dob`
-  at their own terminal), never rerun without the checksum rule.
+  read, and a page that is mostly dark, or a copy more than a quarter dark, holds.
+  If a number built from the date of birth is on the page and only the checksum rule masked it (no
+  `id-prefix` reason on that page), the date of birth used is wrong: correct it (a kept date of birth: the
+  operator, `identity.py set <handle> dob` at their own terminal), then rerun.
 - `--dpi 300` default; aim for ~2× the source scan's density (phone captures are often ~72 ppi →
   150 dpi is enough; beyond 2× adds blur, not detail).
 - `--log` must be a **fresh path that does not already exist** (reuse → exit 64); name it per run.
@@ -131,23 +135,19 @@ Present a per-page listing (masks, reasons, flags) and open `_redacted/` for a h
 outcomes:
 
 - *page clean* → approve (`approve_redaction.py`, no flags to accept);
-- *"no identifier on this page"* → checksum hits were coincidences; rerun that page with
-  `--rules prefix,label,lowconf` to unmask (operator word is authoritative — record it);
-- *"over-masked"* → rebuild that page keeping only prefix, label and low-confidence hits; eyeball
-  again;
+- *"no identifier on this page"* → the masks stay; approve it with them, and record the operator's
+  word. A value the record needs under a mask: the operator reads it on the untouched original and
+  reports it (B);
+- *"over-masked"* → the masks stay; a value the record needs under one: the operator reads it on the
+  untouched original and reports it (B);
 - *"a date beside the label was masked"* (`id-label-proximity`) and the record needs it → the
-  operator checks on the untouched original that the box holds only the date, and that neither its
-  digits nor any number beside it are part of the identifier. Then rerun that document alone with
-  `--rules prefix,checksum,lowconf` — the label rule off, the checksum kept. The label rule is then
-  off for every page of that document, so eyeball every page again: every occurrence of the
-  identifier must still be masked. `prefix,label,lowconf` cannot free the date: it keeps the rule
-  that masked it;
+  operator reads the date on the untouched original and reports it (B); the mask stays;
 - *`OSD_UNRELIABLE`* → the operator confirms the page's orientation explicitly; never assume
   orientation 0 (it also fires when orientation detection suggests a turn it is unsure of, left
   unapplied: a sideways page reads badly, so check its masks with care);
 - *`LOW_CONFIDENCE_CANDIDATE`* → OCR read an identifier-shaped word too faintly to trust, or only on
   a second, darkened read of the page, and it was masked: check that box on the untouched original; if it holds no identifier and hides something the
-  record needs, rerun without `lowconf`;
+  record needs, the operator reads it there and reports it (B); the mask stays;
 - *`DARKENED_READ_UNREADABLE`* → the second, darkened read came out dark (dark paper, a dark photo), so
   faint ink on that page went unchecked: the operator looks over the untouched original for a faint
   number left visible on the masked page. None → approve with `--accept-flagged`; one → a lighter scan
@@ -156,15 +156,15 @@ outcomes:
   checks on every page that their covering hides it and any printed code (barcode, QR) that may hold
   it; a page where either shows is covered and scanned
   again, then rerun;
+- *a flag masking added for a personal detail* → `topics/masking.md` → *At the look-over*;
 - *a fail-closed flag, and the page is genuinely fine as masked* → approve with
   `--accept-flagged`, which records that acknowledgement in `approval.json`.
 
 Approval is the explicit, recorded hand-off point.
 
-**Every rerun names its rules.** The run log keeps the `--rules` set; the session also writes it,
-and which rule was left out and why, into the filed transcription's masked-region note and the
-change-log line ("rerun without the label rule: the operator confirmed the box held only the
-examination date").
+**Every rerun uses every rule.** The run log keeps the `--rules` set; a value the operator frees from a
+mask is written into the masked-region note and the change-log line as their report (B) ("the operator
+read the examination date on the original").
 
 ## Approval and verification
 
@@ -197,7 +197,7 @@ python3 tools/private-mode/verify_approved.py \
 | Exit | Meaning | State reached |
 |---|---|---|
 | 0 | Clean local processing — no flag or error fired; never a proof that no identifier survived | `AWAITING_OPERATOR` (not approval) |
-| 10 | HOLD — a page carries a fail-closed flag (`LABEL_NO_CANDIDATE` / `NEAR_EMPTY_OCR` / `MASK_VERIFY_FAILED` / `CHECKSUM_ONLY_EXPECT_FALSE_POSITIVE` / `OSD_UNRELIABLE` / `LOW_CONFIDENCE_CANDIDATE` / `DARKENED_READ_UNREADABLE` / `BARE_NUMBER_ONLY`) | `AWAITING_OPERATOR`, never clean |
+| 10 | HOLD — a page carries a fail-closed flag (`LABEL_NO_CANDIDATE` / `NEAR_EMPTY_OCR` / `MASK_VERIFY_FAILED` / `CHECKSUM_ONLY_EXPECT_FALSE_POSITIVE` / `OSD_UNRELIABLE` / `LOW_CONFIDENCE_CANDIDATE` / `DARKENED_READ_UNREADABLE` / `BARE_NUMBER_ONLY`; from private mode's masking also `DETAIL_UNPLACED` / `DETAIL_UNREADABLE` / `MODEL_REPLY_UNREADABLE` / `CODE_READER_FAILED` / `OWNER_MISMATCH`) | `AWAITING_OPERATOR`, never clean |
 | 11 | ERROR — a hard failure (render / page-count mismatch / a tool step / an internal `PROCESS_ERROR`) | affected page(s) **absent** from `--redacted/<doc>/` pending a rerun |
 | 12 | Empty input — `--inbox` held zero `*.pdf` files | an error, not a successful zero-document run |
 | 64 | Invalid invocation — bad CLI args or a missing required executable | nothing processed |
@@ -233,10 +233,8 @@ exit implies `OPERATOR_APPROVED`.
 
 - **HOLD (exit 10):** eyeball the flagged page(s) in `--redacted/<doc>/`. A false positive (e.g.
   `CHECKSUM_ONLY_EXPECT_FALSE_POSITIVE`, or a `LABEL_NO_CANDIDATE`/`MASK_VERIFY_FAILED` page the
-  operator confirms is fine as masked) → approve with `--doc … --accept-flagged`. Otherwise rerun,
-  optionally narrowing `--rules` (e.g. `prefix,label,lowconf` drops noisy checksum hits, never the
-  person's own number: see `--rules` above); the rerun
-  supersedes the held set safely.
+  operator confirms is fine as masked) → approve with `--doc … --accept-flagged`. Otherwise rerun with
+  every rule (after a lighter scan, or with the cause fixed); the rerun supersedes the held set safely.
 - **ERROR (exit 11):** the run log (`--log`) gives the failing document's `error`/`error_stage`/
   `error_reason` (or the page's `error_stage`/`error_reason`/`error_type`) — stage and category
   only, never OCR text, digits or argv. Fix the cause (missing tool, corrupt PDF page, disk full)
@@ -244,8 +242,8 @@ exit implies `OPERATOR_APPROVED`.
 - **Rejected approval (exit 20/21/22/24):**
   - *20* — an artifact changed after it was eyeballed: rerun `redact_ids.py` fresh and eyeball the
     new set before approving; do not investigate the old bytes.
-  - *21* — review the flagged pages, then rerun more narrowly or approve with
-    `--doc … --accept-flagged` (optionally pinning `--accept-flags`).
+  - *21* — review the flagged pages, then approve with `--doc … --accept-flagged` (optionally pinning
+    `--accept-flags`), or rerun with every rule after fixing the cause.
   - *22* — the printed line says which: `…processing error…` → fix the cause and rerun
     `redact_ids.py` first; `could not create the approval staging area`, `promotion failed (…)` or a
     top-level `ABORT: an unexpected filesystem error…` → no redaction rerun, only a retry once the
@@ -263,7 +261,8 @@ exit implies `OPERATOR_APPROVED`.
 - Every `.ocr.md` records the original inbox filename; that it was transcribed **from the redacted
   raster**; the identifier line as
   `⟨redacted locally before model pass — not recorded, operator decision YYYY-MM-DD⟩`;
-  and every masked region as `⟨masked⟩` with what it covered (label vs over-mask).
+  and every masked region as `⟨masked⟩` with what it covered (label, over-mask or personal detail); for a
+  private-mode person, also the model that masked, as the manifest names it (`masking_model`).
 - Keep the redacted rasters — **the exact bytes the model saw** — as the audit trail under
   `med/sources/_redacted/<filed-name>/<filed-name>__page-NN.png` (date-named for the L6
   source-naming guard), and **inventory each in the ownership ledger**, since everything under

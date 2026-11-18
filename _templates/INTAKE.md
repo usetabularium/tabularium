@@ -23,25 +23,31 @@ The first run on a new Mac follows `SETUP.md` at the repository root, which come
 2. Add them to the roster in `patients/README.md` (local-only), never to `CLAUDE.md` (ADR-0007),
    each with any blood relative also on it: handle and role ("parent", "half-sibling, same parent"),
    as the operator states it, never inferred.
-3. Private mode (ADR-0029) is an early experiment and is never offered: set it only when the
-   operator asks for it for this person, in their own words. With no request, the profile's
-   private-mode line reads `— none`: skip the rest of this step. On a request, read
-   `tools/private-mode/README.md` before any page of theirs is opened and say once that it is
-   experimental and what it does not protect (*What it does not protect*). Then record their decision
-   in `profile.md` → Identity, with the country of the number printed on their papers as its number
-   tag (*Which number*),
-   and get this Mac its tools: ask in plain words what language the person's documents are in, get one
-   yes (a language pack is a download of about 650 MB), then run
+3. Private mode (ADR-0029, ADR-0081) is an early experiment. Mention it once, in one neutral line:
+   "An experimental private mode can mask the person's national number and other personal details on
+   their documents and in their record, on this Mac, from when it is turned on; ask if you want it."
+   Never set it on your own: set it only when the operator asks for it for this person, in their own
+   words. With no request, the profile's private-mode line reads `— none`: skip the rest of this step.
+   On a request, read `tools/private-mode/README.md` before any page of theirs is opened and say once
+   that it is experimental and what it does not protect (*What it does not protect*). Then get this Mac
+   its tools: ask in plain words what language the person's documents are in. Papers that are neither
+   Polish nor US: ask the operator one plain question: private mode cannot mask these papers yet, and
+   without it their documents reach the AI service unmasked; go ahead without it, or keep their
+   documents out for now? Either way the line reads `— none`: skip the rest of this step. Otherwise
+   first get one yes for what it installs (a language pack of about 650 MB, a local model of about
+   6.6 GB, the barcode reader and Pillow), then run
    `bash checks/setup-mac.sh private-mode <tesseract code>`, which installs only what is missing; its
-   lines are handled as in `SETUP.md`, step 2. Then
-   ask which other details to keep from the AI (names, date of birth, contact details and more; handle
-   and name as in step 1), by `tools/private-mode/topics/kept-details.md` → *Choosing what to keep*;
-   nothing ticked keeps only the number.
+   lines are handled as in `SETUP.md`, step 2. Only when the setup check passes, record their decision
+   in `profile.md` → Identity, with the tag naming which number their papers print (*Which number*); then the identity form. Then the operator records
+   the person's details through the identity form (handle and name as in step 1), by
+   `tools/private-mode/topics/kept-details.md` → *Recording the details*: name and date of birth
+   always, and every other detail they know: relatives' and contacts' names, other ID and document
+   numbers, addresses, phones and e-mails. All of them are kept from the AI service.
    If private mode was asked for anyone in this intake, finish steps 3 and 4 for each of those people
    before asking about anyone's documents. For a private-mode person, never offer a drag into the
    chat: link their `med/_inbox/` and say to put the pages there when ready.
 4. If private mode is set (step 3), read the page of each listed key the person's exact tag names, or
-   of every listed key when their line has no exact tag (`tools/private-mode/README.md` → *Which
+   of every listed key when their line has no number tag (`tools/private-mode/README.md` → *Which
    number*), and do the setup it names, if any.
 5. Ask each person's family history once, on screen, one call per person, filed for them once their
    ledger exists (the checklist, *Filing on-screen answers*): "Has any of <person>'s blood relatives —

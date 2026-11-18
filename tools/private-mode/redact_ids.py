@@ -4,9 +4,10 @@ Private mode (experimental, ADR-0029) — LOCAL identifier redaction before any 
 
 Purpose: when the operator declares that a patient's government identity number must never
 transit the AI service's API, this tool locates and masks that identifier on scanned documents
-LOCALLY (poppler + tesseract + ImageMagick — no LLM, no network), so the model only ever sees
-the redacted rasters. Pipeline order is the point: nothing is shown to a model until this ran
-and the operator has eyeballed the result.
+LOCALLY (poppler + tesseract + ImageMagick — no LLM, no network; for a private-mode person also a local
+model on this Mac, fuller_masking.py: ADR-0081), so the AI service only ever sees the redacted rasters. Pipeline
+order is the point: nothing is shown to the AI service until this ran and the operator has eyeballed
+the result.
 
 Safety contract (load-bearing):
   * This script is the ONLY thing that reads raw OCR text. Its stdout / JSON log contain ONLY
@@ -65,24 +66,18 @@ Detection rules (generous — over-mask beats under-mask; operator gate recovers
   over line pairs), and reads OCR confusables only within one identifier-length word, at most
   FUZZY_MAX_SUBS of them per window.
   Date-formatted tokens (e.g. 03.02.1901) are excluded from the digit stream: a printed date
-  of birth CONTAINS the prefix digits but is never the identifier itself, and DOB stays
-  API-visible on purpose (person-separation recon needs it).
-  The rules above are the sliding window of 'pl-id'. The other schemes match WHOLE printed numbers
-  instead: a run of neighbouring words on a line or across the join to the line that continues it (split
-  by spaces, a hyphen or a slash, which binds towards a number part on its far side; a label or sign
+  of birth CONTAINS the prefix digits but is never the identifier itself, and the number rules
+  leave the DOB visible on purpose (person-separation recon needs it); private mode's masking masks it.
+  The rules above are the sliding window of 'pl-id'. A token scheme ('us-ssn') matches WHOLE printed
+  numbers instead: a run of neighbouring words on a line or across the join to the line that continues it
+  (split by spaces, a hyphen or a slash, which binds towards a number part on its far side; a label or sign
   glued on in front is dropped; a date-shaped word may be part of one), never a window inside a longer
-  digit run, since their checksums are weak or absent:
-  prefix    the number opens with what the DOB gives (a set: Czech/Slovak offsets; French year and
-            month), when a DOB is given — a DOB is optional for them
-  shape     the scheme's print form (US separated; Czech/Slovak with a slash; French keyless 13 only
-            beside a French label), and the US masked form showing only the last four digits; under
-            the prefix rule. Bare nine digits (US; Czech/Slovak) mask as id-shape-bare and hold the
-            page when nothing else fired
-  checksum  forms resting on a check (French key; Czech/Slovak bare ten divisible by 11, or nine leaving
-            10 and a last 0) mask as
-            id-shape: their false-hit rate is far below 'pl-id''s, so they do not hold the page
+  digit run, since it has no checksum:
+  shape     the scheme's print form (US separated), and the US masked form showing only the last four
+            digits; under the prefix rule. Bare nine digits mask as id-shape-bare and hold the page when
+            nothing else fired
   label     the scheme's shipped label words (accent-folded, whole word; a word written in capitals
-            below matches only in capitals, so 'INS' never hits 'insulin') mask a number near them like
+            below matches only in capitals, so 'TIN' never hits 'tincture') mask a number near them like
             --label-token, a label read below the confidence floor too; only the strong ones hold the
             page when no number is near
   lowconf   such a number with a word below the confidence floor, or a low word of that length
@@ -106,8 +101,19 @@ Fail-closed flags -> route the page to the operator eyeball / HOLD, never to vis
                                          ink went unchecked — the operator checks the original for it
   BARE_NUMBER_ONLY                      only bare nine-digit numbers fired (a phone or record number can
                                          have that shape) — the operator checks what was masked
-  SCANNABLE_CODE                        French "INS à scanner": a printed code holds the number, and this
-                                         tool masks text only — the operator covers the code and rescans
+  Private mode's masking adds (fuller_masking.py; its masks carry the reason personal-detail):
+  DETAIL_UNPLACED                       a detail the model listed could not be placed, a copy of one was
+                                         listed more often than found, a detail names an OCR line the model
+                                         was never given, or the model saw a code the barcode reader did not
+                                         find — something may still be bare
+  DETAIL_UNREADABLE                     the model reports a detail it cannot read, or a digit-rich word OCR
+                                         read below its floor is left bare
+  MODEL_REPLY_UNREADABLE                no reply, a reply that misses the minimum the code needs, one cut off at
+                                         its length cap, or one whose listed details do not all end masked or
+                                         held — what the model did not list is unknown
+  CODE_READER_FAILED                    the barcode reader or the re-read around a code failed
+  OWNER_MISMATCH                        the page contradicts the person it was filed for: a question for
+                                         the operator, never a refile
   PROCESS_ERROR                         a pipeline/tool step failed for this page — NO raster is
                                          left for it (one burned before the failure is removed before
                                          promotion); the page is absent from --redacted/<doc>/
@@ -123,8 +129,7 @@ one out is refused, an extra key only masks more; in a care folder with people, 
 is a row of id-schemes.tsv, the number list guard L10 also reads, which gives its OCR language
 (--lang's default joins the rows' languages with '+'); SCHEMES below holds the detection facts. A DOB
 is required only when a selected scheme needs one ('pl-id'). These are public facts of the schemes,
-not personal data. Another scheme: a row in the list and an entry here, together. An entry without its
-row waits, its key refused (cz-sk-rc and fr-nir, until a later page round passes them).
+not personal data. Another scheme: a row in the list and an entry here, together.
 --covered-by-hand (ADR-0076): the profile's tag names the key `unlisted` (ADR-0077), and the operator
 covered that number, not on the list, by hand on every page before
 scanning, with any printed code that may hold it. It stands in place of --scheme, with --lang naming the documents' language, or beside it for
@@ -135,12 +140,6 @@ is the check of the covering.
              1,3,7,9,1,3,7,9,1,3, check digit = (10 - sum mod 10) mod 10.
   'us-ssn'   US SSN and ITIN (and other 9NN tax numbers): nine digits; never issued: area 000 or 666,
              group 00, serial 0000. No checksum, no date.
-  'cz-sk-rc' Czech and Slovak rodné číslo and the Czech insured numbers built like it: YYMMDD + three
-             digits (born before 1954) or four. Month +50 (women), +20/+70 (supplementary batch); day
-             +40 (EČP) or +50 (generated insured numbers). Ten digits divisible by 11, a weak sign only.
-  'fr-nir'   French NIR / matricule INS: sex digit, YY, MM (20-99 when unknown), five place characters
-             (Corsica 2A/2B), three order digits, then an optional key = 97 - (number mod 97), the
-             Corsican letter read as 0 and 1,000,000 (A) or 2,000,000 (B) taken off first.
 """
 import argparse, csv, datetime, glob, hashlib, json, math, os, re, secrets, shutil, stat, subprocess, sys, tempfile, time
 import unicodedata
@@ -156,7 +155,7 @@ MIN_PYTHON = (3, 8)  # os.replace/tempfile behavior relied on below is stable fr
 # ---- documented exit-status contract (handover 04) ----
 # 0  = clean local processing, zero flags/errors anywhere -> AWAITING_OPERATOR. NOT approval.
 # 10 = HOLD: >=1 page carries a fail-closed flag (label/near-empty/non-converged/checksum-only/
-#      orientation/low-confidence/darkened read unreadable/bare number only/scannable code),
+#      orientation/low-confidence/darkened read unreadable/bare number only),
 #      but no hard tool/process failure -> AWAITING_OPERATOR, but never treat as clean.
 # 11 = ERROR: >=1 document/page hit a hard failure (render/page-count/tool/process) -> some or
 #      all pages of that document are NOT in --redacted/<doc>/ pending a rerun.
@@ -172,7 +171,10 @@ EXIT_STATE_ERROR = 65
 
 HOLD_FLAGS = {'LABEL_NO_CANDIDATE', 'NEAR_EMPTY_OCR', 'MASK_VERIFY_FAILED',
               'CHECKSUM_ONLY_EXPECT_FALSE_POSITIVE', 'OSD_UNRELIABLE', 'LOW_CONFIDENCE_CANDIDATE',
-              'DARKENED_READ_UNREADABLE', 'BARE_NUMBER_ONLY', 'SCANNABLE_CODE'}
+              'DARKENED_READ_UNREADABLE', 'BARE_NUMBER_ONLY',
+              # private mode's masking (fuller_masking.FLAGS): the rules layer and the local model hold a page
+              'DETAIL_UNPLACED', 'DETAIL_UNREADABLE', 'MODEL_REPLY_UNREADABLE', 'CODE_READER_FAILED',
+              'OWNER_MISMATCH'}
 ERROR_FLAGS = {'PROCESS_ERROR'}
 DOC_ERROR_STATES = {'RENDER_FAILED', 'PAGE_COUNT_MISMATCH', 'SYMLINK_REJECTED'}
 
@@ -182,7 +184,7 @@ KNOWN_PAGE_FLAGS = HOLD_FLAGS | ERROR_FLAGS                       # HOLD_* + OSD
 KNOWN_DOC_ERRORS = DOC_ERROR_STATES | ERROR_FLAGS                 # doc-level error vocabulary (+ PROCESS_ERROR)
 KNOWN_REASONS = {'id-prefix', 'id-prefix-fuzzy', 'id-checksum', 'id-checksum-fuzzy',
                  'id-label-proximity', 'id-low-confidence', 'id-shape', 'id-shape-fuzzy', 'id-shape-bare',
-                 'id-last-four', 'id-known', 'id-known-fuzzy'}
+                 'id-last-four', 'id-known', 'id-known-fuzzy', 'personal-detail'}
 ALL_RULES = ('prefix', 'checksum', 'label', 'lowconf')
 DEFAULT_RULES = ALL_RULES
 
@@ -200,7 +202,10 @@ NEVER_API_MAP_NAME = '.never-api-source-map.json'  # LOCAL-ONLY opaque-id -> sou
 _MANIFEST_REQUIRED = {'schema_version', 'kind', 'tool', 'tool_version', 'run_id', 'doc',
                       'input_sha256', 'created_utc', 'n_pages', 'expected_pages', 'pages',
                       'error', 'notes', 'state'}
-_MANIFEST_OPTIONAL = {'error_stage', 'error_reason', 'error_type'}
+_MANIFEST_OPTIONAL = {'error_stage', 'error_reason', 'error_type', 'masking_model'}
+# the local models private mode masks with (fuller_masking.MODELS, tags only: that module needs Pillow); the manifest
+# and the run log name the one that masked
+MASKING_MODELS = ('qwen3.5:9b', 'qwen3.5:9b-q4_K_M')
 _PAGE_REQUIRED = {'page', 'w', 'h', 'n_words', 'label_seen', 'reasons', 'n_masked', 'iters',
                   'converged', 'flags', 'sha256', 'osd_deg', 'osd_conf'}
 _PAGE_OPTIONAL = {'osd_unreliable', 'rotated'}
@@ -279,7 +284,7 @@ def _us_ssn_issued(d):
     """Nine digits that could have been issued: never area 000 or 666, group 00 or serial 0000 (any 9NN)."""
     return len(d) == 9 and d.isdigit() and d[:3] not in ('000', '666') and d[3:5] != '00' and d[5:] != '0000'
 
-def _us_ssn_match(text, fuzzy, starts, rules, labelled):
+def _us_ssn_match(text, fuzzy, rules):
     """'shape' for the separated print form (its hyphens hold it where OCR split a group), 'bare' for
     nine digits that could have been issued, OCR's split of them included (but not 3-3-3, another
     country's grouping)."""
@@ -293,82 +298,9 @@ def _us_ssn_match(text, fuzzy, starts, rules, labelled):
         return 'bare'            # any 9NN too: the ITIN list has grown, and IRSN and ATIN share the form
     return None
 
-def _cz_sk_prefixes(dob):
-    """DOB -> every YYMMDD the number may open with: month +0, +50 (women), +20/+70 (supplementary
-    batch) x day +0, +40 (EČP), +50 (generated insured numbers). No calendar gate: day above 31 is real."""
-    y, m, d = int(dob[0:4]), int(dob[5:7]), int(dob[8:10])
-    return {f'{y % 100:02d}{m + mo:02d}{d + do:02d}' for mo in (0, 50, 20, 70) for do in (0, 40, 50)}
-
-def _cz_sk_divisible(s):
-    """Ten digits divisible by 11, or nine leaving 10 and a last digit 0 (how such numbers were issued)."""
-    return len(s) == 10 and s.isdigit() and (int(s) % 11 == 0 or int(s[:9]) % 11 == 10 and s[9] == '0')
-
-_CZ_SK_MONTHS = set(range(1, 13)) | set(range(51, 63)) | set(range(21, 33)) | set(range(71, 83))
-
-def _cz_sk_match(text, fuzzy, starts, rules, labelled):
-    """'prefix' when the DOB's YYMMDD opens it; else a possible month and day: 'shape' with a slash,
-    'bare' for nine digits; bare ten only when divisible by 11 (pre-1954 nine-digit numbers never are)."""
-    t = _read_number(text, fuzzy)
-    m = t is not None and re.fullmatch(r'([0-9]{6})(/| |)([0-9]{3,4})', t)
-    if not m:
-        return None
-    head, sep, tail = m.groups()
-    if 'prefix' in rules and head in starts:
-        return 'prefix'
-    month, day = int(head[2:4]), int(head[4:6])
-    if len(tail) == 4 and sep != '/':
-        return 'shape' if ('checksum' in rules and month in _CZ_SK_MONTHS
-                           and _cz_sk_divisible(head + tail)) else None
-    if 'prefix' not in rules or month not in _CZ_SK_MONTHS or not (1 <= day <= 31 or 41 <= day <= 81) \
-            or (tail == '000' and sep != '/'):      # ČSSZ: a nine-digit ending 000 is never issued
-        return None
-    return 'shape' if sep == '/' else 'bare'
-
-def _fr_nir_prefixes(dob):
-    """DOB -> the year and month the number carries after its sex digit."""
-    return {dob[2:4] + dob[5:7]}
-
-def _fr_nir_key_ok(s):
-    """15 characters: the key is 97 - (the first 13 mod 97), Corsica's letter read as 0 and 1,000,000
-    (A) or 2,000,000 (B) taken off (INSEE)."""
-    body = s[:13]
-    n = int(body.replace('A', '0').replace('B', '0')) - {'A': 1000000, 'B': 2000000}.get(body[6], 0)
-    return 97 - n % 97 == int(s[13:])
-
-def _fr_nir_read(text, fuzzy):
-    """The number's 13 or 15 characters with Corsica's letter kept, or None. Spaces anywhere (no
-    official grouping); one slash or hyphen, only before the key."""
-    s = text.replace(' ', '')
-    m = re.fullmatch(r'([^/-]{13})[/-]([^/-]{2})|([^/-]{13}|[^/-]{15})', s)
-    if not m:
-        return None
-    s = (m.group(1) + m.group(2)) if m.group(1) else m.group(3)
-    corsica = s[6] in 'AB' and (_confused(s[5]) if fuzzy else s[5]) == '2'
-    t = _read_number(s[:6] + '0' + s[7:] if corsica else s, fuzzy)
-    return t[:6] + s[6] + t[7:] if t and corsica else t
-
-def _fr_nir_match(text, fuzzy, starts, rules, labelled):
-    """'prefix' when the DOB's year and month follow the sex digit; 'shape' for 15 with a valid key,
-    or 13 (keyless) beside a French label. First digit 1-4, 7 or 8; no gate on month or place."""
-    s = _fr_nir_read(text, fuzzy)
-    if s is None or s[0] not in '123478':
-        return None
-    readings = {s}
-    if s[5] == '2':                       # OCR reads Corsica's 2A as 24 and 2B as 28, and back: try each
-        for pair in ('A4', 'B8'):
-            if s[6] in pair:
-                readings |= {s[:6] + c + s[7:] for c in pair}
-    if 'prefix' in rules and s[1:5] in starts:
-        return 'prefix'
-    if len(s) == 15 and 'checksum' in rules and any(_fr_nir_key_ok(r) for r in readings):
-        return 'shape'
-    if len(s) == 13 and 'prefix' in rules and labelled:
-        return 'shape'
-    return None
-
 # window 'sliding': digit windows over a line's stream (a strong checksum and a date in every number, so it
-# needs the DOB); 'token': whole printed numbers only. dob_prefix: what the DOB says the number opens with (the
-# sliding scheme's one prefix, a token scheme's set). labels: (label, strong) — a strong one holds a page where
+# needs the DOB); 'token': whole printed numbers only. dob_prefix: what the DOB says the sliding scheme's number
+# opens with (a token scheme has none). labels: (label, strong) — a strong one holds a page where
 # no number is near it; the operator's own --label-token is separate and stays local. needs_known: the
 # number holds no date, so a run searches the person's own number from their identity file instead of its
 # shape (ADR-0074), and refuses without one.
@@ -380,14 +312,6 @@ SCHEMES = {
                    shown=lambda d: '%s-%s-%s' % (d[:3], d[3:5], d[5:]),
                    labels=(('SSN', True), ('Social Security', False), ('ITIN', False), ('TIN', False),
                            ('TTIN', False), ('ATIN', False))),
-    'cz-sk-rc': dict(window='token', lengths=(9, 10), dob_prefix=_cz_sk_prefixes, match=_cz_sk_match,
-                     labels=(('rodné číslo', True), ('RČ', False), ('číslo pojištěnce', False),
-                             ('EČP', False), ('identifikačné číslo poistenca', False), ('IČP', False))),
-    'fr-nir': dict(window='token', lengths=(13, 15), dob_prefix=_fr_nir_prefixes, match=_fr_nir_match,
-                   labels=(('NIR', True), ('numéro de sécurité sociale', True), ('N° de sécurité sociale', True),
-                           ('Nº de sécurité sociale', True), ('numéro INSEE', False),
-                           ('matricule INS', False), ('Mat INS', False), ('INS', False), ('NIA', False),
-                           ('ouvrant droit', False))),
 }
 
 # --- ImageMagick front-end: IM7 'magick' or legacy 'convert'/'identify' ---
@@ -574,7 +498,8 @@ def _near_label(lab, w, lh):
              <= (lab['top'] + lab['height'] + 2.5 * lh) and abs(wcx - lcx) <= 14 * lh)
     return same_line_right or below
 
-TOKEN_MAX_WORDS = 17   # a French number printed one digit per box, with its slash and key
+TOKEN_MAX_WORDS = 17   # most words one printed number may span: the earlier bound, kept as is so US matching
+                       # does not move
 TOKEN_GAP = 2          # line heights between two words of one printed number
 
 _DASHES = str.maketrans(dict.fromkeys('–—\u2010\u2011\u2012\u2212', '-'))   # dashes, hyphens, minus
@@ -664,7 +589,7 @@ def _last_four(text):
     four = m.group(1)
     return all(_confused(c) for c in four) and sum(c in '0123456789' for c in four) >= 3
 
-def _token_hits(lines, lh, keys, rules, starts, fr_labels, known=()):
+def _token_hits(lines, lh, keys, rules, known=()):
     """(owner words, reason) for every whole printed number of a token scheme, and the US forms masked
     to the last four. Strict reading first; through OCR confusables only when it fails. A line and the
     line that continues it (A83) are read as one too, for a number that crosses the join."""
@@ -681,7 +606,6 @@ def _token_hits(lines, lh, keys, rules, starts, fr_labels, known=()):
         for i, j in _token_spans(lw, parts, lh):
             if cut and not i < cut <= j:
                 continue
-            labelled = any(_near_label(lab, w, lh) for lab in fr_labels for w in lw[i:j + 1])
             found = len(out)
             whole = _norm(parts[i:j + 1])
             for text in dict.fromkeys((whole, whole.strip('|'))):   # a | at an end: OCR's 1, then a table rule
@@ -691,7 +615,7 @@ def _token_hits(lines, lh, keys, rules, starts, fr_labels, known=()):
                     if k in known or n not in sch['lengths']:     # a known number replaces the shape guess
                         continue
                     for fz in (False, True):
-                        kind = sch['match'](text, fz, starts[k], rules, labelled)
+                        kind = sch['match'](text, fz, rules)
                         if kind:
                             out.append((lw[i:j + 1], 'id-shape-bare' if kind == 'bare' else
                                         'id-' + kind + ('-fuzzy' if fz else '')))
@@ -707,7 +631,7 @@ def _label_words(s):
     return re.findall(r'[A-Za-z0-9]+', _fold(s))
 
 def _same_label_word(seen, want):
-    # a word written in capitals matches only in capitals: 'INS' never hits 'insulin', 'TIN' not 'Tin'
+    # a word written in capitals matches only in capitals: 'TIN' never hits 'tincture' or 'Tin'
     return seen == want if want.isupper() else seen.lower() == want.lower()
 
 def _shipped_labels(lines, keys):
@@ -733,24 +657,20 @@ def _label_number(text):
     fz = fuzzy_digits(text)
     return len(fz) >= 4 and 2 * len(digits_only(text)) >= len(fz)
 
-_SCAN_CODE = re.compile(r'(?<![a-z0-9])ins\s*a\s*scanner(?![a-z0-9])')
-
-def _token_detect(words, good, lines, lh, keys, rules, dob, label_boxes, signals, known=()):
+def _token_detect(words, good, lines, lh, keys, rules, label_boxes, known=()):
     """The token schemes' rules (see the module docstring): (hits, label_seen, label_no_candidate)."""
     hits = []
-    starts = {k: SCHEMES[k]['dob_prefix'](dob) if dob and SCHEMES[k]['dob_prefix'] else set() for k in keys}
     all_lines = _group_lines(words)
     labels = _shipped_labels(all_lines, keys)          # a faint label still says what the number beside it is
-    fr_labels = [_box_word(o) for o, k, _ in labels if k == 'fr-nir']
-    for owners, reason in _token_hits(lines, lh, keys, rules, starts, fr_labels, known):
+    for owners, reason in _token_hits(lines, lh, keys, rules, known):
         hits.extend({'box': b, 'reason': reason} for b in _boxes_by_line(owners))
     if 'lowconf' in rules:
         hits += _low_confidence(words, min(n for k in keys for n in SCHEMES[k]['lengths']),
-                                lambda: _token_hits(all_lines, lh, keys, rules, starts, fr_labels, known))
+                                lambda: _token_hits(all_lines, lh, keys, rules, known))
 
     label_seen = label_no_candidate = False
     if 'label' in rules and labels:
-        # a printed date stays visible beside a label too (the French INS block prints the DOB)
+        # a printed date stays visible beside a label too
         units = [[w] for w in good if not is_date_word(w['text']) and _label_number(w['text'])]
         for lw in lines.values():
             parts = [None if is_date_word(w['text']) else _number_part(w['text']) for w in lw]
@@ -767,12 +687,6 @@ def _token_detect(words, good, lines, lh, keys, rules, dob, label_boxes, signals
                 label_no_candidate = label_no_candidate or not found_near
                 if label_boxes is not None:
                     label_boxes.append(([lab['left'], lab['top'], lab['width'], lab['height']], found_near))
-
-    # the French datamatrix holding the number: text masking cannot reach it, so the page holds. The page's
-    # text is searched as one, so a caption wrapped over two lines still counts.
-    if 'fr-nir' in keys and signals is not None and _SCAN_CODE.search(
-            _fold(' '.join(w['text'] for lw in all_lines.values() for w in lw)).lower()):
-        signals.add('scan-code')
     return hits, label_seen, label_no_candidate
 
 def _low_confidence(words, L, owner_hits):
@@ -841,15 +755,14 @@ def _sliding_hits(words, good, lines, lh, sch, prefix, rules):
     return hits
 
 def detect(words, W, H, prefix, rules=DEFAULT_RULES, label_token=None, scheme='pl-id', label_boxes=None,
-           dob=None, signals=None, known=None):
+           dob=None, known=None):
     """Return (hits, label_seen, label_no_candidate); hits=[{box,reason}]. No text leaves here.
     Reasons: id-prefix / id-prefix-fuzzy / id-checksum / id-checksum-fuzzy / id-label-proximity /
     id-low-confidence / id-shape / id-shape-fuzzy / id-shape-bare / id-last-four (no digits). `scheme`
-    is one key or several joined by commas; `prefix` is the sliding scheme's, `dob` (optional) gives the
-    token schemes theirs. A `label_boxes` list gets each printed label that can hold the page as (box,
-    number found near it); a `signals` set gets 'scan-code' when a French page prints its code. `known`
-    maps a scheme to the person's own number (digits): searched whole, it replaces that scheme's shape
-    rules (ADR-0074)."""
+    is one key or several joined by commas; `prefix` is the sliding scheme's; `dob` is accepted for callers
+    and unused, since no token scheme carries a date. A `label_boxes` list gets each printed label that can hold the page as (box,
+    number found near it). `known` maps a scheme to the person's own number (digits): searched whole, it
+    replaces that scheme's shape rules (ADR-0074)."""
     keys = [k for k in (scheme or '').split(',') if k]   # none: covered by hand (ADR-0076)
     known = {k: v for k, v in (known or {}).items() if k in keys}
     good = [w for w in words if w['conf'] >= CONF_MIN]
@@ -890,8 +803,7 @@ def detect(words, W, H, prefix, rules=DEFAULT_RULES, label_token=None, scheme='p
 
     token_keys = [k for k in keys if SCHEMES[k]['window'] == 'token']
     if token_keys:
-        th, seen, no_cand = _token_detect(words, good, lines, lh, token_keys, rules, dob, label_boxes, signals,
-                                          tuple(known))
+        th, seen, no_cand = _token_detect(words, good, lines, lh, token_keys, rules, label_boxes, tuple(known))
         hits.extend(th)
         label_seen = label_seen or seen
         label_no_candidate = label_no_candidate or no_cand
@@ -1008,7 +920,7 @@ def covered(box, known, tol):
                 return False
     return True
 
-def faint_hits(png, wdir, stem, a, W, H, known, label_token=None, signals=None):
+def faint_hits(png, wdir, stem, a, W, H, known, label_token=None):
     """(hits, labels, unreadable) that only a darkened copy of the page shows: OCR reads no word at all
     in faint ink, so the confidence floor never sees it. The page's own paper sets the black point. A
     hit the known boxes already cover is masked; one reaching beyond them is kept whole. `labels` are
@@ -1034,7 +946,7 @@ def faint_hits(png, wdir, stem, a, W, H, known, label_token=None, signals=None):
         labels = []
         hits, _, _ = detect(parse_tsv(ocr_tsv(dark, os.path.join(wdir, stem + '_dark.tsv'), a.lang)),
                             W, H, a.prefix, rules=a.rules, label_token=label_token, scheme=a.scheme,
-                            label_boxes=labels, dob=a.dob, signals=signals, known=getattr(a, 'known', None))
+                            label_boxes=labels, dob=a.dob, known=getattr(a, 'known', None))
     finally:
         for p in (tmp, dark):
             try:
@@ -1347,6 +1259,11 @@ def validate_document_manifest(man, doc_dir, require_awaiting=True):
         e.append('malformed created_utc')
     if not (isinstance(man.get('notes'), list) and all(isinstance(x, str) for x in man.get('notes', []))):
         e.append('malformed notes')
+    # private mode's masking ran (FULLER_MASKING) exactly when the manifest names its model: neither without the other
+    if 'masking_model' in man and man['masking_model'] not in MASKING_MODELS:
+        e.append('malformed masking model')
+    elif isinstance(man.get('notes'), list) and ('FULLER_MASKING' in man['notes']) != ('masking_model' in man):
+        e.append('masking model missing, or named without the masking note')
     ep = man.get('expected_pages')
     if not (ep is None or (_is_int(ep) and ep >= 0)):
         e.append('malformed expected_pages')
@@ -1555,6 +1472,10 @@ def process_pdf(pdf, input_sha, a, run_id, render_run, work_run):
                tool_version=TOOL_VERSION, run_id=run_id, doc=doc,
                input_sha256=input_sha, created_utc=_utcnow(),
                n_pages=0, expected_pages=None, pages=[], error=None, notes=[])
+    # what was masked, for the look-over and the record: private mode's masking ran (ADR-0081)
+    if getattr(a, 'fuller', None) is not None:
+        rec['notes'].append('FULLER_MASKING')
+        rec['masking_model'] = a.masking_model
 
     try:
         run_checked(['pdftoppm', '-r', str(a.dpi), '-png', pdf, os.path.join(rdir, 'page')],
@@ -1618,12 +1539,10 @@ def process_pdf(pdf, input_sha, a, run_id, render_run, work_run):
             lh = median([w['height'] for w in good]) or max(1, H // 80)
             pad = int(0.06 * lh) + 6
             plain_labels = []
-            signals = set()
             hits, label_seen, label_no_cand = detect(
                 words, W, H, a.prefix, rules=a.rules, label_token=a.label_token, scheme=a.scheme,
-                label_boxes=plain_labels, dob=a.dob, signals=signals, known=getattr(a, 'known', None))
-            faint, dark_labels, dark_unread = faint_hits(work_png, wdir, f'p{pno}', a, W, H, hits, a.label_token,
-                                                         signals)
+                label_boxes=plain_labels, dob=a.dob, known=getattr(a, 'known', None))
+            faint, dark_labels, dark_unread = faint_hits(work_png, wdir, f'p{pno}', a, W, H, hits, a.label_token)
             hits += faint
             # a label only the darkened read sees, with no number near it: wherever the plain read saw others
             label_no_cand = label_no_cand or any(
@@ -1663,6 +1582,18 @@ def process_pdf(pdf, input_sha, a, run_id, render_run, work_run):
                     masks.append(pad_clamp(h['box'], W, H, wide))
                 burn(work_png, masks, out)
 
+            # private mode's masking (fuller_masking.py, ADR-0081), after the number's own verify loop: the rules
+            # layer and the local model only add masks and holds, on the same render and first-pass OCR
+            fuller_flags = []
+            if getattr(a, 'fuller', None) is not None:
+                extra, fuller_flags = a.fuller.page(work_png, words, W, H, a.fuller_known, a.label_token,
+                                                    a.fuller_client, tmpdir=wdir,
+                                                    model=a.masking_model, us=getattr(a, 'papers', None) == 'us')
+                if extra:
+                    masks += extra
+                    burn(work_png, masks, out)
+                    first_reasons = sorted(set(first_reasons) | {'personal-detail'})
+
             flags = []
             if osd_unreliable:
                 flags.append('OSD_UNRELIABLE')     # orientation uncertain -> operator confirms (HOLD)
@@ -1680,8 +1611,7 @@ def process_pdf(pdf, input_sha, a, run_id, render_run, work_run):
                 flags.append('DARKENED_READ_UNREADABLE')  # faint ink went unchecked: the operator looks
             if bare_only:
                 flags.append('BARE_NUMBER_ONLY')
-            if 'scan-code' in signals:
-                flags.append('SCANNABLE_CODE')            # the operator covers the printed code and rescans
+            flags += [f for f in fuller_flags if f not in flags]   # each holds the page for the operator
             pg.update(w=W, h=H, n_words=len(good), label_seen=label_seen,
                       reasons=first_reasons, n_masked=len(masks), iters=iters,
                       converged=converged, flags=flags, sha256=_sha256_file(out))
@@ -1742,10 +1672,13 @@ def build_arg_parser():
                     help="the person's private-mode tag names the key unlisted, and the operator "
                          "covered it by hand on every page before scanning (ADR-0076); in place of --scheme "
                          "it needs --lang")
+    ap.add_argument('--papers', choices=sorted(PAPERS), default=None,
+                    help="a private-mode person's papers, the operator's word, when their private-mode line names "
+                         "both numbers or a number not on the list (ADR-0081); otherwise the line decides")
     ap.add_argument('--label-token', default=None,
                     help='the ID label exactly as printed on documents (enables the label rule)')
     ap.add_argument('--rules', default=','.join(DEFAULT_RULES),
-                    help='comma-set of: ' + ','.join(ALL_RULES) + ' (e.g. gate-fix reruns: prefix,label,lowconf)')
+                    help='comma-set of: ' + ','.join(ALL_RULES) + ' (a private-mode person: every rule, ADR-0081)')
     ap.add_argument('--dpi', type=int, default=300, help='render DPI (~2x the scan density; more is blur)')
     ap.add_argument('--lang', default=None,
                     help="tesseract language pack (default: the schemes' joined with +, from the number list)")
@@ -1935,6 +1868,29 @@ def _tray_profile(inbox):
         return UNREADABLE
     return NOT_A_TRAY
 
+def _tray_person(inbox):
+    """The folder of the one person whose intake tray --inbox is, or is under, or None (found as _tray_profile
+    finds the tray: by the directory itself, never by the names in the path)."""
+    try:
+        seen, here = set(), os.path.realpath(inbox)
+        while True:
+            st = os.stat(here)
+            seen.add((st.st_dev, st.st_ino))
+            if os.path.dirname(here) == here:
+                break
+            here = os.path.dirname(here)
+        found = []
+        for handle in sorted(os.listdir(PATIENTS)):
+            try:
+                st = os.stat(os.path.join(PATIENTS, handle, 'med', '_inbox'))
+            except (FileNotFoundError, NotADirectoryError):
+                continue
+            if (st.st_dev, st.st_ino) in seen:
+                found.append(os.path.join(PATIENTS, handle))
+    except OSError:
+        return None
+    return found[0] if len(found) == 1 else None
+
 def _schemes_cover_tag(data, keys, covered_by_hand):
     """ADR-0077: a run on a private-mode person's intake tray leaves out no key the profile's tag names
     (every row of the list when no exact tag is read): a key left out would leave that number unmasked.
@@ -1977,6 +1933,96 @@ def _covered_by_hand_allowed(data, keys):
         return False
     return id_schemes.UNLISTED in tagged and set(tagged) - {id_schemes.UNLISTED} <= set(keys)
 
+IDENTITY_UNREADABLE = ("this person's identity file cannot be used (%s): the operator repairs it, or restores it "
+                       "from a backup; the tool does not guess round it; no page was read")
+
+# ADR-0081: a private-mode person's papers pick the reading (the number list's row for its language, the prompt
+# and the rules). The private-mode line decides them when it names one of these numbers alone; otherwise the
+# operator says, per batch, and the session passes the answer as --papers.
+PAPERS = {'pl': 'pl-id', 'us': 'us-ssn'}
+
+
+def _papers_from_line(profile):
+    """'pl' or 'us' when the exact number tag names one of PAPERS' numbers alone, else None (both numbers, a
+    number not on the list, no tag): then the operator says. Exact tokens only (id_schemes.tag_keys)."""
+    tagged = id_schemes.tag_keys(profile, id_schemes.load())
+    for papers, key in PAPERS.items():
+        if tagged == [key]:
+            return papers
+    return None
+
+
+IDENTITY_FILE = id_schemes.IDENTITY_NAME
+
+
+def _private_masking_setup(a, profile, keys, person):
+    """Private mode is one level (ADR-0081): for a person whose profile carries the marker, every run masks
+    every listed kind of detail, after the number. Refuses (returns the one line, else None) a run without the
+    papers it needs, without the printed ID label, with fewer than every number rule, read in another language
+    than its papers', or on a Mac where the step cannot run, and a person whose name and date of birth are not
+    recorded. Sets a.papers, a.fuller, a.fuller_client, a.fuller_known and a.masking_model. Exact tokens only."""
+    if isinstance(profile, bytes) and id_schemes.MARK.encode('utf-8') not in profile and person \
+            and id_schemes.private_state(person, profile) == 'on':
+        # cold review of be043c6f (P2-1): the marker gone by an ordinary edit, the identity file still here: never
+        # a quiet number-only run
+        return ('this person\'s profile has no private-mode marker, but their identity file is still here: the '
+                'operator restores the marker, or switches private mode off with identity.py off; no page was read')
+    if not isinstance(profile, bytes) or id_schemes.MARK.encode('utf-8') not in profile:
+        return None
+    try:
+        decided = _papers_from_line(profile)
+    except id_schemes.SchemeError as e:
+        return '%s; no page was read' % e
+    if decided and a.papers and a.papers != decided:
+        return ('this person\'s private-mode line names one number, so their papers are %s; run without --papers, '
+                'or with --papers %s; no page was read' % (decided, decided))
+    a.papers = decided or a.papers
+    if not a.papers:
+        return ('private mode needs --papers pl or --papers us, as the operator says the documents are; other '
+                'papers wait until private mode is measured for them; no page was read')
+    if not a.label_token:                            # operator, 2026-11-15: the whose-page check reads beside the label
+        return ('private mode needs --label-token, the ID label exactly as printed on the documents: the check '
+                'for another person\'s number beside it is off without it; the session asks the operator for the '
+                'label; no page was read')
+    if set(a.rules) != set(ALL_RULES):
+        return ('private mode masks with every rule; a mask is freed by the operator\'s report, not a rerun; '
+                'no page was read')
+    try:
+        want = id_schemes.load()[PAPERS[a.papers]]['lang']   # the language the measured pages were read in
+    except (id_schemes.SchemeError, KeyError):
+        return 'the private-mode number list cannot be read; no page was read'
+    if a.lang and a.lang != want:
+        return ('private mode reads %s papers in %s, as measured; run without --lang; no page was read'
+                % (a.papers, want))
+    a.lang = want
+    # cold review of be043c6f (P3): the papers' reading, and the Polish re-reads masking does on every page as
+    # measured, checked before any page (validate_args checks only the tag's languages)
+    have = _installed_langs() if shutil.which('tesseract') is not None else None
+    lack = [l for l in dict.fromkeys(want.split('+') + ['pol']) if have is not None and l not in have]
+    if lack:
+        return ("tesseract's language data (%s) is not installed; bash tools/private-mode/check-setup.sh names "
+                "the command that installs it; no page was read" % ', '.join(lack))
+    sys.modules.setdefault('redact_ids', sys.modules[__name__])   # one copy of this module, run as a script too
+    import fuller_masking                    # beside this file; needs Pillow, zbar and Ollama (check-setup.sh)
+    try:
+        a.fuller_known = fuller_masking.known_from_identity(person)
+    except fuller_masking.IdentityUnreadable as e:  # category only, never a kept value
+        return IDENTITY_UNREADABLE % e
+    except fuller_masking.NoKnownDetails as e:      # category only, never a kept value
+        return ('private mode compares each page with the person\'s name and date of birth, and %s: the operator '
+                'records them through the identity form (topics/kept-details.md); no page was read' % e)
+    try:
+        a.fuller_client = fuller_masking.preflight()
+    except fuller_masking.Unavailable as e:
+        if not e.installable:
+            return ('private mode cannot mask on this Mac now: %s; private mode cannot mask on this Mac until a '
+                    'measured model is installed; the pages wait; no page was read' % e)
+        return ('private mode cannot mask on this Mac now: %s. Start or install it (bash '
+                'tools/private-mode/check-setup.sh names the command); the pages wait; no page was read' % e)
+    a.fuller = fuller_masking
+    a.masking_model = a.fuller_client.model
+    return None
+
 def _sanitized_args(a):
     """Args safe to write into the run log. DOB and label-token VALUES are never included (only
     whether a label token was supplied), and — HO-09 item 3 — the inbox/render/work/redacted PATHS
@@ -1985,7 +2031,10 @@ def _sanitized_args(a):
     return dict(scheme=a.scheme, rules=list(a.rules), dpi=a.dpi, lang=a.lang,
                 max_iters=a.max_iters, label_token_given=bool(a.label_token),
                 known_number_given=bool(getattr(a, 'known', None)),
-                covered_by_hand=bool(getattr(a, 'covered_by_hand', False)))
+                covered_by_hand=bool(getattr(a, 'covered_by_hand', False)),
+                private_masking=getattr(a, 'fuller', None) is not None,
+                papers=getattr(a, 'papers', None),
+                masking_model=getattr(a, 'masking_model', None))
 
 def _assert_no_name_residue(results, docmap):
     """Fail CLOSED if any source FILENAME appears in the JSON-serialized document records that back
@@ -2205,6 +2254,9 @@ def main(argv=None):
         import identity                        # beside this file; stdlib only, like id_schemes
         try:
             a.dob = identity.recorded_dob(a.dob_from_identity)
+        except identity.Unreadable as e:       # category only, never a value
+            print('ABORT (invalid invocation): ' + IDENTITY_UNREADABLE % e)
+            return EXIT_INVALID_INVOCATION
         except identity.Refused as e:          # category only, never a value
             print(f'ABORT (invalid invocation): {e}')
             return EXIT_INVALID_INVOCATION
@@ -2214,6 +2266,9 @@ def main(argv=None):
         import identity
         try:
             a.known = {k: v for k, v in identity.recorded_numbers(a.number_from_identity).items() if k in keys}
+        except identity.Unreadable as e:       # category only, never a value
+            print('ABORT (invalid invocation): ' + IDENTITY_UNREADABLE % e)
+            return EXIT_INVALID_INVOCATION
         except identity.Refused as e:          # category only, never a value
             print(f'ABORT (invalid invocation): {e}')
             return EXIT_INVALID_INVOCATION
@@ -2227,6 +2282,13 @@ def main(argv=None):
         print('ABORT (invalid invocation): --inbox is not a person\'s intake tray in this care folder; put the '
               'pages in patients/<handle>/med/_inbox (a folder inside it is fine) and run on that; no page was read')
         return EXIT_INVALID_INVOCATION
+    if isinstance(profile, bytes) and id_schemes.MARK.encode('utf-8') in profile:
+        try:                                   # ADR-0079: the private-mode line is read by one structural rule
+            id_schemes.profile_schemes(profile, id_schemes.load())
+        except id_schemes.SchemeError as e:    # category and line number only, never the line's text
+            if e.code != 'LIST':
+                print('ABORT (invalid invocation): %s; no page was read' % e)
+                return EXIT_INVALID_INVOCATION
     if a.covered_by_hand and not _covered_by_hand_allowed(profile, keys):
         print('ABORT (invalid invocation): --covered-by-hand is only for a person whose private-mode tag names '
               'the key unlisted, beside --scheme for every other number the tag names; this person\'s '
@@ -2237,9 +2299,14 @@ def main(argv=None):
         print('ABORT (invalid invocation): the run leaves out a number this person\'s profile tag names (or the '
               'profile or its tag cannot be read)%s; pass in --scheme every listed key the tag names, and for '
               'the key unlisted --covered-by-hand once the operator has covered that number on every page; a '
-              'line with no exact tag names every listed number, so first offer the operator the line with the '
+              'line with no number tag names every listed number, so first offer the operator the line with the '
               'tag naming the person\'s number; for each listed key, read tools/private-mode/numbers/<key>.md; '
               'no page was read' % (': ' + ', '.join(left) if left else ''))
+        return EXIT_INVALID_INVOCATION
+    a.fuller = a.fuller_client = a.fuller_known = a.masking_model = None
+    refused = _private_masking_setup(a, profile, keys, _tray_person(a.inbox))
+    if refused:
+        print('ABORT (invalid invocation): ' + refused)
         return EXIT_INVALID_INVOCATION
     missing = [k for k in keys if SCHEMES[k].get('needs_known') and k not in a.known]
     if missing:

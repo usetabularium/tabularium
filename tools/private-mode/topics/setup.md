@@ -23,5 +23,10 @@ says so (README → *Which number*); a number not on the list is covered by hand
 | tesseract, with its orientation data and English; for each person in private mode, the language of their documents and of their number's row in the number list | reads each page to find the identifier (a national ID number; `tools/private-mode/id-schemes.tsv` names which) | `brew install tesseract tesseract-lang` |
 | ImageMagick | draws the black boxes | `brew install imagemagick` |
 
+Private mode also needs Python 3.10 or newer, Ollama with one of the two models masking was measured with
+(about 6.6 GB; setup installs `qwen3.5:9b-q4_K_M`, by that exact tag), zbar and Pillow 12.3.0; the check names each install command (for Pillow, the line for this Mac's Python). The private-mode
+install step installs the model, zbar and Pillow under the same yes; a Python older than 3.10 it names, with
+the command, and private mode waits for it.
+
 On a Mac, install Homebrew first: its installer also brings Apple's command line tools, and Python
 with them.

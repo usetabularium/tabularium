@@ -76,6 +76,30 @@ class ViewTests(unittest.TestCase):
             f.write('{}')
         self.assert_private_refusal()
 
+    def test_switched_off_opens_only_with_the_day_recorded(self):
+        # ADR-0081: identity.py off writes the off token and the day; the token alone, by hand, opens nothing
+        import json as _json
+        self.profile('# profile\n## Identity\n- Private mode: ⟨private-mode-off⟩ off since 2026-11-17\n')
+        idp = os.path.join(self.pdir, '.never-api-identity.json')
+        with open(idp, 'w') as f:
+            f.write('{}')
+        self.assert_private_refusal()
+        data = {'schema': 'tabularium.never-api-identity', 'version': 2, 'off': '2026-11-17',
+                'classes': {c: [] for c in ('patient_names', 'dob', 'other_names', 'id_numbers', 'addresses',
+                                            'phones', 'emails', 'case_numbers')}}
+        with open(idp, 'w') as f:
+            _json.dump(data, f)
+        self.assertIsNone(V.private_reason(self.root, 'szview'))
+
+    def test_one_lookup_names_the_identity_file_person_private(self):
+        # person_status answers by the one rule, with or without a profile; no second lookup
+        with open(os.path.join(self.pdir, '.never-api-identity.json'), 'w') as f:
+            f.write('{}')
+        self.assertEqual(V.private_reason(self.root, 'szview'), 'this person is in private mode')
+        os.remove(os.path.join(self.pdir, 'profile.md'))
+        self.assertEqual(V.private_reason(self.root, 'szview'), 'this person is in private mode')
+        self.assertFalse(hasattr(V, '_identity_module'))
+
     def test_unreadable_or_missing_profile_refuses(self):
         os.remove(os.path.join(self.pdir, 'profile.md'))
         self.assert_private_refusal()

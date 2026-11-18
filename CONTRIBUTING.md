@@ -61,6 +61,13 @@ leaves (into a tracked file here, the export) or a record is damaged. One except
 reading a private-mode identifier sends it to the AI API (ADR-0029).
 
 **Quality controls.** A new or tightened control first passes the `guard-admission` skill.
+**Inference first (ADR-0080).** A check on a model's output is proposed to the operator, not added
+(`guard-admission` skill, question 6).
+**Docs follow behaviour.** A change to what a component does lists, in its PR, every doc that
+describes that behaviour, found by reading, and updates or confirms each (`contributing/documentation.md`).
+**Private mode is one component.** New private-mode code and docs go under `tools/private-mode/`;
+the pieces that already live elsewhere are listed in `contributing/instances.md` → *Private mode
+outside its folder*. A PR that adds another outside piece says why.
 **Simplicity, for every fix:**
 - Prefer removing a state or a duplicate rule, then a short written cue, before adding machinery; a
   pull request adding an exemption, special case or matching pattern says why neither would do.

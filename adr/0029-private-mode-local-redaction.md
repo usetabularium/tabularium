@@ -5,7 +5,9 @@
   frozen 2026-10-04; superseded in part by ADR-0062 2026-11-05 (point 7's fixed residue shape), and
   by ADR-0068 2026-11-07 (point 13.2's filling at the terminal), by ADR-0072 2026-11-08 (case
   dates on the registry), and by ADR-0075 2026-11-09 (points 13.1–13.3: the v2 tag, `dob=exempt`
-  and the cutover date; one private mode).
+  and the cutover date; one private mode), and by ADR-0079 2026-11-13 (points 13.4–13.6 and C3:
+  fuller masking ships opt-in), and by ADR-0081 2026-11-17 (the number-only scope and the chosen kinds:
+  one level).
 - **Date:** 2026-07-04
 - **Deciders:** operator (+ assistant)
 - **Migrated under ADR-0061: 2026-11-01** (source revision `12572a0`; the amendment history is in

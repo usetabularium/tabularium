@@ -26,9 +26,12 @@ on:
   workflow_dispatch:
 
 # Superseded PR runs are cancelled — the last push to a branch is the one whose answer matters.
-# A run on `main` or on a tag is NEVER cancelled: that green is the attestation of record.
+# A run on `main` or on a tag is NEVER cancelled: that green is the attestation of record. So every
+# non-PR run gets a group of its own (its run id): a shared group holds only ONE pending run, and a
+# third quick push to `main` would cancel the queued second while it waits, leaving that commit with
+# no attestation even though nothing asked for a cancel.
 concurrency:
-  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 # Least privilege, stated rather than inherited. Nothing here writes to the repository, and this
@@ -40,9 +43,19 @@ permissions:
 
 jobs:
   guards:
-    runs-on: ubuntu-latest
+    # A named image, not `ubuntu-latest`: the Python suites run on the image's own `python3`, so the
+    # image pins the OS release and with it the Python minor version. GitHub refreshes a named image
+    # weekly, so a patch release can still move; the check.sh step prints the exact interpreter.
+    # The repository targets "Python 3.9 or newer", not one version, and some suites need 3.12, so a
+    # setup-python pin to the floor would skip them; the image's stock interpreter costs no download.
+    # Moving to a newer image is a deliberate one-line change here.
+    runs-on: ubuntu-26.04
+    # Runs take 3-4 minutes; a hung step stops here instead of billing up to the six-hour default.
+    timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v4
+      # Pinned by commit, not by a movable tag. The development repository checks monthly for updates;
+      # the public copy receives the new pin with an exported release.
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       # ADR-0050: CI runs as a record-free DEV instance — a runner never receives a patient tree.
       # The marker only ASSERTS the mode L20 derives from the observable (records present or absent).
       # Gated on the record set shipping: a skeleton exported without checks/RECORD-SET runs as a
@@ -51,14 +64,20 @@ jobs:
       - name: instance marker — this runner is a DEV instance (ADR-0050)
         run: if [ -f checks/RECORD-SET ]; then echo dev > .tabularium-instance; else echo "no checks/RECORD-SET in this export — running as a record-free tree without a marker"; fi
       - name: check.sh — all guards green (zero-patient tree)
-        run: bash checks/check.sh
-      # --export adds the export gate's full matrix (about a hundred synthetic exports, about a minute): the gate is the
-      # last scan before anything goes public, and this is its only Linux run. Synthetic registries only —
-      # the fixtures write their own — so the matrix needs nothing the exported skeleton lacks.
+        run: python3 --version && bash checks/check.sh
+      # --export adds the export gate's full matrix (about a hundred synthetic exports, about two minutes here, half
+      # the run): the gate is the last scan before anything goes public, and these are its only Linux runs. It runs
+      # on pushes to `main`, pushes of `v*` tags and manual runs, NOT on pull requests (operator, 2026-11-16, to halve
+      # PR minutes): a PR that breaks the gate on Linux shows red on `main` after it lands, and that red holds the
+      # release, which is tagged only on a green `main` commit (contributing/releases.md). To get the matrix for a
+      # branch before merging, start this workflow by hand on that branch.
+      # Locally, `selftest.sh --export` stays required before any export and after changing publish-skeleton.sh.
+      # Synthetic registries only — the fixtures write their own — so the matrix needs nothing the exported
+      # skeleton lacks.
       # EXPECTED SELF-SKIPS — the `--expect-skips` list on the run line below is the one home of
       # CI's set. Every case the suite cannot run prints `SKIP  [<id>] (LOUD)`, a self-skip of the live board
       # included, and any id outside the set fails this step, so a green run here means every other guard and
-      # bite ran. `renderer`: this runner has no render environment (`.venv-render` is never shipped), so the
+      # bite selected for this run ran (on a pull request, that leaves out the export gate matrix above). `renderer`: this runner has no render environment (`.venv-render` is never shipped), so the
       # renderer bites skip. A new expected skip is added here, deliberately, with its reason in this comment.
       # PYTHON SUITES run inside selftest.sh: every tools/*/ and evals/*/ test_*.py, one process each — synthetic
       # data only, no model call, no network — and a module that runs no test, or skips them all, fails. This file
@@ -68,5 +87,5 @@ jobs:
       # DELIBERATELY ABSENT — `python3 -m evals.harness.controls`, `compare_controls` and `run_eval --dry-run`: they
       # build image fixtures through the pinned render environment (`.venv-render`), which is never shipped. Do not
       # "fix" this by adding them; shipping a render venv is a separate decision.
-      - name: selftest.sh — guards still bite, export gate matrix and Python suites included, no unexpected self-skip
-        run: bash checks/selftest.sh --export --expect-skips renderer
+      - name: selftest.sh — guards still bite, Python suites included (export gate matrix outside PRs), no unexpected self-skip
+        run: bash checks/selftest.sh ${{ github.event_name != 'pull_request' && '--export' || '' }} --expect-skips renderer

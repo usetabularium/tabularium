@@ -16,10 +16,11 @@
 #       future     — deadline month is ahead of now
 #       due        — deadline month IS this month (chase it)
 #       overdue    — deadline month already passed
-#       MALFORMED  — a deadline the queue cannot read: "confirm", "by" and a four-digit year not in the
-#                    exact `confirm by YYYY-MM` form (a non-breaking space or tab, a short month such as
-#                    2026-1, a month outside 01-12), or a by-when date whose month is not 01-12. Prose
-#                    with "confirm" alone, or "confirm by" before anything but a year, is never a tag.
+#       MALFORMED  — "confirm", "by" and a four-digit year in any other shape than the one exact form
+#                    ⟨confirm by YYYY-MM: text⟩ (another letter case, a non-breaking space or tab, a short
+#                    month such as 2026-1, a day after the month, a month outside 01-12, no colon and text,
+#                    a missing bracket), or a by-when date whose month is not 01-12. Prose with "confirm"
+#                    alone, or "confirm by" before anything but a year, is never a tag.
 # Exits 1 iff at least one tag or row is OVERDUE or MALFORMED (a deadline it cannot read may be past).
 # Month granularity (lexicographic YYYY-MM compare).
 #
@@ -52,9 +53,19 @@ NOW="$(date -u +%Y-%m)"
 overdue=0; due=0; future=0; malformed=0; scanned=0; incomplete=0
 
 # a candidate tag: "confirm", any run of spacing (a plain or non-breaking space, a tab), "by", and a
-# date token starting with a four-digit year. The exact form is checked per hit (tag_month).
+# date token starting with a four-digit year, with a bracket before it and the text after it when they are
+# there. The candidate is found loosely so that a near-miss is reported; only the one exact form counts
+# (tag_month).
 SPACING="( |"$'\t'"|"$'\xc2\xa0'"|"$'\xe2\x80\xaf'")"
-CAND="confirm${SPACING}+by${SPACING}*[0-9]{4}[0-9-]*"
+# one unit of a tag's text: any character but a bracket (⟨ = e2 9f a8, ⟩ = e2 9f a9, matched by their whole byte
+# sequences: under the byte locale above a bracket class such as [^⟩] would exclude each byte alone, and so cut the
+# text at an em dash or a curly apostrophe), or a whole withheld placeholder, the one token that may nest (the
+# identity tool swaps a kept value wherever it stands). A bare ⟨ ends the text, so a tag left unclosed never
+# swallows the next one. A multi-byte bracket takes a quantifier only inside a group: ⟩? would make its last byte
+# alone optional.
+TEXT_UNIT="([^"$'\xe2'"]|"$'\xe2'"[^"$'\x9f'"]|"$'\xe2\x9f'"[^"$'\xa8\xa9'"]|⟨withheld:[a-z-]+⟩)"
+CAND="(⟨)?confirm${SPACING}+by${SPACING}*[0-9]{4}[0-9-]*(:${TEXT_UNIT}*(⟩)?)?"
+EXACT="^⟨confirm by [0-9]{4}-[0-9]{2}: ${TEXT_UNIT}+⟩$"
 
 # $1 = YYYY-MM, $2 = locator, $3 = line -> print one queue line and count it
 report(){
@@ -78,10 +89,9 @@ date_month(){
 }
 # $1 = a candidate tag -> echo YYYY-MM when it is the exact form, or echo why and return 1
 tag_month(){
-  case "$1" in
-    [Cc][Oo][Nn][Ff][Ii][Rr][Mm]' '[Bb][Yy]' '[0-9]*) date_month "${1:11}" ;;
-    *) echo "not 'confirm by YYYY-MM' with one plain space each"; return 1 ;;
-  esac
+  local d
+  [[ "$1" =~ $EXACT ]] || { echo "not the exact form ⟨confirm by YYYY-MM: text⟩"; return 1; }
+  d="${1#⟨confirm by }"; date_month "${d%%:*}"
 }
 
 # Locators — narrower than check.sh's `loc` on purpose (checks/README.md → the confirm queue): a

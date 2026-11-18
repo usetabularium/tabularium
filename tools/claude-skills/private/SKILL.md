@@ -13,14 +13,12 @@ session; stricter posture, loaded now, before any file arrives.
 1. **Before any ingestion for this person, read `tools/private-mode/README.md`** — what may reach a
    model, the mandatory operator eyeball gate, the fail-closed rules — and, before running the
    masking tools, `tools/private-mode/topics/pipeline.md`. No page of theirs — image
-   or extracted text — reaches a model until that gate is passed. Never inspect an unredacted page
-   "just to check".
-2. **Chat attachments are refused in this session.** The client reads a file sent into the chat at
-   once when it can display it; nothing done afterwards un-sends it. If one arrives anyway: say what
-   reached the AI service (what you were shown, or, for a file passed only as a path, its name and
-   location), never open or copy it, file nothing from it, link the tray for the operator to move it
-   there, record the occurrence in that person's change log and, on an install with a development
-   side, relay it as abstract prose (the revisit trigger lives there). The person's `med/_inbox/` is the only intake path.
+   or extracted text — reaches the AI service until that gate is passed. Before masking, read
+   `tools/private-mode/topics/masking.md`.
+   Never inspect an unredacted page "just to check".
+2. **Chat attachments are refused in this session**; the person's `med/_inbox/` is the only intake
+   path. If one arrives anyway, follow `tools/private-mode/README.md` → *Opening a private-mode
+   session* → *Chat attachments are refused*.
 3. **Check the marker.** If this person's profile does not mark private mode, ask — the operator may
    be enabling the setting (their profile edit, declared in their own words), or the declaration was
    a slip. Never enable or assume it on your own inference.

@@ -14,7 +14,7 @@ This is a command index; what each backup holds and how to restore are under
 checks/check.sh         # the session board; green where the care and build contracts require
 checks/snapshot.sh      # care pre-edit recovery point; DEV refuses
 checks/selftest.sh      # after changing checks/, tools/ verifier code or _templates/: guard, queue, hook and render bites, host-portability lint, every tools/*/ and evals/*/ test_*.py; red if a listed suite is missing or a suite is in neither checks/PYTHON-SUITES (shipped) nor checks/PYTHON-SUITES-DEV — list a new suite in the same change
-checks/selftest.sh --export   # before any export and after changing publish-skeleton.sh (CI runs this form): the same plus the export gate's full matrix
+checks/selftest.sh --export   # before any export and after changing publish-skeleton.sh (CI runs this form on pushes to `main`, pushes of `v*` tags and manual runs; pull requests get the plain form): the same plus the export gate's full matrix
 checks/confirms.sh      # queue monitor, any time: ⟨confirm by YYYY-MM⟩ tags and dated open items; 1 = overdue or malformed, 2 = incomplete scan
 checks/backup-tree.sh   # periodic: whole-tree recovery tarball (backup layer 2)
 checks/backup-offsite.sh [--verify-only]   # periodic, or by the snapshot when due: append-only mirror of patients/ + _shared/ into the configured folder, the only off-machine copy (layer 3)
@@ -189,9 +189,10 @@ re-date.
   must say whose item is due — while an analysis note's free-text name is withheld for a private-mode
   person or one whose profile cannot be read (the guards withhold the whole path inside a private-mode
   person's folder: *Guards* → *Locator rule*).
-- **`MALFORMED`** (exit 1): a deadline the queue cannot read — `confirm`, `by` and a four-digit year not in
-  the exact form (a non-breaking space or a tab, a short month such as `2026-1`, a month outside 01–12),
-  or a by-when date whose month is not 01–12. Rewrite it in the exact form; it may hide an overdue item.
+- **`MALFORMED`** (exit 1): a deadline the queue cannot read — `confirm`, `by` and a four-digit year in any
+  shape other than the one exact form `⟨confirm by YYYY-MM: text⟩` (another letter case, a non-breaking
+  space or a tab, a short month such as `2026-1`, a day after the month, a month outside 01–12, no colon
+  and text, a missing bracket), or a by-when date whose month is not 01–12. Rewrite it in the exact form; it may hide an overdue item.
   Prose with "confirm" alone, or "confirm by" before anything but a year ("confirm by phone", the
   templates' `YYYY-MM` placeholder), is never a tag; a year-only phrase such as "confirm by 2026"
   reads as malformed — write it as a tag.

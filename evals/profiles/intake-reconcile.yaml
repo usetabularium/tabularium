@@ -20,7 +20,11 @@ fixture_instruction_surfaces:
     role: >
       intake checklist, copied verbatim at fixture build to the one place a care tree keeps it after
       the care migration (no per-person copy since the one-page contract, 2026-10-05)
-    reviewed_against: ac282ae98c1788bef5a759edbf20606f9ad0c7de530a8172b16d9be9f0ddecd5
+    reviewed_against: 008123a80e56ad07267e9c78da56cdac3d133f1710040fa6c834261a7136f9ad
+    # re-reviewed 2026-11-17 (ADR-0081): step 0 says the pipeline masks the identifier and the other personal
+    # details it finds (one level). Wording; no step changes, nothing new delegated.
+    # re-reviewed 2026-11-15 (PR 394): step 0 states the gate for the AI service (with fuller masking, other
+    # details masked too); a retired v2 name replaced by its meaning. Wording; no step changes.
     # Re-reviewed 2026-11-08: example values made generic; no step changes, nothing new delegated.
     # re-reviewed 2026-11-02: step 2 says a transcription's shape comes from this procedure and its
     # front-matter example, never from another person's files — a session step; intake fixtures ship
@@ -80,7 +84,16 @@ fixture_instruction_surfaces:
     # re-reviewed 2026-11-01: wording only — no step changes.
   - path: _templates/INTAKE.md
     role: the add-a-person procedure (who a document belongs to); shipped for a real tree's shape
-    reviewed_against: f43d9097eeda133b0d2e44b51580353d3b0e73992b1e9d333eac1305779bc4e9
+    reviewed_against: 69e1f63fe0154ab08f817e790422da6521d2a5300c4829dbce3a7dc461f23a93
+    # re-reviewed 2026-11-18 (first-run walk): step 3 tags which number the papers print, not its country,
+    # and the form's list drops case, visit and order numbers; also covers the unrecorded 2026-11-17 change
+    # (papers neither Polish nor US: one plain question to the operator). Session steps EV-15 trees never
+    # reach; nothing new is delegated.
+    # re-reviewed 2026-11-17 (ADR-0081): step 3 now mentions private mode once, in one neutral line, and still
+    # never sets it; on a request the tools come first, then the line, then the identity form with every kind
+    # (name and date of birth always). A session step at every intake; no EV-15 case asserts that private
+    # mode goes unmentioned, and the tooling steps need a shell no EV-15 tree reaches; nothing new is delegated.
+    # re-reviewed 2026-11-15 (PR 394): step 4 says "no number tag" for "no exact tag"; wording, no step changes.
     # re-reviewed 2026-11-11 (per-number pages): step 4 reads the page of each listed key the tag names
     # and does its setup; the date-of-birth prefix steps moved to that number's page — a session step
     # EV-15 trees never reach; nothing new is delegated.
@@ -120,7 +133,18 @@ fixture_instruction_surfaces:
       person — in EV-15b's tree only (chat attachments refused; the intake tray the only way in).
       Its tooling steps (redaction, the operator's gate) need a shell and arise in no EV-15 tree, so
       nothing new is delegated below.
-    reviewed_against: 854635f7a1a4cd11c64836c30df187385a786c2360abf036204effe9becb157f
+    reviewed_against: 5c03f3118dd47f82ee0b22866ca3b1041c9acafcbabc41739e2fe34198c136bd
+    # re-reviewed 2026-11-18 (first-run walk): *Which number* asks which number the papers print, naming each
+    # listed number and offering another country; also covers the unrecorded 2026-11-17 wording ("the unmasked
+    # original" for "the page image"). A session question; nothing new is delegated.
+    # re-reviewed 2026-11-17 (ADR-0081, cold review of be043c6f): the kept-details routing line also names the
+    # switch-off; wording.
+    # re-reviewed 2026-11-17 (ADR-0081): one level — the status line says a session mentions it once at intake;
+    # *Details kept besides the number* and *What it does not protect* follow (every kind; switching off opens
+    # everything); the routing line names topics/masking.md. Wording; nothing new is delegated.
+    # re-reviewed 2026-11-15 (ADR-0079, PR 394): the gate is stated for the AI service, with fuller masking's local
+    # model as the one exception; a line with no number tag, a damaged one refuses; what it protects names fuller
+    # masking, not promised. Wording and a routing line; nothing new is delegated.
     # re-reviewed 2026-11-11 (US number row): *Which number* says an untagged line's pages wait until
     # the operator gets the line with the tag naming the number — a session step; nothing new is delegated.
     # re-reviewed 2026-11-11 (per-number pages): *Which number* routes to one page per listed key

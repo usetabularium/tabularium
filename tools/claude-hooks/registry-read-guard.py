@@ -249,11 +249,11 @@ PM_LANES = ("_inbox", "sources")
 PM_MAP = ".never-api-source-map.json"
 PM_IDENTITY = ".never-api-identity.json"
 PM_IDENTITY_MARK = "never-api-identity"   # in the identity file's name, its form's, and an editor's copy of either
-# private mode v2 (ADR-0029 control C1, second part): in a v2 person's
-# med/handouts/, a final render (its PDF, or any other output) carries the person's details, filled in
-# at the seal; the Markdown with its placeholders, the attestation's metadata and drafts (which show the
-# handle) stay readable
-PM_V2_SHAPED = re.compile(rb"(?i)private.{0,4}v[0-9]")
+# kept details (ADR-0029 control C1, second part): in the med/handouts/ of a person who keeps details, a
+# final render (its PDF, or any other output) carries the person's details, filled in at the seal; the
+# Markdown with its placeholders, the attestation's metadata and drafts (which show the handle) stay
+# readable. The exact sign identity.py writes on the private-mode line (identity.KEPT_SIGN).
+PM_KEPT_SIGN = "⟨withheld:details-kept⟩".encode("utf-8")
 PM_HANDOUT_READABLE = (".md", ".attest.json", ".draft.pdf", ".draft.txt", ".legacy-frozen")
 # commands that move, copy, list or show a file to the operator, never print its content
 PM_SAFE = {"cp", "mv", "ln", "rm", "mkdir", "rmdir", "touch", "open"}
@@ -291,12 +291,40 @@ def pm_named(name, path):
         PM_IDENTITY_MARK in name and os.path.lexists(path))
 
 
+@functools.lru_cache(maxsize=1)
+def pm_rule():
+    """tools/private-mode/id_schemes.py, the one on/off rule (ADR-0081), loaded from beside this hook; None
+    when it cannot be loaded, and then nobody is off (fail closed)."""
+    path = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "private-mode", "id_schemes.py")
+    try:
+        import importlib.util
+        spec = importlib.util.spec_from_file_location("tabularium_guard_id_schemes", path)
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+        return mod if callable(getattr(mod, "private_state", None)) else None
+    except Exception:
+        return None
+
+
+def pm_switched_off(profile):
+    """ADR-0081: private mode switched off for this person, by `identity.py off` alone: id_schemes.private_state
+    says off (the exact off token, no marker, a real calendar day recorded in the identity file). A profile edit
+    alone never opens the folder: the identity file is refused to sessions. Anything unreadable is not off."""
+    mod = pm_rule()
+    if mod is None:
+        return False
+    try:
+        return mod.private_state(os.path.dirname(profile)) == "off"
+    except Exception:
+        return False
+
+
 @functools.lru_cache(maxsize=512)
 def pm_identity_beside(profile):
     """A private mode v2 identity file in the person's folder: a durable sign of private mode that a
-    lost or edited profile line does not erase."""
+    lost or edited profile line does not erase, unless private mode was switched off (pm_switched_off)."""
     try:
-        return os.path.lexists(os.path.join(os.path.dirname(profile), PM_IDENTITY))
+        return os.path.lexists(os.path.join(os.path.dirname(profile), PM_IDENTITY)) and not pm_switched_off(profile)
     except (OSError, ValueError):
         return True
 
@@ -319,8 +347,9 @@ def pm_marked(profile):
 
 @functools.lru_cache(maxsize=512)
 def pm_v2(profile):
-    """Is this person on private mode v2 (the marker and something shaped like the v2 tag, or a v2
-    identity file in their folder)? A profile that exists but cannot be read counts as v2 (fail closed)."""
+    """Does this person keep details (the marker and the exact kept-details sign, or an identity file in their
+    folder)? Their sealed handouts carry the details. Exact tokens only, so a lost identity file leaves the sign
+    deciding. A profile that exists but cannot be read counts (fail closed)."""
     if pm_identity_beside(profile):
         return True
     try:
@@ -330,7 +359,7 @@ def pm_v2(profile):
         return False
     except (OSError, ValueError):
         return True
-    return PM_MARK in data and PM_V2_SHAPED.search(data) is not None
+    return PM_MARK in data and PM_KEPT_SIGN in data
 
 
 @functools.lru_cache(maxsize=128)

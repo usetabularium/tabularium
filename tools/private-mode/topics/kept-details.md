@@ -1,14 +1,14 @@
 # Private mode — details kept from the AI service
 
 Read when: a private-mode person's private-mode line carries the kept-details sign
-`⟨withheld:details-kept⟩`, the operator is choosing what to keep, or a number's page sends you to
-*A number with no date inside*. Every rule in `tools/private-mode/README.md` still holds; this
+`⟨withheld:details-kept⟩`, the operator is recording the person's details or switching private mode off,
+or a number's page sends you to *A number with no date inside*. Every rule in `tools/private-mode/README.md` still holds; this
 doc adds to it.
 
-The designated number is always kept from the AI service (the masking pipeline). Besides it, the
-operator chooses per person which routine details stay on the Mac; sessions see the handle, the age and
-placeholders instead. The person's identity file is the one record of that choice: a kind of detail with
-a value recorded there is kept, and no identity file means nothing besides the number. While anything is
+The designated number is always kept from the AI service (the masking pipeline). Besides it, every
+detail of the person's that the operator records stays on the Mac; sessions see the handle, the age and
+placeholders instead. The person's identity file holds them: a kind with a value recorded there is
+replaced in the record, and no identity file means private mode's setup is not finished. While anything is
 kept, the identity tool keeps the sign `⟨withheld:details-kept⟩` on the profile's private-mode line, so
 every session that reads the profile knows; never write or remove the sign yourself.
 
@@ -20,35 +20,37 @@ every session that reads the profile knows; never write or remove the sign yours
   transcriptions, handout sources: `⟨withheld:patient-name⟩`, `⟨withheld:date-of-birth⟩`, … (the list
   below). Relatives appear by role ("the sibling") when their names are kept.
 - **Never ask the operator to type a kept detail into the chat**, and never copy one there; the form
-  takes them, in the operator's own editor (*Choosing what to keep*). What the operator types of their
+  takes them, in the operator's own editor (*Recording the details*). What the operator types of their
   own accord goes as typed (`/private` restates the posture).
 - **Age**, when the date of birth is kept: run `identity.py age <handle>` and write the age with its
   reference date. When it is not kept, the profile shows the date as usual.
 - Scans still show their details once, at intake, unless the operator covers them before scanning
-  (`../README.md` → *Before you scan*); the transcription uses the placeholders.
+  (`../README.md` → *Before you scan*) or masking hides them (not promised:
+  `masking.md`); the transcription uses the placeholders.
 - A red from the residue guard names the kind of detail and the kind of file, never the file: replace
   it with its placeholder; a value inside a file name or link needs the file renamed through the
   ownership ledger first, then `identity.py swap <handle>`.
 
-## Choosing what to keep
+## Recording the details
 
 The operator's decision, in one care edit session, with the private-mode marker already on the
 profile (the marker is what makes the read guard protect the person's folder whole):
 1. Board green, then the snapshot.
-2. Ask in one tick-list question which details to keep from the AI besides the number: the person's
-   names, date of birth, relatives' and contacts' names, other ID or document numbers, addresses,
-   phones, e-mails, case, visit and order numbers. Nothing ticked: nothing else is kept, and setup ends
-   here. A kind is kept only once a value of it is recorded: a ticked kind left blank in the form keeps
-   nothing yet, so add the value through a later form when it is known. When the person's names are kept, the private-mode line records, in words, whether the handle
+2. The form asks for the person's names and date of birth, which masking needs to compare each page
+   with them, and relatives' and contacts' names, other ID or document numbers, addresses, phones and
+   e-mails; it has no line for case, visit and order numbers. A kind left blank is still masked on pages, where the
+   reading finds it; in the record it waits for a value through a later form. When the person's names are
+   recorded, the private-mode line records, in words, whether the handle
    was in use before (an existing person's was, its exposure recorded once; an alias given at intake
    was not).
-3. The session runs `identity.py form <handle> --keep <kinds>`, the ticked kinds by the names under
-   *Commands*: it writes a form holding slots for those only and opens it in TextEdit. The operator
+3. The session runs `identity.py form <handle>`: it writes a form holding a slot for each of these and opens
+   it in TextEdit. The operator
    replaces the slots, saves, closes and says so; nothing is typed into the chat. The session then runs
    `identity.py take-form <handle>`, which records the details, deletes the form, swaps them for
    placeholders in the profile and medication list and puts the sign on the private-mode line — or
-   changes nothing and names the line to correct. A name the handle itself spells cannot be kept (every
-   path names it); the tool refuses it. Never link, open or
+   changes nothing and names the line to correct. A name the handle itself spells is kept for masking's
+   comparison only and stays visible in the record (every path names it); the tool says in one line that
+   the folder name shows it to the AI service. Never link, open or
    copy the form, or any file named like it, yourself; a stray copy is the operator's to delete. Ask
    them to close its window first: an editor left open can write the form back when closed, and
    `status` then says a form is waiting, which `take-form` clears. A form the operator does not want
@@ -67,8 +69,29 @@ profile (the marker is what makes the read guard protect the person's folder who
 6. Board green, `status` names no form waiting; the session writes the age if the date of birth is
    kept, and says what changed in the profile's change log.
 
-**Later**, the same steps with only the new kinds or values: a later form adds to what is recorded.
+**Later**, the same steps with the new values: a later form adds to what is recorded.
 Each value counts from the day it was recorded, so notes written before it stay as they are.
+
+## Switching private mode off
+
+The operator's decision, in one care edit session. Switching off opens everything: documents that come
+after are not masked, and the originals of documents masked before become readable to sessions. To keep a
+person's old originals closed, keep private mode on. Switching on again is not covered yet.
+
+First file or set aside what is in the intake tray. Ask one question: remove private mode's tools from this
+Mac (the local model, the barcode reader and Pillow), or keep them? Ask it only when no other person on
+this install has private mode on; otherwise say in one line that the tools stay for them.
+
+Then run `identity.py off <handle>`: it puts the off token in the marker's place and removes the
+kept-details sign. The masked copies, the placeholders and the identity file stay; nothing new is masked,
+and the identity tools refuse to add any. Say in the change log that private mode is off from today. On a
+yes to the question, run `bash checks/setup-mac.sh private-mode-remove`.
+
+To put the real details back into the record, after switching off and at the operator's word: run
+`identity.py restore <handle>`. It opens, in the operator's own editor, a list of the recorded details
+beside the profile and the medication list; the operator puts back what they want, by hand, and deletes the
+list. Never open, link or copy the list yourself. The identity file stays while any placeholder does;
+`identity.py status <handle>` says when none is left, and only then may the operator delete it.
 
 ## A number with no date inside (ADR-0074)
 
@@ -80,7 +103,7 @@ naming that number, but no kept-details sign: a person with nothing else kept ha
 holding only the number.
 1. The operator names a PDF in the person's intake tray that prints the number clearly beside its
    label. The session runs `identity.py form <handle> --read-number patients/<handle>/med/_inbox/<file>.pdf`
-   (`--page N` for another page than the first; no `--keep`). The tool reads the number beside the
+   (`--page N` for another page than the first). The tool reads the number beside the
    label, writes it into the form and saves a picture of that spot beside it, both refused to sessions
    by name, and opens both. No single number beside a label: it refuses; ask for another page.
 2. The operator compares the number in the form with the picture, corrects a digit if one differs,
@@ -103,15 +126,17 @@ it finishes; only a forced quit or a power cut leaves one behind.
   contacts' names, other ID and document numbers, addresses, phones, e-mails, case, visit and order
   numbers. The operator fills it through the form or at their own terminal, never through a session.
   The form has no quotes, so an editor's curly ones and an apostrophe in a name change nothing. The
-  date of birth goes on two lines of the form and counts only when they agree: masking uses it to
-  find a number built from the date of birth. At the terminal each value is typed twice without echo. The file is
+  date of birth goes on one line of the form, one date at most: masking uses it to find a number built
+  from the date of birth, so a mistyped date can hold the person's own pages, and the real date stays unreplaced in the record. A line left as it is or
+  emptied after its colon is skipped. At the terminal each value is typed twice without echo. The file is
   owner-only and replaced atomically. The designated identifier is never typed here: a value
   holding a run in its shape (the number list's residue shape for the schemes the profile's tag names)
   is refused, so a phone or a case number is typed with its spaces. The one exception is a number with
   no date inside, which the tool reads from a page (*A number with no date inside*). A file in the format from before
   values carried their dates is refused: the operator deletes it and fills in the form again.
 - **Who reads it:** local tools only, masking included (`--dob-from-identity` when the date of birth is
-  kept, so no session writes it). The read guard refuses it and the form to every session by name —
+  kept, so no session writes it). The local masking model on this Mac reads the kept
+  details too, to compare each page with them; Ollama's debug log, when switched on, could record them. The read guard refuses it and the form to every session by name —
   anywhere, existing or not, snapshot copies and an interrupted write's leftover included — and any
   existing file whose name holds `never-api-identity`, so an editor's backup or a copy of either is
   refused too (control C1). `checks/snapshot.sh` banks it beside the profile under the same name.
@@ -153,7 +178,7 @@ it finishes; only a forced quit or a power cut leaves one behind.
 
 ```
 python3 tools/private-mode/identity.py --root . status <handle>         # what is kept, as counts
-python3 tools/private-mode/identity.py --root . form <handle> --keep patient_names,dob,other_names,id_numbers,addresses,phones,emails,case_numbers
+python3 tools/private-mode/identity.py --root . form <handle>
 python3 tools/private-mode/identity.py --root . form <handle> --read-number <pdf> [--page N]   # ADR-0074
 python3 tools/private-mode/identity.py --root . take-form <handle>       # the filled form -> the identity file, then the swap
 python3 tools/private-mode/identity.py --root . discard-form <handle>    # deletes a waiting form unread
@@ -161,10 +186,11 @@ python3 tools/private-mode/identity.py --root . set <handle> [<kind>]    # the o
 python3 tools/private-mode/identity.py --root . swap <handle>            # in a care edit session
 python3 tools/private-mode/identity.py --root . age <handle>
 python3 tools/private-mode/identity.py --root . scan                     # guard L10 runs this
+python3 tools/private-mode/identity.py --root . off <handle>             # switches private mode off
+python3 tools/private-mode/identity.py --root . restore <handle>         # only with private mode off
 ```
 
-`--keep` takes the ticked kinds only, joined with commas. `form --no-open` writes it without opening
-it. `age` prints today's age with the date and nothing else — years and months; months and whole weeks
+`form --no-open` writes it without opening it; `restore --no-open` likewise. `age` prints today's age with the date and nothing else — years and months; months and whole weeks
 under two; days in the first month, where care needs them (and where they fix the date of birth). It
 takes no other reference date. None prints a value; exit 1 is `scan` finding residue, 2 a refusal with
 its reason, 64 a bad invocation. Self-test: `python3 tools/private-mode/test_identity.py` (synthetic

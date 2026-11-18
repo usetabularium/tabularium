@@ -130,7 +130,7 @@ rows: a value the original contradicts is `contradicted`, and an original you ca
 read leaves the row `unsupported`. Name the original file as that row's
 source. **Private mode:** if the profile carries the marker, never open an original. **When details
 are kept** — that status names any kept besides the number, or it cannot be run — open no page image
-at all, since the masked pages still show those details, and ledger each such row from its text layer
+at all, since the masked pages may still show those details, and ledger each such row from its text layer
 with the advisory note `original not re-checked (details kept)`. Otherwise open, in the original's place, the filed masked page that holds the value
 (`med/sources/_redacted/<filed-name>/<filed-name>__page-NN.png`, the folder named for the filed
 document) and rule on the row as above, naming that page as its source. A value under a mask is not

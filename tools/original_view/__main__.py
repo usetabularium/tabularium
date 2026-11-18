@@ -8,8 +8,9 @@ session can open an original too large for its file reader (ADR-0037 §14).
 - **Private mode refuses outright**, before the original is touched: the person's profile carries the
   private-mode marker or cannot be read (the board's test, `fsverify.person_status`), or their folder
   holds an identity file of kept details (the read guard's durable sign; the name comes from
-  `tools/private-mode/identity.py`). Such a person's originals reach a session only as the
-  operator-approved redacted rasters.
+  `tools/private-mode/identity.py`), unless private mode was switched off by `identity.py off` (ADR-0081:
+  the exact off token and the off day in the identity file, the read guard's rule). Such a person's
+  originals reach a session only as the operator-approved redacted rasters.
 - The original is a regular file under the person's `med/sources/` or `med/_inbox/`, reached through
   no link and with no second hard link. The output folder exists, is not a link, and lies outside
   the repository read and this tool's own (compared by file identity, ancestor by ancestor); the copy
@@ -20,7 +21,6 @@ session can open an original too large for its file reader (ADR-0037 §14).
 Exit: 0 written · 2 refused (the reason on stderr; no path) · 64 invalid invocation.
 """
 import argparse
-import importlib.util
 import os
 import shutil
 import stat
@@ -46,29 +46,14 @@ class Refused(Exception):
     """The view is not written; the message carries no path and no content."""
 
 
-def identity_name():
-    """The name of the identity file of kept details, from its one owner."""
-    path = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
-                        'private-mode', 'identity.py')
-    try:
-        spec = importlib.util.spec_from_file_location('tabularium_private_mode_identity', path)
-        mod = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(mod)
-        return mod.IDENTITY_NAME
-    except (OSError, ImportError, AttributeError, SyntaxError):
-        raise Refused('tools/private-mode/identity.py cannot be read, so private mode cannot be ruled '
-                      'out (fail closed)')
-
-
 def private_reason(root, handle):
-    """Why this person's originals are never rasterised for a session, or None."""
+    """Why this person's originals are never rasterised for a session, or None. fsverify.person_status
+    answers by the one on/off rule (id_schemes.private_state, ADR-0081), which the read guard reads too."""
     status = fsverify.person_status(root, handle)
     if status == 'private':
         return 'this person is in private mode'
     if status != 'public':
         return "this person's profile cannot be read, so private mode cannot be ruled out"
-    if os.path.lexists(os.path.join(root, 'patients', handle, identity_name())):
-        return 'this person has an identity file of kept details'
     return None
 
 

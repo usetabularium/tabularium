@@ -10,7 +10,10 @@
 #         checks/setup-mac.sh pre-approve           pre-approve the routine safe steps for this folder
 #         checks/setup-mac.sh private-mode <lang>   install private mode's tools, with the text-recognition
 #                                                   language of the person's documents (a tesseract code:
-#                                                   pol, deu, eng) plus English
+#                                                   pol, deu, eng) plus English, and masking's local model
+#                                                   (about 6.6 GB), barcode reader and Pillow (ADR-0081)
+#         checks/setup-mac.sh private-mode-remove   remove masking's model, barcode reader and Pillow, once no
+#                                                   person here has private mode on
 #         checks/setup-mac.sh handouts              install what rendering a handout needs
 # Exit:   0 = complete · 1 = something is missing or failed · 2 = stopped for the person: an
 #         `in Terminal:` line names a step needing a password or Apple's dialog, or a `restart:` line
@@ -25,7 +28,7 @@
 set -uo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)" || { echo "setup: cannot find the Tabularium folder" >&2; exit 1; }
-usage(){ echo "usage: checks/setup-mac.sh [pre-approve | private-mode <language code> | handouts]" >&2; exit 64; }
+usage(){ echo "usage: checks/setup-mac.sh [pre-approve | private-mode <language code> | private-mode-remove | handouts]" >&2; exit 64; }
 
 # Where Apple's placeholders sit, and Homebrew's two standard homes; replaced in the bites, whose stub
 # machines have neither.
@@ -170,12 +173,19 @@ private_mode(){
   command -v pdftoppm >/dev/null 2>&1 || want="$want poppler"
   command -v tesseract >/dev/null 2>&1 || want="$want tesseract"
   { command -v magick >/dev/null 2>&1 || { command -v convert >/dev/null 2>&1 && command -v identify >/dev/null 2>&1; }; } || want="$want imagemagick"
+  command -v zbarimg >/dev/null 2>&1 || want="$want zbar"         # masking's barcode reader (ADR-0081)
+  command -v ollama >/dev/null 2>&1 || want="$want ollama"        # masking's local model runs in it
   # shellcheck disable=SC2086
   brew_install $want
-  # Homebrew's tesseract brings English and the orientation data; every other language is in one pack
-  if ! has_lang "$lang" || ! bash "$check" --summary >/dev/null 2>&1; then
+  # Homebrew's tesseract brings English and the orientation data; every other language is in one pack, fetched
+  # when the language is missing or the read-only check names language data among what is missing (never only
+  # because masking's model is not in yet)
+  local before; before="$(bash "$check" --summary 2>/dev/null)"   # captured: under pipefail the check's own exit 1 would hide grep's match
+  if ! has_lang "$lang" || grep -qF "language data" <<<"$before"; then
     brew_install tesseract-lang
   fi
+  masking_model
+  masking_pillow
   for want in eng "$lang"; do
     if has_lang "$want"; then echo "ok      text recognition ($want)"
     else missing="${missing:+$missing, }text recognition ($want)"; fi
@@ -183,6 +193,115 @@ private_mode(){
   if ! bash "$check" --summary; then missing="${missing:+$missing, }what the line above names"; fi
   if [ -z "$missing" ]; then restart_or_done "setup: private mode's tools complete"; return; fi
   echo "setup: private mode's tools incomplete — missing $missing"
+  return 1
+}
+
+# masking's model: one of the two it was measured with (fuller_masking.MODELS). When this Mac has neither with its
+# measured weights, the second is pulled by its exact tag, never the plain one: on a Mac the plain tag can serve an
+# MLX build that fails the reply schema. Each manifest is read by name, never by listing the models.
+QWEN_TAGS="qwen3.5:9b qwen3.5:9b-q4_K_M"
+QWEN_PULL="qwen3.5:9b-q4_K_M"
+QWEN_STORE="${OLLAMA_MODELS:-$HOME/.ollama/models}/manifests/registry.ollama.ai/library/qwen3.5"
+measured_model(){   # prints "HAVE <tag>" when this Mac has one of the measured models with its weights
+  python3 - "$ROOT/tools/private-mode" 2>/dev/null <<'PY'
+import sys
+sys.path.insert(0, sys.argv[1])
+import fuller_masking as F
+c = F.OllamaClient()
+print(next(("HAVE " + m for m, d in F.MODELS if c.digest(m) == d), "NONE"))
+PY
+}
+ollama_up(){ command -v curl >/dev/null 2>&1 && curl --noproxy '*' -fsS -m 3 http://127.0.0.1:11434/api/version >/dev/null 2>&1; }
+masking_model(){
+  local have; have="$(measured_model)"
+  case "$have" in
+    "HAVE "*) return 0 ;;
+    NONE) ;;
+    *) echo "note: masking's own model check could not run, so no model was fetched — bash tools/private-mode/check-setup.sh says what is missing"; return 0 ;;
+  esac
+  if [ -f "$QWEN_STORE/${QWEN_PULL#*:}" ]; then   # pulling the same tag again fetches the same weights
+    echo "note: this Mac has weights under $QWEN_PULL that private mode was not measured with; pulling again does not change them; private mode cannot mask on this Mac until a measured model is installed"
+    return 0
+  fi
+  command -v ollama >/dev/null 2>&1 || return 0
+  if command -v curl >/dev/null 2>&1 && ! ollama_up; then
+    brew services start ollama >/dev/null 2>&1 || true
+    local i=0; while [ "$i" -lt 10 ] && ! ollama_up; do sleep 1; i=$((i+1)); done
+  fi
+  ollama_up || { echo "note: Ollama is not running, so its model was not fetched — open the Ollama app, then run this step again"; return 0; }
+  ollama pull "$QWEN_PULL" || echo "note: Ollama could not fetch $QWEN_PULL — its message is above"
+}
+# Pillow at the measured version, for the Python masking runs with; the install line comes from masking itself
+masking_pillow(){
+  local line
+  line="$(python3 - "$ROOT/tools/private-mode" 2>/dev/null <<'PY'
+import sys
+sys.path.insert(0, sys.argv[1])
+import fuller_masking as F
+try:
+    import PIL
+    if PIL.__version__ == F.PILLOW_VERSION:
+        print("OK")
+        raise SystemExit
+except ImportError:
+    pass
+ok, line = F.pillow_install()
+print(("INSTALL " if ok else "OLD ") + line)
+PY
+)"
+  case "$line" in
+    OK) return 0 ;;
+    "INSTALL python3 -m pip install "*) eval "${line#INSTALL }" || echo "note: Pillow did not install — pip's message is above" ;;
+    "OLD "*) echo "note: ${line#OLD }; private mode waits for it" ;;
+    *) echo "note: Python could not say which Pillow it needs" ;;
+  esac
+}
+
+# ---- removing masking's tools, once no person here has private mode on (ADR-0081) ------------------
+private_mode_remove(){
+  local d st
+  is_mac || not_mac
+  # every person folder, profile or not, asks the one rule (id_schemes.py --state, ADR-0081): only `off` or
+  # `none` lets the tools go; `on`, or an answer that cannot be had, keeps them
+  for d in "$ROOT"/patients/*/ "$ROOT"/patients/.[!.]*/ "$ROOT"/patients/..?*/; do
+    [ -d "$d" ] || continue
+    st="$(python3 "$ROOT/tools/private-mode/id_schemes.py" --state "${d%/}" 2>/dev/null)"
+    case "$st" in
+      off|none) ;;
+      *) echo "kept: private mode's tools (another person on this install has private mode on)"
+         echo "setup: nothing removed"
+         return 0 ;;
+    esac
+  done
+  find_brew
+  local removed="" kept="text recognition (the intake uses it)" failed=0
+  rm_ok(){ removed="${removed:+$removed, }$1"; }
+  rm_kept(){ kept="$kept; $1"; }
+  local t models=0
+  if [ -f "$QWEN_STORE/9b" ]; then
+    echo "note: the measured qwen3.5:9b cannot be downloaded again in this form; setup would then install the q4_K_M build, whose US figures are weaker"
+  fi
+  for t in $QWEN_TAGS; do
+    [ -f "$QWEN_STORE/${t#*:}" ] || continue
+    models=1
+    if command -v ollama >/dev/null 2>&1 && ollama rm "$t" >/dev/null 2>&1; then rm_ok "the local model $t"
+    else rm_kept "the local model $t (Ollama could not remove it: open the Ollama app, then run this again)"; failed=1; fi
+  done
+  [ "$models" -eq 1 ] || rm_kept "the local model (not on this Mac)"
+  if ! brew list --versions zbar >/dev/null 2>&1; then rm_kept "zbar (not installed through Homebrew)"
+  elif brew uninstall zbar >/dev/null 2>&1; then rm_ok "zbar"
+  else rm_kept "zbar (Homebrew could not remove it)"; failed=1; fi
+  if ! python3 -c 'import PIL' >/dev/null 2>&1; then rm_kept "Pillow (not installed for this Python)"
+  elif python3 -m pip uninstall -y pillow >/dev/null 2>&1 \
+       || python3 -m pip uninstall -y --break-system-packages pillow >/dev/null 2>&1; then rm_ok "Pillow"
+  else rm_kept "Pillow (pip could not remove it)"; failed=1; fi
+  # the login service the install step may have started; the Ollama app itself stays
+  if brew services stop ollama >/dev/null 2>&1; then rm_ok "Ollama's login service (stopped; Ollama itself stays)"
+  else rm_kept "Ollama, and any Ollama service started outside this step"; fi
+  echo "removed: ${removed:-nothing}"
+  echo "kept: $kept"
+  if [ "$failed" -eq 0 ]; then echo "setup: private mode's masking tools removed"; return 0; fi
+  echo "setup: private mode's masking tools partly removed — the kept line says what is left and why"
   return 1
 }
 
@@ -261,6 +380,7 @@ case "${1:-}" in
   '')           [ "$#" -le 1 ] || usage; inspect ;;
   pre-approve)  [ "$#" -eq 1 ] || usage; pre_approve ;;
   private-mode) [ "$#" -eq 2 ] || usage; private_mode "$2" ;;
+  private-mode-remove) [ "$#" -eq 1 ] || usage; private_mode_remove ;;
   handouts)     [ "$#" -eq 1 ] || usage; handouts ;;
   *) usage ;;
 esac

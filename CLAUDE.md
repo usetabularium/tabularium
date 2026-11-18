@@ -67,8 +67,8 @@ Sources feed the profile; the profile feeds handouts and analyses, which are nev
 ## Context
 - **Open the person's `profile.md` first, in a step of its own**, before any other document of
   theirs. If it marks private mode, read `tools/private-mode/README.md` before any page of theirs:
-  no page image or extracted text of theirs reaches a model until it is masked and the operator has
-  approved it; after that the approved masked copies and their transcriptions are read like any
+  no page image or extracted text of theirs reaches the AI service until it is masked and the operator
+  has approved it; after that the approved masked copies and their transcriptions are read like any
   other file, and the unmasked original is never opened. The marker alone sets the posture;
   `/private` is optional.
 - For a medical question, then load `medications.md` and only the sources it needs. A non-medical

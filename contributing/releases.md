@@ -60,7 +60,9 @@ evals/results` shows none, and `python3 -m evals.harness.scores --check` passes
 poppler, tesseract and ImageMagick installed: the bite suite and CI fake all three, so only this run sees
 a change in how they behave, a Homebrew upgrade included (run it after one too). It must end
 `REAL_TOOLS_OK`; any other word (`CHECK_FAILED`, `CONTROL_NOT_CAUGHT`, `TOOLS_ABSENT`,
-`TOOLS_WRONG_VERSION`, `SETUP_ERROR`) holds the tag. It prints tokens and counts only, so its output
+`TOOLS_WRONG_VERSION`, `SETUP_ERROR`) holds the tag. Every release also runs `real_tools_check.py
+--fuller` on the same commit, with one of the two measured models, zbar and Pillow present (private mode's masking,
+ADR-0081); it must end `REAL_TOOLS_OK` too. It prints tokens and counts only, so its output
 may be pasted anywhere.
 
 ```bash
@@ -68,6 +70,7 @@ git fetch origin
 git switch --detach origin/main
 bash checks/selftest.sh
 python3 tools/private-mode/real_tools_check.py
+python3 tools/private-mode/real_tools_check.py --fuller    # private mode's masking, with the model
 bash checks/relay-scan.sh <note file outside the tree>
 git tag -a vX.Y.Z -F <note file outside the tree>
 git push origin vX.Y.Z

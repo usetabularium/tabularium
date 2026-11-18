@@ -25,6 +25,8 @@ _CANONICAL_PERSON_ID_LINE_RE = re.compile(
     r'^\s*-\s+\*\*Person record ID(?: [^*]*)?:\*\*\s+`([0-9a-f]{32})`\s*$')
 _H2_RE = re.compile(r'^\s*##\s+(.+?)\s*$')
 _PRIVATE_MARK = '⟨never-API⟩'
+_IDENTITY_NAME = '.never-api-identity.json'   # id_schemes.IDENTITY_NAME (a test holds the two equal): looked for
+# by name first, so the rule's module loads only for a person who has the file
 _L10_WAIVER_RE = re.compile(r'⟨not-an-id: verified [0-9]{4}-[0-9]{2}-[0-9]{2}⟩')
 _CRUFT_NAMES = frozenset({'.DS_Store', 'Thumbs.db'})
 # Finding categories the append writer's refusal reads back to name files still waiting to be logged.
@@ -192,11 +194,22 @@ def read_person_id(profile_path):
 
 
 def is_private_mode(profile_path):
+    """The marker, or the identity file keeping private mode on (id_schemes.private_state, ADR-0081), so the
+    identifier checks on source paths and manifest fields run for both. The rule unreadable beside an identity
+    file: on (fail closed)."""
     try:
         with open(profile_path, encoding='utf-8', errors='replace') as f:
-            return any(_PRIVATE_MARK in line for line in f)
+            if any(_PRIVATE_MARK in line for line in f):
+                return True
     except OSError:
+        pass
+    pdir = os.path.dirname(profile_path)
+    if not os.path.lexists(os.path.join(pdir, _IDENTITY_NAME)):
         return False
+    try:
+        return _schemes().private_state(pdir) == 'on'
+    except Exception:
+        return True
 
 
 _CONTROL_RE = re.compile(r'[\x00-\x1f\x7f]')
@@ -245,13 +258,24 @@ def person_status(root, handle):
     pdir = os.path.join(root, 'patients', handle)
     profile = os.path.join(pdir, 'profile.md')
     try:
-        if os.path.islink(pdir) or not os.path.isdir(pdir) \
-           or os.path.islink(profile) or not os.path.isfile(profile):
+        if os.path.islink(pdir) or not os.path.isdir(pdir):
             return 'unknown'
+        if os.path.islink(profile) or not os.path.isfile(profile):
+            # no usable profile beside an identity file: nothing can say off, so private mode is on
+            return 'private' if os.path.lexists(os.path.join(pdir, _IDENTITY_NAME)) else 'unknown'
         with open(profile, encoding='utf-8', errors='replace') as f:
-            return 'private' if any(_PRIVATE_MARK in line for line in f) else 'public'
+            if any(_PRIVATE_MARK in line for line in f):
+                return 'private'
     except OSError:
         return 'unknown'
+    # the marker edited away, the identity file still here: private mode stays on unless switched off
+    # (id_schemes.private_state, the one rule); the rule unreadable is on (fail closed)
+    if not os.path.lexists(os.path.join(pdir, _IDENTITY_NAME)):
+        return 'public'
+    try:
+        return 'public' if _schemes().private_state(pdir) != 'on' else 'private'
+    except Exception:
+        return 'private'
 
 
 def private_mode_in_use(root):

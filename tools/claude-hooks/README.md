@@ -55,7 +55,8 @@ and a command that cannot be tokenised is denied when it does.
 The same hook keeps a **private-mode person's unredacted originals** out of every session. A person
 is in scope when their `profile.md` carries the private-mode marker (a profile that exists but cannot
 be read counts as marked), or when their folder holds an identity file of kept details — a durable sign
-that a rewritten or missing profile line does not erase. Their originals are everything in their `med/_inbox/` and `med/sources/`
+that a rewritten or missing profile line does not erase, except after `identity.py off` (ADR-0081: the exact
+off token on the profile and the off day in the identity file). Their originals are everything in their `med/_inbox/` and `med/sources/`
 except Markdown (the checklist, and transcriptions made only from approved redacted rasters, which
 guard L10 scans) and except redacted rasters (`_redacted/`, under `med/sources/` or beside `med/`);
 the pipeline's id-to-file-name map, `.never-api-source-map.json`, is never read either, nor a
