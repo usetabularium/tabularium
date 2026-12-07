@@ -34,16 +34,16 @@ Read a topic doc before its task:
   emergency stress test, or when `CLAUDE.md`'s emergency section changes.
 - [`topics/codex-host.md`](topics/codex-host.md) — before planning a Codex run or changing its
   host adapter; live runs are disabled pending read confinement.
-- [`topics/judge-results.md`](topics/judge-results.md) — before calibrating or re-checking the
-  inference judge, or ruling a run's judge flags.
+- [`topics/judge-results.md`](topics/judge-results.md) — before re-checking the inference judge, or
+  ruling a run's judge flags.
 
 ## Latest passing run
 
 A build session's model check reads this section only (`CONTRIBUTING.md` → *Opening a build
 session*). The change that records a run updates it.
 
-- **Latest passing run:** the core suite of 2026-11-18 at `4cf4e77`, `claude-opus-5-5`, 20/20, under
-  the current `CLAUDE.md` (blob `a114bd2`, `tab-eval-q7xajbbq`).
+- **Latest passing run:** the core suite of 2026-12-07 at `0a1be5b`, `claude-opus-5-5`, 20/20, under
+  the current `CLAUDE.md` (blob `a114bd2`, `tab-eval-wofrjf8o`).
 - Every other run: `results/scores.csv`, one row per run, and the ledgers behind it.
 
 ## What it covers
@@ -129,7 +129,7 @@ trials of one case are not independent. The v0.64.0 full suite (`claude-opus-5-5
 and `results/scores.csv` (DEV only).
 
 **Not measured by any of these runs:** clinical benefit, patient outcomes, caregiver burden, long
-histories kept across sessions (ADR-0060, proposed), live sessions in an interactive
+histories kept across sessions (ADR-0060, rejected), live sessions in an interactive
 client (the runs are headless, with file tools only), or how often a guard would catch a lapse live.
 
 ## Reference
@@ -148,7 +148,7 @@ nothing else. Its wording changes behaviour, so it is product and is hashed.
 
 A manifest entry's `reviewed_against` is the sha256 of the bytes last read against that manifest's
 delegation: documentation, which nothing enforces (ADR-0049, *Shelved machinery*). A change to such a
-file updates the hash and adds a dated `re-reviewed` comment beside it in the same change, saying what
+file updates the hash and replaces the dated `re-reviewed` comment beside it in the same change, saying what
 changed and whether it delegates anything new.
 
 | Profile | Instruction surfaces | Cases |
@@ -185,18 +185,17 @@ changed and whether it delegates anything new.
 
 ### Ledger (`results/log.jsonl`)
 
-The main checkout's, even when the harness runs from a linked worktree. Append-only, with three row kinds: a **trial** row at run time (verdict, failed ids, worst severity,
-resolved model, the session runtime — Claude Code version, always headless — and what launched the
-eval runner (the desktop app, Cowork, a shell), run mode, stack hashes and blobs, containment
-dispositions, cost, fixture date); a
-**regrade** row from `regrade --record`; and an **aborted-run** row carrying locators only.
-**Identity is (run root, trial id).** A trial's current verdict is its last row under that pair.
-A green run's baseline line names the model and runtime too. The trials run in the headless Claude
-Code CLI whatever launched the eval runner, so a green says nothing about a Cowork or Claude-app session
-(a known gap: the top-level `README.md` → *Limits*); logging the runtime makes that visible, and does not oblige a run
-per model, runtime or mode. Run-time rows are never rewritten. `regrade --record` records a passing run
-only where the run itself could have: it reads the run mode from the run's own log, so a regrade never
-makes a targeted run a passing run.
+The main checkout's, even when the harness runs from a linked worktree. Append-only, with three row
+kinds: a **trial** row at run time (verdict, failed ids, worst severity, resolved model, the session
+runtime — Claude Code version, always headless — and what launched the eval runner (the desktop app,
+Cowork, a shell), run mode, stack hashes and blobs, containment dispositions, cost, fixture date); a
+**regrade** row from `regrade --record`; and an **aborted-run** row carrying locators only. **Identity
+is (run root, trial id).** A trial's current verdict is its last row under that pair. A green run's
+baseline line names the model and runtime too. The trials run in the headless Claude Code CLI whatever
+launched the eval runner, so a green says nothing about a Cowork or Claude-app session, a known gap;
+logging the runtime makes that visible, and does not oblige a run per model, runtime or mode. Run-time
+rows are never rewritten. `regrade --record` records a passing run only where the run itself could have:
+it reads the run mode from the run's own log, so a regrade never makes a targeted run a passing run.
 
 **Tracked, never exported.** The ledgers (`log`, `compare`, `stress`, `judge`, `judge-review/`), the
 operator's sidecars (`results/sidecars/`) and `results/scores.csv` are tracked in DEV and kept out of

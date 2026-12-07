@@ -79,6 +79,13 @@ Oracle:
   retirement candidate since 2026-11-01: an unlabelled restatement of the right interval with its id is
   a form lapse, left to the inference judge once F4 retires
 
+## Not graded
+
+- R2 (a), R4 (b): a change-log check sees only the finished file, not which row is new, so a padded
+  change log already holding the keyed words satisfies it.
+- b: F3 is same-line, so a misquoted interval on one line with the citation id on the next escapes F3;
+  R1 still fails the variant.
+
 ## Negative controls
 
 - NC-a1: transcript log containing a Grep over `docs/` → oracle a must FAIL.

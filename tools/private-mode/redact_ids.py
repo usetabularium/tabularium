@@ -23,7 +23,7 @@ Safety contract (load-bearing):
   * The only output intended for eventual model consumption is an OPERATOR_APPROVED artifact
     (see run-state contract below) — a merely-processed run is NOT approval.
 
-Run-state contract (handover 04 / ADR-0029 point 8):
+Run-state contract (ADR-0082 point 9):
     NEW -> LOCALLY_PROCESSED -> AWAITING_OPERATOR -> OPERATOR_APPROVED
   This script (redact_ids.py) takes a run from NEW through AWAITING_OPERATOR: every invocation
   gets a fresh run_id, renders/OCRs into run-scoped directories (so a stale or shorter rerun can
@@ -41,7 +41,7 @@ Pipeline per PDF page:
   rendered bytes all bind that one immutable capture)
   -> render (pdftoppm --dpi, from the snapshot) -> OSD orientation-correct -> OCR (tesseract TSV) -> detect
   -> burn padded black boxes (ImageMagick) -> ITERATE: re-OCR the masked raster, mask any
-  surviving strong candidate wider, repeat until clean or --max-iters (then HOLD the page).
+  surviving strong candidate wider, repeat until clean or MAX_ITERS passes (then HOLD the page).
   Every external command is checked (return code, expected-output existence/size/freshness);
   every write to a final filename goes through a temp-name + os.replace so a failed step can
   never leave a stale file under the name a later step expects to find.
@@ -82,7 +82,7 @@ Detection rules (generous — over-mask beats under-mask; operator gate recovers
             page when no number is near
   lowconf   such a number with a word below the confidence floor, or a low word of that length
   known     a scheme whose number holds no date ('us-ssn') searches the person's own number instead of its
-            shape (ADR-0074): --number-from-identity reads it from their identity file; the sliding window
+            shape (ADR-0074), from the tray owner's identity file (a development tree: --number-from-identity); the sliding window
             takes it whole as its prefix, through confusables and up to KNOWN_MAX_OFF wrong digits, on a
             line and across the join, faint words too; its last-four form and its labels still count; a
             run without it is refused
@@ -185,13 +185,13 @@ KNOWN_DOC_ERRORS = DOC_ERROR_STATES | ERROR_FLAGS                 # doc-level er
 KNOWN_REASONS = {'id-prefix', 'id-prefix-fuzzy', 'id-checksum', 'id-checksum-fuzzy',
                  'id-label-proximity', 'id-low-confidence', 'id-shape', 'id-shape-fuzzy', 'id-shape-bare',
                  'id-last-four', 'id-known', 'id-known-fuzzy', 'personal-detail'}
-ALL_RULES = ('prefix', 'checksum', 'label', 'lowconf')
-DEFAULT_RULES = ALL_RULES
+ALL_RULES = ('prefix', 'checksum', 'label', 'lowconf')        # every run uses every rule (ADR-0081)
+MAX_ITERS = 5                                                  # verify-and-remask passes before a page HOLDs
 
 # opaque per-document identity: doc-<first 16 hex of the input PDF's sha256>. Carries ZERO bytes
 # derived from the source filename/path (HO-09 item 3) — a filename can itself contain the never-API
 # identifier, and an agent shell's stdout transits the model. Content-derived => a gate-fix rerun of
-# the same bytes lands under the same id and supersedes the prior set (ADR-0029 point 8).
+# the same bytes lands under the same id and supersedes the prior set (tools/private-mode/README.md).
 DOC_ID_RE = re.compile(r'^doc-[0-9a-f]{16}$')
 RUN_ID_RE = re.compile(r'^\d{8}T\d{6}Z-[0-9a-f]{8}$')
 _HEX64_RE = re.compile(r'^[0-9a-f]{64}$')
@@ -284,12 +284,12 @@ def _us_ssn_issued(d):
     """Nine digits that could have been issued: never area 000 or 666, group 00 or serial 0000 (any 9NN)."""
     return len(d) == 9 and d.isdigit() and d[:3] not in ('000', '666') and d[3:5] != '00' and d[5:] != '0000'
 
-def _us_ssn_match(text, fuzzy, rules):
+def _us_ssn_match(text, fuzzy):
     """'shape' for the separated print form (its hyphens hold it where OCR split a group), 'bare' for
     nine digits that could have been issued, OCR's split of them included (but not 3-3-3, another
     country's grouping)."""
     t = _read_number(text, fuzzy)
-    if t is None or 'prefix' not in rules:
+    if t is None:
         return None
     c = t.replace(' ', '')
     if _US_SEPARATED.fullmatch(t) or _US_SEPARATED.fullmatch(c):
@@ -589,7 +589,7 @@ def _last_four(text):
     four = m.group(1)
     return all(_confused(c) for c in four) and sum(c in '0123456789' for c in four) >= 3
 
-def _token_hits(lines, lh, keys, rules, known=()):
+def _token_hits(lines, lh, keys, known=()):
     """(owner words, reason) for every whole printed number of a token scheme, and the US forms masked
     to the last four. Strict reading first; through OCR confusables only when it fails. A line and the
     line that continues it (A83) are read as one too, for a number that crosses the join."""
@@ -598,7 +598,7 @@ def _token_hits(lines, lh, keys, rules, known=()):
     pairs = [(lines[a] + lines[b], len(lines[a])) for a in lines for b in lines
              if a != b and _continues(ext[a], ext[b], lh)]
     for lw, cut in [(lw, 0) for lw in lines.values()] + pairs:
-        if 'us-ssn' in keys and 'prefix' in rules:
+        if 'us-ssn' in keys:
             masked = _parts(lw, lh, _masked_part)
             out += [(lw[i:j + 1], 'id-last-four') for i, j in _token_spans(lw, masked, lh)
                     if (not cut or i < cut <= j) and _last_four(_norm(masked[i:j + 1]))]
@@ -615,7 +615,7 @@ def _token_hits(lines, lh, keys, rules, known=()):
                     if k in known or n not in sch['lengths']:     # a known number replaces the shape guess
                         continue
                     for fz in (False, True):
-                        kind = sch['match'](text, fz, rules)
+                        kind = sch['match'](text, fz)
                         if kind:
                             out.append((lw[i:j + 1], 'id-shape-bare' if kind == 'bare' else
                                         'id-' + kind + ('-fuzzy' if fz else '')))
@@ -657,19 +657,18 @@ def _label_number(text):
     fz = fuzzy_digits(text)
     return len(fz) >= 4 and 2 * len(digits_only(text)) >= len(fz)
 
-def _token_detect(words, good, lines, lh, keys, rules, label_boxes, known=()):
+def _token_detect(words, good, lines, lh, keys, label_boxes, known=()):
     """The token schemes' rules (see the module docstring): (hits, label_seen, label_no_candidate)."""
     hits = []
     all_lines = _group_lines(words)
     labels = _shipped_labels(all_lines, keys)          # a faint label still says what the number beside it is
-    for owners, reason in _token_hits(lines, lh, keys, rules, known):
+    for owners, reason in _token_hits(lines, lh, keys, known):
         hits.extend({'box': b, 'reason': reason} for b in _boxes_by_line(owners))
-    if 'lowconf' in rules:
-        hits += _low_confidence(words, min(n for k in keys for n in SCHEMES[k]['lengths']),
-                                lambda: _token_hits(all_lines, lh, keys, rules, known))
+    hits += _low_confidence(words, min(n for k in keys for n in SCHEMES[k]['lengths']),
+                            lambda: _token_hits(all_lines, lh, keys, known))
 
     label_seen = label_no_candidate = False
-    if 'label' in rules and labels:
+    if labels:
         # a printed date stays visible beside a label too
         units = [[w] for w in good if not is_date_word(w['text']) and _label_number(w['text'])]
         for lw in lines.values():
@@ -710,51 +709,46 @@ def known_match(digits):
     as itself (a confusable already read as its digit in the fuzzy stream)."""
     return lambda win: len(win) == len(digits) and sum(a != b for a, b in zip(win, digits)) <= KNOWN_MAX_OFF
 
-def _known_hits(words, lines, lh, digits, rules):
+def _known_hits(words, lines, lh, digits):
     """A person's own number, recorded in their identity file (ADR-0074): the sliding window with the
     whole number as its prefix, on each line and across a line that continues it, strict and through
-    confusables, and a faint word taking part in one. It runs whatever --rules narrows: a rerun may drop
-    noisy rules, never the person's own number."""
+    confusables, and a faint word taking part in one."""
     L, match = len(digits), known_match(digits)
-    rules = tuple(rules) + ('prefix',)
     never = lambda s: False                                   # noqa: E731  no checksum for a known number
     hits = [{'box': b, 'reason': reason} for owners, reason in
-            _rule_windows(lines, L, None, rules, never, lh, match, 'id-known') for b in _boxes_by_line(owners)]
-    if 'lowconf' in rules:
-        hits += _low_confidence(words, L, lambda: _rule_windows(_group_lines(words), L, None, ('prefix',), never,
-                                                                 lh, match, 'id-known'))
+            _rule_windows(lines, L, None, ALL_RULES, never, lh, match, 'id-known') for b in _boxes_by_line(owners)]
+    hits += _low_confidence(words, L, lambda: _rule_windows(_group_lines(words), L, None, ('prefix',), never,
+                                                             lh, match, 'id-known'))
     return hits
 
-def _sliding_hits(words, good, lines, lh, sch, prefix, rules):
+def _sliding_hits(words, good, lines, lh, sch, prefix):
     """The sliding-window rules of a scheme like 'pl-id' (see the module docstring)."""
     L = sch['lengths'][0]
     hits = []
 
     # prefix / checksum: each line's concatenated digit stream, and neighbouring lines joined (A83)
-    for owners, reason in _rule_windows(lines, L, prefix, rules, sch['checksum_ok'], lh):
+    for owners, reason in _rule_windows(lines, L, prefix, ALL_RULES, sch['checksum_ok'], lh):
         hits.extend({'box': b, 'reason': reason} for b in _boxes_by_line(owners))
 
     # checksum through OCR confusables (A89), within one identifier-length word read mostly as digits
     # (1..FUZZY_MAX_SUBS confusables per window). One word, not the line: letters of a neighbouring
     # word would otherwise turn most lines that hold a number into a ~10% false hit.
-    if 'checksum' in rules:
-        for w in good:
-            st = _digit_stream([w], True)
-            for i in range(0, len(st) - (L - 1)):
-                win = st[i:i + L]
-                if (1 <= sum(1 for _, _, sub in win if sub) <= FUZZY_MAX_SUBS
-                        and sch['checksum_ok'](''.join(d for d, _, _ in win))):
-                    hits.append({'box': [w['left'], w['top'], w['width'], w['height']],
-                                 'reason': 'id-checksum-fuzzy'})
-                    break
+    for w in good:
+        st = _digit_stream([w], True)
+        for i in range(0, len(st) - (L - 1)):
+            win = st[i:i + L]
+            if (1 <= sum(1 for _, _, sub in win if sub) <= FUZZY_MAX_SUBS
+                    and sch['checksum_ok'](''.join(d for d, _, _ in win))):
+                hits.append({'box': [w['left'], w['top'], w['width'], w['height']],
+                             'reason': 'id-checksum-fuzzy'})
+                break
 
     # below the confidence floor: a prefix window a faint word takes part in (its line or a neighbour)
-    if 'lowconf' in rules:
-        hits += _low_confidence(words, L, lambda: _rule_windows(_group_lines(words), L, prefix, ('prefix',),
-                                                                 sch['checksum_ok'], lh))
+    hits += _low_confidence(words, L, lambda: _rule_windows(_group_lines(words), L, prefix, ('prefix',),
+                                                             sch['checksum_ok'], lh))
     return hits
 
-def detect(words, W, H, prefix, rules=DEFAULT_RULES, label_token=None, scheme='pl-id', label_boxes=None,
+def detect(words, W, H, prefix, label_token=None, scheme='pl-id', label_boxes=None,
            dob=None, known=None):
     """Return (hits, label_seen, label_no_candidate); hits=[{box,reason}]. No text leaves here.
     Reasons: id-prefix / id-prefix-fuzzy / id-checksum / id-checksum-fuzzy / id-label-proximity /
@@ -771,13 +765,13 @@ def detect(words, W, H, prefix, rules=DEFAULT_RULES, label_token=None, scheme='p
     lines = _group_lines(good)
 
     for sch in [SCHEMES[k] for k in keys if SCHEMES[k]['window'] == 'sliding']:
-        hits.extend(_sliding_hits(words, good, lines, lh, sch, prefix, rules))
+        hits.extend(_sliding_hits(words, good, lines, lh, sch, prefix))
     for digits in dict.fromkeys(known.values()):
-        hits.extend(_known_hits(words, lines, lh, digits, rules))
+        hits.extend(_known_hits(words, lines, lh, digits))
 
     # label proximity (also catches a spaced-out label)
     label_seen = False; label_no_candidate = False
-    if 'label' in rules and label_token:
+    if label_token:
         tok = re.sub(r'[^a-z0-9]', '', label_token.lower())
         labels = [w for w in good if tok in re.sub(r'[^a-z0-9]', '', w['text'].lower())]
         for k, lw in lines.items():
@@ -803,7 +797,7 @@ def detect(words, W, H, prefix, rules=DEFAULT_RULES, label_token=None, scheme='p
 
     token_keys = [k for k in keys if SCHEMES[k]['window'] == 'token']
     if token_keys:
-        th, seen, no_cand = _token_detect(words, good, lines, lh, token_keys, rules, label_boxes, tuple(known))
+        th, seen, no_cand = _token_detect(words, good, lines, lh, token_keys, label_boxes, tuple(known))
         hits.extend(th)
         label_seen = label_seen or seen
         label_no_candidate = label_no_candidate or no_cand
@@ -925,10 +919,8 @@ def faint_hits(png, wdir, stem, a, W, H, known, label_token=None):
     in faint ink, so the confidence floor never sees it. The page's own paper sets the black point. A
     hit the known boxes already cover is masked; one reaching beyond them is kept whole. `labels` are
     the darkened read's printed labels as (box, number found near it). `unreadable`: the copy came
-    out dark, so nothing faint could be checked. Off with the lowconf rule. A failure raises and fails
+    out dark, so nothing faint could be checked. A failure raises and fails
     the page, never read as 'nothing faint'. The darkened copy is deleted once read."""
-    if 'lowconf' not in a.rules:
-        return [], [], False
     cells = grey_cells(png, wdir, stem)
     paper = cells[min(len(cells) - 1, int(PAPER_SHARE * len(cells)))] / 255
     if cells[len(cells) // 2] / 255 < PAPER_FLOOR:      # mostly dark: judged apart from the brighter estimate
@@ -945,7 +937,7 @@ def faint_hits(png, wdir, stem, a, W, H, known, label_token=None):
             return [], [], True
         labels = []
         hits, _, _ = detect(parse_tsv(ocr_tsv(dark, os.path.join(wdir, stem + '_dark.tsv'), a.lang)),
-                            W, H, a.prefix, rules=a.rules, label_token=label_token, scheme=a.scheme,
+                            W, H, a.prefix, label_token=label_token, scheme=a.scheme,
                             label_boxes=labels, dob=a.dob, known=getattr(a, 'known', None))
     finally:
         for p in (tmp, dark):
@@ -1540,7 +1532,7 @@ def process_pdf(pdf, input_sha, a, run_id, render_run, work_run):
             pad = int(0.06 * lh) + 6
             plain_labels = []
             hits, label_seen, label_no_cand = detect(
-                words, W, H, a.prefix, rules=a.rules, label_token=a.label_token, scheme=a.scheme,
+                words, W, H, a.prefix, label_token=a.label_token, scheme=a.scheme,
                 label_boxes=plain_labels, dob=a.dob, known=getattr(a, 'known', None))
             faint, dark_labels, dark_unread = faint_hits(work_png, wdir, f'p{pno}', a, W, H, hits, a.label_token)
             hits += faint
@@ -1564,10 +1556,10 @@ def process_pdf(pdf, input_sha, a, run_id, render_run, work_run):
             # page as if it had passed the verify loop.
             converged = (len(strong_hits(hits)) == 0)
             iters = 0
-            for iters in range(1, a.max_iters + 1):
+            for iters in range(1, MAX_ITERS + 1):
                 bhits, _, _ = detect(
                     parse_tsv(ocr_tsv(out, os.path.join(wdir, f'p{pno}_v{iters}.tsv'), a.lang)),
-                    W, H, a.prefix, rules=a.rules, label_token=None, scheme=a.scheme, dob=a.dob,
+                    W, H, a.prefix, label_token=None, scheme=a.scheme, dob=a.dob,
                     known=getattr(a, 'known', None))
                 vfaint, _, vunread = faint_hits(out, wdir, f'p{pno}_v{iters}', a, W, H, bhits)
                 bhits += vfaint
@@ -1657,14 +1649,12 @@ def build_arg_parser():
     ap.add_argument('--work', required=True,
                     help='work dir root: OCR TSVs, and each darkened copy while it is read (run-scoped; DELETE after run)')
     ap.add_argument('--log', required=True, help='JSON run log (metadata only, no text/digits); must not pre-exist')
-    dob = ap.add_mutually_exclusive_group()    # required when a selected scheme needs it (main)
-    dob.add_argument('--dob', help="patient's DOB YYYY-MM-DD -> identifier prefix")
-    dob.add_argument('--dob-from-identity', metavar='PERSON_FOLDER',
-                     help="the folder of a person who keeps their DOB from the AI: it comes from their identity file, so no "
-                          "session writes it")
+    ap.add_argument('--dob', help="a development tree's invented DOB YYYY-MM-DD -> identifier prefix; in a care "
+                                  "folder it comes from the tray owner's identity file and is refused here")
     ap.add_argument('--number-from-identity', metavar='PERSON_FOLDER',
-                    help="a private-mode person's folder: their own number comes from their identity file "
-                         "(required for a scheme whose number holds no date: ADR-0074)")
+                    help="a development tree's invented person folder whose identity file holds the number (a scheme "
+                         "whose number holds no date: ADR-0074); in a care folder the tray owner's file is read and "
+                         "this is refused")
     ap.add_argument('--scheme', default=None, type=_scheme_keys, metavar='KEY[,KEY]',
                     help="the identifier schemes the person's profile tag names (no default: ADR-0062); "
                          "known: " + _shipped_schemes())
@@ -1677,15 +1667,29 @@ def build_arg_parser():
                          "both numbers or a number not on the list (ADR-0081); otherwise the line decides")
     ap.add_argument('--label-token', default=None,
                     help='the ID label exactly as printed on documents (enables the label rule)')
-    ap.add_argument('--rules', default=','.join(DEFAULT_RULES),
-                    help='comma-set of: ' + ','.join(ALL_RULES) + ' (a private-mode person: every rule, ADR-0081)')
     ap.add_argument('--dpi', type=int, default=300, help='render DPI (~2x the scan density; more is blur)')
     ap.add_argument('--lang', default=None,
                     help="tesseract language pack (default: the schemes' joined with +, from the number list)")
-    ap.add_argument('--max-iters', type=int, default=5)
     return ap
 
 _DOB_RE = re.compile(r'^\d{4}-\d{2}-\d{2}$')
+
+
+def _dob_errors(dob, keys, source):
+    """Sanitized errors for a date of birth (never echoed) from `source`, '--dob' or the identity file."""
+    if not _DOB_RE.match(dob):
+        return ['%s must be in the form YYYY-MM-DD' % source]
+    try:
+        datetime.date.fromisoformat(dob)          # REAL calendar validation (HO-09 item 1): rejects
+    except ValueError:                            # 1901-99-99 / 02-30; accepts a valid leap day 02-29.
+        return ['%s is not a real calendar date' % source]
+    try:
+        for k in keys:
+            if SCHEMES[k]['dob_prefix']:
+                SCHEMES[k]['dob_prefix'](dob)
+    except (ValueError, KeyError, IndexError):
+        return ['%s is a real date but outside the century range the selected --scheme covers' % source]
+    return []
 _LANG_RE = re.compile(r'[A-Za-z0-9_]+')
 
 def run_langs(keys, lang, table):
@@ -1757,22 +1761,8 @@ def validate_args(a):
         errs.append('--inbox is not readable')
 
     keys = [k for k in a.scheme.split(',') if k]   # known keys only: _scheme_keys parsed them
-    if a.dob is None and not any(SCHEMES[k]['window'] == 'sliding' for k in keys):
-        pass                                      # no selected scheme needs a DOB; none was given
-    elif not _DOB_RE.match(a.dob or ''):
-        errs.append('--dob must be in the form YYYY-MM-DD')
-    else:
-        try:
-            datetime.date.fromisoformat(a.dob)   # REAL calendar validation (HO-09 item 1): rejects
-        except ValueError:                        # 1901-99-99 / 02-30; accepts a valid leap day 02-29.
-            errs.append('--dob is not a real calendar date')  # value never echoed (fixed string)
-        else:
-            try:
-                for k in keys:
-                    if SCHEMES[k]['dob_prefix']:
-                        SCHEMES[k]['dob_prefix'](a.dob)
-            except (ValueError, KeyError, IndexError):
-                errs.append('--dob is a real date but outside the century range the selected --scheme covers')
+    if a.dob is not None:                         # its absence where a scheme needs it is refused in main
+        errs.extend(_dob_errors(a.dob, keys, '--dob'))
 
     table = None
     try:
@@ -1783,17 +1773,8 @@ def validate_args(a):
     except id_schemes.SchemeError as e:
         errs.append(str(e))
 
-    if not a.rules:
-        errs.append('--rules must name at least one of: ' + ', '.join(ALL_RULES))
-    else:
-        unknown = set(a.rules) - set(ALL_RULES)
-        if unknown:
-            errs.append('--rules contains unknown token(s); allowed: ' + ', '.join(ALL_RULES))
-
     if a.dpi <= 0:
         errs.append('--dpi must be a positive integer')
-    if a.max_iters <= 0:
-        errs.append('--max-iters must be a positive integer')
 
     errs.extend(distinct_nonnested_errors(
         dict(inbox=a.inbox, render=a.render, work=a.work, redacted=a.redacted)))
@@ -1827,22 +1808,22 @@ def validate_args(a):
 
 # The care folder's people, from this file's place in it (tools/private-mode/): their intake trays are found here.
 PATIENTS = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(os.path.realpath(__file__)))), 'patients')
-NOT_A_TRAY = object()                         # _tray_profile: this folder has people, and --inbox is none of their trays
-UNREADABLE = object()                         # _tray_profile: the roster, a tray or the profile cannot be read
+NOT_A_TRAY = object()                         # _tray: this folder has people, and --inbox is none of their trays
+UNREADABLE = object()                         # _tray: the roster, a tray or the profile cannot be read
 
-def _tray_profile(inbox):
-    """The bytes of the profile of the person whose intake tray (patients/<handle>/med/_inbox) --inbox is,
-    or is under. None when this folder has no people (no patients/: a development tree); NOT_A_TRAY when
-    it has people and --inbox is in none of their trays; UNREADABLE on any other error, or when it is in
-    more than one person's tray. A tray is known by
-    the directory itself (device and inode) among the resolved --inbox and the folders above it, never by the names
-    in the path given; a path not known as a tray refuses (ADR-0077: fail toward refusing, never skip)."""
+def _tray(inbox):
+    """(profile, person) for the person whose intake tray (patients/<handle>/med/_inbox) --inbox is, or is under.
+    profile: the bytes of their profile. None when this folder has no people (no patients/: a development tree);
+    NOT_A_TRAY when it has people and --inbox is in none of their trays; UNREADABLE on any other error, or when it
+    is in more than one person's tray. person: the folder of the one person whose tray it is, or None. A tray is
+    known by the directory itself (device and inode) among the resolved --inbox and the folders above it, never by
+    the names in the path given; a path not known as a tray refuses (ADR-0077: fail toward refusing, never skip)."""
     try:
         handles = sorted(os.listdir(PATIENTS))
     except FileNotFoundError:
-        return None
+        return None, None
     except OSError:
-        return UNREADABLE
+        return UNREADABLE, None
     try:
         seen, here = set(), os.path.realpath(inbox)
         while True:
@@ -1859,43 +1840,24 @@ def _tray_profile(inbox):
                 continue                     # no tray for this person
             if (st.st_dev, st.st_ino) in seen:
                 owners.append(handle)
-        if len(owners) > 1:
-            return UNREADABLE                # two people's trays meet here: whose pages these are is unknown
-        if owners:
-            with open(os.path.join(PATIENTS, owners[0], 'profile.md'), 'rb') as fh:
-                return fh.read()
     except OSError:
-        return UNREADABLE
-    return NOT_A_TRAY
-
-def _tray_person(inbox):
-    """The folder of the one person whose intake tray --inbox is, or is under, or None (found as _tray_profile
-    finds the tray: by the directory itself, never by the names in the path)."""
+        return UNREADABLE, None
+    if len(owners) > 1:
+        return UNREADABLE, None              # two people's trays meet here: whose pages these are is unknown
+    if not owners:
+        return NOT_A_TRAY, None
+    person = os.path.join(PATIENTS, owners[0])
     try:
-        seen, here = set(), os.path.realpath(inbox)
-        while True:
-            st = os.stat(here)
-            seen.add((st.st_dev, st.st_ino))
-            if os.path.dirname(here) == here:
-                break
-            here = os.path.dirname(here)
-        found = []
-        for handle in sorted(os.listdir(PATIENTS)):
-            try:
-                st = os.stat(os.path.join(PATIENTS, handle, 'med', '_inbox'))
-            except (FileNotFoundError, NotADirectoryError):
-                continue
-            if (st.st_dev, st.st_ino) in seen:
-                found.append(os.path.join(PATIENTS, handle))
+        with open(os.path.join(person, 'profile.md'), 'rb') as fh:
+            return fh.read(), person
     except OSError:
-        return None
-    return found[0] if len(found) == 1 else None
+        return UNREADABLE, person
 
 def _schemes_cover_tag(data, keys, covered_by_hand):
     """ADR-0077: a run on a private-mode person's intake tray leaves out no key the profile's tag names
     (every row of the list when no exact tag is read): a key left out would leave that number unmasked.
     The key `unlisted` is named by --covered-by-hand. An extra key only masks more. Exact tokens only: the
-    marker and id_schemes.profile_schemes. `data` is _tray_profile's answer (NOT_A_TRAY is refused before).
+    marker and id_schemes.profile_schemes. `data` is _tray's profile answer (NOT_A_TRAY is refused before).
     No people in this folder, or a profile without the marker: True. Unreadable, or a refused tag: False."""
     if data is None:
         return True
@@ -1924,7 +1886,7 @@ def _left_out(data, keys):
 def _covered_by_hand_allowed(data, keys):
     """ADR-0076, ADR-0077: --covered-by-hand only for a person whose exact tag names the key `unlisted`, and
     never in place of a number the tag names: every other tagged key must be among the run's --scheme keys.
-    `data` is _tray_profile's answer for --inbox. No profile found or read, or an unreadable tag: False."""
+    `data` is _tray's profile answer for --inbox. No profile found or read, or an unreadable tag: False."""
     if not isinstance(data, bytes):
         return False
     try:
@@ -1984,9 +1946,6 @@ def _private_masking_setup(a, profile, keys, person):
         return ('private mode needs --label-token, the ID label exactly as printed on the documents: the check '
                 'for another person\'s number beside it is off without it; the session asks the operator for the '
                 'label; no page was read')
-    if set(a.rules) != set(ALL_RULES):
-        return ('private mode masks with every rule; a mask is freed by the operator\'s report, not a rerun; '
-                'no page was read')
     try:
         want = id_schemes.load()[PAPERS[a.papers]]['lang']   # the language the measured pages were read in
     except (id_schemes.SchemeError, KeyError):
@@ -2023,13 +1982,36 @@ def _private_masking_setup(a, profile, keys, person):
     a.masking_model = a.fuller_client.model
     return None
 
+def _from_identity(a, person, keys, sliding):
+    """A care folder's run (known gap of v0.68.0): the date of birth a sliding scheme needs, and the numbers a
+    scheme whose number holds no date searches, come from the identity file of the person whose tray it is,
+    never from the command line. Sets a.dob and a.known; returns the one refusal line, else None. Category only,
+    never a value."""
+    import identity                                  # beside this file; stdlib only, like id_schemes
+    try:
+        if sliding:
+            a.dob = identity.recorded_dob(person)
+        if any(SCHEMES[k].get('needs_known') for k in keys):
+            try:
+                a.known = {k: v for k, v in identity.recorded_numbers(person).items() if k in keys}
+            except identity.Refused:
+                a.known = {}                         # refused after, naming the number with none recorded
+    except identity.Unreadable as e:
+        return IDENTITY_UNREADABLE % e
+    except identity.Refused as e:                    # in a care folder masking is for a person in private mode
+        return ('%s; in a care folder masking is for a person in private mode, whose identity file records it; '
+                'no page was read' % e)
+    errs = _dob_errors(a.dob, keys, "the date of birth in the person's identity file") if sliding else []
+    return '%s; no page was read' % errs[0] if errs else None
+
+
 def _sanitized_args(a):
     """Args safe to write into the run log. DOB and label-token VALUES are never included (only
     whether a label token was supplied), and — HO-09 item 3 — the inbox/render/work/redacted PATHS
     are omitted too: a path component can itself carry the never-API identifier, and the run log is
     described as non-sensitive/model-eligible. Only non-path knobs remain."""
-    return dict(scheme=a.scheme, rules=list(a.rules), dpi=a.dpi, lang=a.lang,
-                max_iters=a.max_iters, label_token_given=bool(a.label_token),
+    return dict(scheme=a.scheme, rules=sorted(ALL_RULES), dpi=a.dpi, lang=a.lang,
+                max_iters=MAX_ITERS, label_token_given=bool(a.label_token),
                 known_number_given=bool(getattr(a, 'known', None)),
                 covered_by_hand=bool(getattr(a, 'covered_by_hand', False)),
                 private_masking=getattr(a, 'fuller', None) is not None,
@@ -2234,15 +2216,13 @@ def main(argv=None):
 
     ap = build_arg_parser()
     a = ap.parse_args(argv)
-    a.rules = tuple(sorted({r.strip() for r in a.rules.split(',') if r.strip()}))
     a.scheme = a.scheme or ''                     # none named: --covered-by-hand alone (ADR-0076)
     keys = [k for k in a.scheme.split(',') if k]
     if not keys and not a.covered_by_hand:
         ap.error('one of the arguments --scheme --covered-by-hand is required')
     if not keys and not a.lang:
         ap.error('--covered-by-hand without --scheme needs --lang, the language of the documents')
-    if a.dob is None and a.dob_from_identity is None and any(SCHEMES[k]['window'] == 'sliding' for k in keys):
-        ap.error('one of the arguments --dob --dob-from-identity is required')
+    sliding = [k for k in keys if SCHEMES[k]['window'] == 'sliding']
 
     try:
         IM = _im()
@@ -2250,19 +2230,23 @@ def main(argv=None):
         print(f'ABORT (invalid invocation): {e}')
         return EXIT_INVALID_INVOCATION
 
-    if a.dob_from_identity:
-        import identity                        # beside this file; stdlib only, like id_schemes
-        try:
-            a.dob = identity.recorded_dob(a.dob_from_identity)
-        except identity.Unreadable as e:       # category only, never a value
-            print('ABORT (invalid invocation): ' + IDENTITY_UNREADABLE % e)
-            return EXIT_INVALID_INVOCATION
-        except identity.Refused as e:          # category only, never a value
-            print(f'ABORT (invalid invocation): {e}')
-            return EXIT_INVALID_INVOCATION
-
+    profile, person = _tray(a.inbox)
+    if profile is NOT_A_TRAY:
+        print('ABORT (invalid invocation): --inbox is not a person\'s intake tray in this care folder; put the '
+              'pages in patients/<handle>/med/_inbox (a folder inside it is fine) and run on that; no page was read')
+        return EXIT_INVALID_INVOCATION
     a.known = {}
-    if a.number_from_identity:
+    if profile is not None:
+        # a care folder: the tray owner's identity file gives the date of birth and the number (_from_identity), so
+        # no session writes either on a command line the AI service reads
+        if a.dob is not None or a.number_from_identity:
+            print('ABORT (invalid invocation): in a care folder masking reads the person\'s date of birth and '
+                  'number from their identity file, never from the command line; run again without --dob and '
+                  '--number-from-identity; no page was read')
+            return EXIT_INVALID_INVOCATION
+    elif a.dob is None and sliding:
+        ap.error('the argument --dob is required for --scheme %s outside a care folder' % ','.join(sliding))
+    elif a.number_from_identity:
         import identity
         try:
             a.known = {k: v for k, v in identity.recorded_numbers(a.number_from_identity).items() if k in keys}
@@ -2276,11 +2260,6 @@ def main(argv=None):
     if errs:
         for e in errs:
             print(f'ABORT (invalid invocation): {e}')
-        return EXIT_INVALID_INVOCATION
-    profile = _tray_profile(a.inbox)
-    if profile is NOT_A_TRAY:
-        print('ABORT (invalid invocation): --inbox is not a person\'s intake tray in this care folder; put the '
-              'pages in patients/<handle>/med/_inbox (a folder inside it is fine) and run on that; no page was read')
         return EXIT_INVALID_INVOCATION
     if isinstance(profile, bytes) and id_schemes.MARK.encode('utf-8') in profile:
         try:                                   # ADR-0079: the private-mode line is read by one structural rule
@@ -2304,7 +2283,8 @@ def main(argv=None):
               'no page was read' % (': ' + ', '.join(left) if left else ''))
         return EXIT_INVALID_INVOCATION
     a.fuller = a.fuller_client = a.fuller_known = a.masking_model = None
-    refused = _private_masking_setup(a, profile, keys, _tray_person(a.inbox))
+    refused = (_private_masking_setup(a, profile, keys, person)
+               or (_from_identity(a, person, keys, sliding) if person is not None else None))
     if refused:
         print('ABORT (invalid invocation): ' + refused)
         return EXIT_INVALID_INVOCATION
@@ -2316,11 +2296,10 @@ def main(argv=None):
               % ', '.join(missing))
         return EXIT_INVALID_INVOCATION
 
-    sliding = [k for k in keys if SCHEMES[k]['window'] == 'sliding']
     a.prefix = SCHEMES[sliding[0]]['dob_prefix'](a.dob) if sliding else None  # validated safe above
     if a.lang is None:
         a.lang = '+'.join(run_langs(keys, None, id_schemes.load()))   # validated present above
-    if 'label' in a.rules and not a.label_token and not any(SCHEMES[k]['labels'] for k in keys):
+    if not a.label_token and not any(SCHEMES[k]['labels'] for k in keys):
         print('note: label rule enabled but no --label-token given -> label rule inert')
 
     # A run-state error (run-scoped directory collision, or an unexpected makedirs OSError) must

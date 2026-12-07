@@ -121,12 +121,6 @@ class Marker(unittest.TestCase):
         self.assertTrue(identity.marked(profile_text(V1_LINE)))
         self.assertFalse(identity.marked(profile_text('- Private mode: none')))
 
-    def test_the_retired_second_level_tag_is_plain_text(self):
-        # the tag of before ADR-0075 configures nothing; what the identity file holds is kept
-        text = profile_text(V1_LINE + ' · ⟨private-v2 cutover=2026-10-01⟩')
-        self.assertTrue(identity.marked(text))
-        self.assertFalse(hasattr(identity, 'v2_setting'))
-
 
 class MarkerBite(unittest.TestCase):
     """Every consumer keys on the same marker bytes."""
@@ -262,7 +256,7 @@ class SetCommand(unittest.TestCase):
                          ['2026-01-05', D.today().isoformat()])
 
     def test_needs_the_marker(self):
-        for line in ('- Private mode: none', '- Private mode: none ⟨private-v2 cutover=2026-10-01⟩'):
+        for line in ('- Private mode: none',):
             t = Tree(line=line)
             try:
                 with self.subTest(line=line), self.assertRaises(Refused):
@@ -896,10 +890,9 @@ class ScanAndSwap(unittest.TestCase):
         self.assertIn('carries no private-mode marker', f)
         self.assertNotIn('Synthia', f)
 
-    def test_prose_and_the_retired_tag_configure_nothing(self):
+    def test_prose_configures_nothing(self):
         for line in ('- Private mode: none\n- note: we considered private-v2, maybe later',
-                     V1_LINE + '\n- Level: private-v1 (the designated identifier only)',
-                     V1_LINE + ' · ⟨private-v2 cutover=2026-10-01⟩'):
+                     V1_LINE + '\n- Level: private-v1 (the designated identifier only)'):
             t = Tree(line=line, handle='szt-prose')
             try:
                 with self.subTest(line=line):
@@ -1227,7 +1220,7 @@ class IdSchemes(unittest.TestCase):
                      ' ⟨id-schema bb⟩', ' ⟨id – scheme bb⟩',
                      ' ⟨id\u00a0—\u00a0scheme bb⟩', ' ⟨id-sceme bb⟩', ' ⟨id-shceme bb⟩', ' ⟨scheme bb⟩', ' ⟨bb⟩',
                      ' ⟨BB⟩', ' ⟨id-scheme bb⟩ ⟨id-scheme bb⟩', ' ⟨id-scheme bb', ' id-scheme bb⟩', ' ⟨id-scheme ⟨bb⟩⟩',
-                     ' ⟨maskng:fuller⟩', ' ⟨masking:Fuller⟩', ' ⟨withheld:Name⟩', ' ⟨confirm by soon: x⟩'):
+                     ' ⟨withheld:Name⟩', ' ⟨confirm by soon: x⟩'):
             with self.assertRaises(S.SchemeError, msg=tail) as cm:
                 S.profile_schemes(profile_text(V1_LINE + tail), t)
             self.assertIn(cm.exception.code, ('MALFORMED', 'REPEATED', 'BRACKET'), tail)
@@ -1241,7 +1234,7 @@ class IdSchemes(unittest.TestCase):
             self.assertEqual(S.profile_schemes(profile_text(V1_LINE + tail), t), ['aa', 'bb'], tail)
         self.assertEqual(S.profile_schemes(profile_text(V1_LINE + ' ⟨id-scheme bb⟩ (bb)'), t), ['bb'])
         # every token the tools write on that line is known in its exact form
-        for tail in (' · ⟨withheld:details-kept⟩', ' ⟨masking:fuller⟩', ' ⟨confirm by 2026-12: the card⟩',
+        for tail in (' · ⟨withheld:details-kept⟩', ' ⟨confirm by 2026-12: the card⟩',
                      ' ⟨not-an-id: verified 2026-11-01⟩', ' ⟨consent: shared with the GP⟩', ' ⟨withheld:patient-name⟩'):
             self.assertEqual(S.profile_schemes(profile_text(V1_LINE + ' ⟨id-scheme bb⟩' + tail), t), ['bb'], tail)
         # not tag-shaped: the list's file name, words that only contain the letters, a longer word with a key in it
@@ -1258,7 +1251,7 @@ class IdSchemes(unittest.TestCase):
         for tail in ok:
             self.assertEqual(S.profile_schemes(profile_text(V1_LINE + ' ⟨id-scheme bb⟩' + tail), t), ['bb'], tail)
         bad = (' ⟨confirm by 2026-13: x⟩', ' ⟨confirm by 2026-00: x⟩', ' ⟨withheld:nickname⟩',
-               ' ⟨confirm by 2026-12: ⟨masking:fuller⟩⟩', ' ⟨confirm by 2026-12: ⟨withheld:nickname⟩⟩',
+               ' ⟨confirm by 2026-12: ⟨withheld:nickname⟩⟩',
                ' ⟨id-scheme ⟨withheld:other-name⟩⟩', ' ⟨withheld:⟨withheld:phone⟩⟩', ' ⟨consent: ⟨withheld:phone⟩')
         for tail in bad:
             with self.assertRaises(S.SchemeError, msg=tail) as cm:
@@ -1267,7 +1260,7 @@ class IdSchemes(unittest.TestCase):
 
     def test_every_refusal_names_the_line_never_its_text(self):
         t = S.load(self.table('aa\tl\t[0-9]{5}\tfirst\n'))
-        for tail in (' ⟨id-scheme aa:x⟩', ' ⟨maskng:fuller⟩', ' ⟨id-scheme aa'):
+        for tail in (' ⟨id-scheme aa:x⟩', ' ⟨masking:fuller⟩', ' ⟨id-scheme aa'):
             text = profile_text(V1_LINE + tail + ' SECRETWORD')
             n = text.split('\n').index(next(l for l in text.split('\n') if S.MARK in l)) + 1
             with self.assertRaises(S.SchemeError, msg=tail) as cm:
@@ -1287,13 +1280,6 @@ class IdSchemes(unittest.TestCase):
             self.assertEqual((cm.exception.code, cm.exception.line), (code, n))
             self.assertIn('line %d of the profile' % n, str(cm.exception))
             self.assertNotIn('SECRETWORD', str(cm.exception))
-
-    def test_the_retired_fuller_tag_is_accepted_never_refused(self):
-        # ADR-0081: one level; a leftover tag changes nothing and never reds the line
-        t = S.load(self.table('aa\tl\t[0-9]{5}\tfirst\n'))
-        for text in (profile_text(V1_LINE + ' ⟨id-scheme aa⟩ ⟨masking:fuller⟩'),
-                     profile_text(V1_LINE + ' ⟨id-scheme aa⟩') + '- ⟨masking:fuller⟩ elsewhere\n'):
-            self.assertEqual(S.profile_schemes(text, t), ['aa'])
 
     def test_private_state_is_the_one_rule(self):
         # ADR-0081: on = the marker, or the identity file without a recorded switch-off; off = the exact off token,
@@ -1552,8 +1538,7 @@ class Form(unittest.TestCase):
 
     def test_the_swap_keeps_every_known_tags_fixed_part_and_reads_back(self):
         cases = [  # (the line's tail, what the operator types, the kept class, what must stay on the line)
-            (' ⟨id-scheme pl-id⟩ ⟨masking:fuller⟩', {'relative or contact': ['Fuller / Masking']}, ['other_names'],
-             '⟨id-scheme pl-id⟩ ⟨masking:fuller⟩'),
+            (' ⟨id-scheme pl-id⟩', {'relative or contact': ['Scheme / Id']}, ['other_names'], '⟨id-scheme pl-id⟩'),
             (' ⟨confirm by 2026-12: call Fuller Masking⟩', {'relative or contact': ['Fuller / Masking']}, ['other_names'],
              '⟨confirm by 2026-12: call ⟨withheld:other-name⟩⟩'),
             (' ⟨consent: shared with Fuller Masking⟩', {'relative or contact': ['Fuller / Masking']}, ['other_names'],
@@ -1663,6 +1648,38 @@ class Form(unittest.TestCase):
         with open(os.path.join(t.pdir, 'medications.md'), encoding='utf-8') as fh:
             self.assertIn('Synthia Testperson', fh.read(), 'never replaced')
         self.assertEqual(identity.scan_tree(t.root), [])
+
+    def test_a_fuller_form_than_the_handle_spells_is_replaced(self):
+        # known gap of v0.68.0: a handle spelling first name and surname exempted every form of the name, so a
+        # middle name stayed visible; only the exact spelling the handle shows stays now
+        t = Tree(handle='synthia-testperson')
+        self.addCleanup(t.close)
+        path = identity.form_path(t.pdir)
+        with open(os.path.join(t.pdir, 'medications.md'), 'w', encoding='utf-8') as fh:
+            fh.write('# Medications\n- by Synthia Testperson\n- by Synthia Maren Testperson\n- by Testperson Synthia\n'
+                     '- seen with Synthia Testperson. Synthia reported a cough\n- synthia-testperson: Synthia Testperson\n')
+        identity.cmd_form(t.root, t.handle, no_open, Script([]).tell)
+        operator_fills(path, {'name': ['Synthia Maren / Testperson']})
+        identity.cmd_take_form(t.root, t.handle, Script([]).tell)
+        with open(os.path.join(t.pdir, 'medications.md'), encoding='utf-8') as fh:
+            meds = fh.read()
+        self.assertIn('by Synthia Testperson\n', meds, 'the spelling the handle shows stays')
+        self.assertIn('by Testperson Synthia\n', meds, 'in either word order')
+        self.assertIn('seen with Synthia Testperson. Synthia reported', meds, 'never matched across two mentions')
+        self.assertIn('synthia-testperson: Synthia Testperson\n', meds)
+        self.assertNotIn('Maren', meds)
+        self.assertEqual(meds.count(identity.PLACEHOLDER['patient_names']), 1)
+        put(t, 'med/analysis/2099-01-01__note.md', 'Synthia Maren Testperson\n')
+        self.assertIn("kept detail (the person's name)", '\n'.join(identity.scan_tree(t.root)))
+
+    def test_a_handle_spelling_the_full_name_exempts_every_shorter_form(self):
+        # review round 2: a shorter form left live cut into the exempt full one ('Testperson Synthia Maren')
+        data = identity.empty()
+        data['classes']['patient_names'] = [{'value': {'given': 'Synthia Maren', 'family': 'Testperson'},
+                                             'since': '2026-11-01'}]
+        pats = identity.patterns(data, handle='synthia-maren-testperson')
+        for line in ('by Testperson Synthia Maren', 'by Synthia Testperson', 'by Testperson Synthia'):
+            self.assertEqual(identity.substitute(line, pats)[0], line)
 
     def test_no_form_before_the_marker(self):
         t, path = self.tree(line='- Private mode: none')

@@ -10,8 +10,7 @@ present the operator eyeball gate, or file a masked page. The rules every privat
 All local; no network. `bash tools/private-mode/check-setup.sh` names each missing tool with its
 install command (the list: `tools/private-mode/topics/setup.md`); poppler's optional
 `pdfinfo` cross-checks the page count. `redact_ids.py` refuses to start (exit 64) if `pdftoppm`,
-`tesseract` or ImageMagick is missing from `PATH`, and also when the local model, the barcode reader,
-Python 3.10+ or Pillow 12.3.0 is missing (`topics/masking.md`).
+`tesseract` or ImageMagick is missing from `PATH`, and also when another prerequisite is missing (`topics/masking.md` → *What it needs*).
 
 ## Run states
 
@@ -43,17 +42,10 @@ NEW  --[redact_ids.py]-->  LOCALLY_PROCESSED  -->  AWAITING_OPERATOR  --[approve
   rerun revokes an older approval), refuses a symlinked directory, approval or page, rejects any
   on-disk set that is not exactly attested (missing/extra/stray), and **re-hashes every page**.
 
-Consuming approved pages:
-
-- **Programmatic consumers use `verify_approved.load_verified_pages(approved_root, redacted_root,
-  doc=None)`** — any future in-repo model/vision caller must. It verifies and *reads* in one step:
-  each page opened once (no-follow/no-block), fstat'ed regular, read under explicit size bounds and
-  hashed over the very buffer it returns, so no path is reopened after verification; it fails closed
-  (`ConsumptionError`, category-only).
-- **The CLI is diagnostic only**: its exit 0 detects tampering at check time, never across a later
-  reopen. In the interactive workflow (eyeball → assistant reads the pages), serialize the local
-  operation, use only the printed page set, and re-run the gate immediately before each pass — that
-  window is owned by this discipline, not by code.
+Consuming approved pages: the gate's exit 0 detects tampering at check time, never across a later
+reopen. In the interactive workflow (eyeball → assistant reads the pages), serialize the local
+operation, use only the printed page set, and re-run the gate immediately before each pass — that
+window is owned by this discipline, not by code.
 
 ## Masking — `redact_ids.py`
 
@@ -64,7 +56,6 @@ python3 tools/private-mode/redact_ids.py \
   --redacted patients/<handle>/_redacted \
   --log <workdir>/run-log-<fresh-name>.json \
   --scheme <KEY[,KEY]> \
-  --dob YYYY-MM-DD \
   --label-token '<the ID label exactly as printed on the documents>'
 ```
 
@@ -88,14 +79,13 @@ python3 tools/private-mode/redact_ids.py \
   only masks more. In a care folder with people it also refuses an `--inbox` that is not one of their trays
   (a folder inside a tray is fine): put the pages in the person's tray. The keys also pick `--lang`, the OCR language data, unless that is given; the tool
   refuses at start when one is not installed, and `check-setup.sh` reports which.
-- `--dob` gives the date masking uses to find a number built from the date of birth, making
-  detection nearly deterministic; the number's page says whether it is required. **For a person who keeps the date of birth from the AI, never write the date: pass
-  `--dob-from-identity patients/<handle>` in its place**; the tool reads it from the identity file and
-  prints it nowhere.
-- `--number-from-identity patients/<handle>` (required for a scheme whose number holds no date): the
-  tool reads the person's own number from their identity file (`topics/kept-details.md` → *A number with no
-  date inside*) and searches it whole, through OCR's misreads, in place of that scheme's shape rules;
-  without one it refuses and the pages wait.
+- **The date of birth and the person's own number come from the identity file** of the person whose
+  tray `--inbox` is, never from the command line: the tool reads them there and prints them nowhere. The
+  date finds a number built from it, making detection nearly deterministic; a number with no date inside
+  (`topics/kept-details.md` → *A number with no date inside*) is searched whole, through OCR's misreads,
+  in place of that scheme's shape rules. Missing where the number needs it: the run is refused and the
+  pages wait. In a care folder masking is for a person in private mode, and `--dob` and
+  `--number-from-identity` are refused: they are for a development tree's invented pages only.
 - `--papers pl` or `--papers us`: the operator's word on the documents in the tray, asked only when the
   private-mode line names both numbers or a number not on the list (otherwise the line decides); it picks
   the reading and the rules. A run that needs it and lacks it, or names other papers than the line, is
@@ -105,9 +95,9 @@ python3 tools/private-mode/redact_ids.py \
   CLI-only by design: tracked files must stay free of the label string (an instance may list it as a publish-firewall token).
   It masks every number near the label, a date printed there included: a date-shaped word can be a
   piece of an identifier OCR broke up, so the tool never frees one on its own.
-- `--rules prefix,checksum,label,lowconf` (default). Over-masking is the chosen failure direction — the gate
+- Every run uses every detection rule: prefix, checksum, label, lowconf. Over-masking is the chosen failure direction — the gate
   and the untouched original make it recoverable; an under-mask is not, once bytes leave the machine.
-  A private-mode run uses every rule; one with fewer is refused. A number masked by mistake stays
+  A number masked by mistake stays
   masked: the operator reads the untouched original and reports the value (`masking.md` → *At the
   look-over*).
   `lowconf` masks and holds identifier-shaped words OCR read below its confidence floor, and what only a
@@ -115,8 +105,8 @@ python3 tools/private-mode/redact_ids.py \
   each page is read twice. The page's own paper sets how dark the copy goes, the copy is deleted once
   read, and a page that is mostly dark, or a copy more than a quarter dark, holds.
   If a number built from the date of birth is on the page and only the checksum rule masked it (no
-  `id-prefix` reason on that page), the date of birth used is wrong: correct it (a kept date of birth: the
-  operator, `identity.py set <handle> dob` at their own terminal), then rerun.
+  `id-prefix` reason on that page), the date of birth recorded is wrong: the operator corrects it,
+  `identity.py set <handle> dob` at their own terminal, then rerun.
 - `--dpi 300` default; aim for ~2× the source scan's density (phone captures are often ~72 ppi →
   150 dpi is enough; beyond 2× adds blur, not detail).
 - `--log` must be a **fresh path that does not already exist** (reuse → exit 64); name it per run.
@@ -162,7 +152,7 @@ outcomes:
 
 Approval is the explicit, recorded hand-off point.
 
-**Every rerun uses every rule.** The run log keeps the `--rules` set; a value the operator frees from a
+**Every rerun uses every rule.** The run log keeps the rule set; a value the operator frees from a
 mask is written into the masked-region note and the change-log line as their report (B) ("the operator
 read the examination date on the original").
 
@@ -258,8 +248,8 @@ exit implies `OPERATOR_APPROVED`.
 
 ## Filing — provenance conventions
 
-- Every `.ocr.md` records the original inbox filename; that it was transcribed **from the redacted
-  raster**; the identifier line as
+- Every `.ocr.md` records its filed name (`filed_as:`), never the intake tray's file name, which may
+  hold a name or number; that it was transcribed **from the redacted raster**; the identifier line as
   `⟨redacted locally before model pass — not recorded, operator decision YYYY-MM-DD⟩`;
   and every masked region as `⟨masked⟩` with what it covered (label, over-mask or personal detail); for a
   private-mode person, also the model that masked, as the manifest names it (`masking_model`).
@@ -287,9 +277,8 @@ exit implies `OPERATOR_APPROVED`.
 - Local OCR can miss an identifier it cannot read even on the darkened copy: none was missed on 50
   invented pages, grey and tinted paper included, but no real scan has been tested; the human gate
   remains required.
-- Read verified pages through `load_verified_pages()`, the only call that returns exactly the
-  verified bytes; the verifier CLI cannot make a later reopen atomic, and the interactive-read window
-  is owned by the discipline above.
+- The verifier cannot make a later reopen atomic; the interactive-read window is owned by the
+  discipline above.
 - Approval files are integrity metadata, not an authenticated signature: with both gates they
   detect **accidental and concurrent** tampering, not a same-user writer who coherently rewrites
   source, manifest, pages and approval together — outside the supported threat model.
@@ -307,4 +296,4 @@ python3 -m unittest tools.private-mode.test_redact_ids
 Every external tool call is mocked, so no real poppler/tesseract/ImageMagick is needed except for
 the ImageMagick pixel-burn geometry probe, which self-skips with an explicit reason when ImageMagick
 is absent (a permitted skip). The only other environment skips: a platform without `os.mkfifo`
-silently loses four FIFO-refusal bites, and a run as root three permission-bit bites.
+silently loses four FIFO-refusal bites, and a run as root two permission-bit bites.

@@ -13,13 +13,9 @@ wholly or in part, by a named ADR. Accepted substance is fixed: a changed decisi
 that names what it supersedes, and this index shows the chain. In place, only the Status line (with
 its index line), links, typos and pointers change, plus each existing ADR's one-time migration under
 ADR-0061. Operating detail lives in its owning doc, and its history in git and the pull request.
-Selftest section numbers and test counts written before 2026-10-04 refer to the suite as it was then.
-The bodies as they stood before the first trim are at `4a419ec`.
-Commit and blob hashes, tags, run roots (`tab-eval-…`), pull request numbers,
-`ROADMAP`, dated amendments and "in git" refer to development history or development-only
-artifacts, which a published copy does not carry; they record provenance and cannot be followed
-there. Development-only, not shipped: `checks/PUBLISH-HOLD`, `tools/session_counts/`,
-`evals/local-masking/`, the held-out eval cases.
+Hashes, tags, run roots, pull request numbers, `ROADMAP` items, development-only files and selftest
+section numbers in an ADR record development provenance as it stood then; a published copy cannot
+follow them.
 Template: `adr/_template.md`.
 
 **Essentials only.** Write an ADR only for a decision that is costly to reverse or surprising without
@@ -33,8 +29,11 @@ register. Aim for 40 lines or fewer.
 > This register is part of the publishable skeleton (no PII). Every decision has its own
 > `adr/NNNN-title.md` file holding its reasoning and status; the list below is only an index to
 > them. A new decision takes the next free number, starts from the template and adds its line here
-> in the same change. The status column records lifecycle states and their dates and shows each
-> supersession from both ends (ADR-0061 points 4 and 5).
+> in the same change. On the operator's word, a retired or fully superseded record that misleads or
+> explains nothing left in the tree loses its file and keeps its line here, without a link; one
+> that still explains a live rule is cut down to that (an exception to ADR-0061 points 2 and 6).
+> The status column records lifecycle states and their dates and shows each supersession from
+> both ends (ADR-0061 points 4 and 5).
 
 ## Index
 
@@ -57,18 +56,18 @@ register. Aim for 40 lines or fewer.
 | 0015 | [Project renamed to `tabularium`](0015-rename-to-tabularium.md) | Accepted by 2026-06-09 |
 | 0016 | [Top-level README, `docs/` unpublished, public flip held](0016-readme-docs-unpublished-flip-held.md) | Accepted by 2026-06-09; point 3 deprecated 2026-11-08 |
 | 0017 | [Go local-only](0017-local-only.md) | Accepted by 2026-06-09; superseded in part by ADR-0050 2026-09-06 and by ADR-0066 2026-11-07 |
-| 0018 | [An explicit revisit trigger for guard L3](0018-l3-revisit-trigger.md) | Superseded by ADR-0047 2026-08-16 (accepted 2026-06-13) |
+| 0018 | An explicit revisit trigger for guard L3 (file removed 2026-11-27) | Superseded by ADR-0047 2026-08-16 (accepted 2026-06-13) |
 | 0019 | [Numbered, append-only handover prompts](0019-numbered-handover-prompts.md) | Accepted 2026-06-13; retired 2026-10-04; superseded in part by ADR-0030 2026-10-24 |
 | 0020 | [Host-portable guard scripts](0020-host-portable-guards.md) | Accepted 2026-06-13 |
 | 0021 | [Guards fail closed and carry provenance](0021-guards-fail-closed-with-provenance.md) | Accepted 2026-06-13 |
 | 0022 | [Executable pre-commit enforcement of the guards](0022-pre-commit-enforcement.md) | Accepted 2026-06-13; supersedes ADR-0054 point 7 2026-09-27 |
 | 0023 | [Source-scan ingestion: vision-primary OCR](0023-ocr-ingestion-pipeline.md) | Accepted 2026-06-21 |
-| 0024 | [CC handover routine for sandbox-limited tasks](0024-cc-handover-routine.md) | Deprecated 2026-10-11 (accepted 2026-06-21) |
+| 0024 | CC handover routine for sandbox-limited tasks (file removed 2026-11-27) | Deprecated 2026-10-11 (accepted 2026-06-21) |
 | 0025 | [Single-source calendar for moving dates (guard L7)](0025-moving-date-calendar-and-guard.md) | Accepted 2026-06-23; calendar block replaced by the open-items table 2026-10-04 |
 | 0026 | [Patient-handout voice and canonical handout format](0026-handout-voice-and-format.md) | Accepted 2026-06-23 |
 | 0027 | [Consent-gated sensitive attributes](0027-consent-gated-sensitive-attributes.md) | Accepted 2026-07-04; guard L9 retired 2026-09-06; point 3 superseded in part by ADR-0072 2026-11-08 |
 | 0028 | [L5 evidence-layer exemption](0028-L5-evidence-layer-exemption.md) | Accepted 2026-07-04 |
-| 0029 | [Private mode: an identifier never transits the API](0029-private-mode-local-redaction.md) | Accepted (experimental) 2026-07-04; v2 record half accepted 2026-09-30, frozen 2026-10-04, unfrozen for real persons 2026-10-28; v2 masking half proposed 2026-09-30, gated and frozen 2026-10-04; superseded in part by ADR-0062 2026-11-05 (point 7's fixed residue shape); point 13.2 superseded in part by ADR-0068 2026-11-07 and by ADR-0072 2026-11-08; points 13.1–13.3 superseded in part by ADR-0075 2026-11-09; points 13.4–13.6 and control C3 superseded in part by ADR-0079 2026-11-13; superseded in part by ADR-0081 2026-11-17 |
+| 0029 | [Private mode: an identifier never transits the API](0029-private-mode-local-redaction.md) | Accepted (experimental) 2026-07-04; v2 record half accepted 2026-09-30, frozen 2026-10-04, unfrozen for real persons 2026-10-28; v2 masking half proposed 2026-09-30, gated and frozen 2026-10-04; superseded in part by ADR-0062 2026-11-05 (point 7's fixed residue shape); point 13.2 superseded in part by ADR-0068 2026-11-07 and by ADR-0072 2026-11-08; points 13.1–13.3 superseded in part by ADR-0075 2026-11-09; points 13.4–13.6 and control C3 superseded in part by ADR-0079 2026-11-13; superseded in part by ADR-0081 2026-11-17; superseded in part by ADR-0082 2026-11-28 (points 11 and 14 stand) |
 | 0030 | [Transient-helper lifecycle; substrate retired](0030-inbox-archive-lifecycle-and-substrate-retirement.md) | Accepted 2026-07-05; DEV helper lifecycle retired 2026-10-04; DEV `_inbox/` lane retired 2026-10-24; CARE's top-level `_inbox/` removed 2026-10-25; supersedes ADR-0019 in part 2026-10-24; point 3's roadmap clause deprecated 2026-11-08 |
 | 0031 | [Change-control tiers](0031-change-control-tiers.md) | Accepted 2026-07-05; PR/CI rejection reversed for DEV 2026-09-06 (CI) and 2026-09-07 (pull requests); `Red-team:` trailer retired 2026-10-24 |
 | 0032 | [Handout visual style](0032-handout-visual-style.md) | Accepted 2026-07-05 |
@@ -82,16 +81,16 @@ register. Aim for 40 lines or fewer.
 | 0040 | [Worktree retirement protocol](0040-worktree-retirement-protocol.md) | Accepted 2026-07-19; recursive removal reversed 2026-07-26 |
 | 0041 | [Interview capture: on-screen answers filed word for word](0041-interview-capture-mechanism.md) | Accepted 2026-07-23; revised decision accepted 2026-10-19 |
 | 0042 | [Private recovery and patient-root discovery](0042-private-recovery-and-discovery-boundaries.md) | Accepted 2026-07-26; independent validation of pre-edit snapshots dropped 2026-10-27; supersedes ADR-0004 in part 2026-07-26 |
-| 0043 | [Local orientation site](0043-local-orientation-site.md) | Superseded by ADR-0051 2026-09-07 (accepted 2026-07-30) |
-| 0044 | [Template-owned blocks (guard L16)](0044-template-owned-blocks-l16.md) | Accepted 2026-07-29; guard L16 retired 2026-10-04 |
+| 0043 | Local orientation site (file removed 2026-11-27) | Superseded by ADR-0051 2026-09-07 (accepted 2026-07-30) |
+| 0044 | Template-owned blocks (guard L16) (file removed 2026-11-27) | Accepted 2026-07-29; guard L16 retired 2026-10-04 |
 | 0045 | [Off-machine mirror (backup layer 3)](0045-offsite-mirror-backup-layer-3.md) | Accepted 2026-08-01; superseded in part by ADR-0067 2026-11-07 |
-| 0046 | [Firewall token classes at session and commit time (guard L18)](0046-precommit-firewall-surface-guard.md) | Accepted 2026-08-09; superseded by ADR-0050 2026-09-06 |
+| 0046 | Firewall token classes at session and commit time (guard L18) (file removed 2026-11-27) | Accepted 2026-08-09; superseded by ADR-0050 2026-09-06 |
 | 0047 | [Guard L3: literature-value qualifier](0047-guard-l3-literature-value-qualifier.md) | Accepted 2026-08-16; supersedes ADR-0018; guard L3 retired 2026-10-04 |
 | 0048 | [L4 closed-world citation membership](0048-l4-closed-world-citation-membership.md) | Accepted 2026-08-16 |
 | 0049 | [Behavioral compatibility eval](0049-behavioral-compatibility-eval.md) | Accepted 2026-08-30; supersedes ADR-0050 point 11 2026-09-07; a clause of point 20 superseded by ADR-0067 2026-11-07; a clause of point 5 superseded by ADR-0072 2026-11-08 |
 | 0050 | [Two instances: development and care](0050-two-instance-split.md) | Accepted 2026-09-06; point 11 superseded by ADR-0049 2026-09-07; supersedes ADR-0046, and ADR-0012, ADR-0013, ADR-0017 and ADR-0038 in part, 2026-09-06, and ADR-0009 in part 2026-10-27; point 4 superseded in part by ADR-0066 2026-11-07; point 9 superseded in part by ADR-0068 2026-11-07; point 4's flip hold deprecated 2026-11-08; point 17 superseded in part by ADR-0071 2026-11-08; point 8 superseded in part by ADR-0072 2026-11-08 |
 | 0051 | [Human orientation moves to the website](0051-orientation-moves-to-the-website.md) | Accepted 2026-09-07; supersedes ADR-0043, and ADR-0013 in part |
-| 0052 | [Export-list freshness (guard L21)](0052-export-list-freshness-l21.md) | Accepted 2026-09-08; guard L21 retired 2026-09-27 |
+| 0052 | Export-list freshness (guard L21) (file removed 2026-11-27) | Accepted 2026-09-08; guard L21 retired 2026-09-27 |
 | 0053 | [Session kinds and the `/architect` declaration](0053-session-kinds-and-the-architect-command.md) | Accepted 2026-09-08 |
 | 0054 | [Versioning and releases](0054-versioning-and-releases.md) | Accepted 2026-09-13; point 7 superseded by ADR-0022 2026-09-27; point 6 superseded in part by ADR-0066 2026-11-07; point 5 superseded in part by ADR-0065 2026-11-08 |
 | 0055 | [Release adoption as one recoverable operation](0055-release-adoption-as-one-operation.md) | Accepted in part 2026-10-11; companion release notice accepted 2026-10-25 |
@@ -99,24 +98,26 @@ register. Aim for 40 lines or fewer.
 | 0057 | [A portable core with small agent-host adapters](0057-portable-core-and-host-adapters.md) | Proposed 2026-09-12 |
 | 0058 | [Local handout HTML preview](0058-local-handout-html-preview.md) | Accepted 2026-09-12 |
 | 0059 | [Maintained quality-control register](0059-maintained-quality-control-register.md) | Accepted 2026-09-19; register retired 2026-10-04 |
-| 0060 | [Longitudinal eval: does a maintained record beat one session over the raw history?](0060-longitudinal-history-eval.md) | Proposed 2026-10-01 |
+| 0060 | [Longitudinal eval: does a maintained record beat one session over the raw history?](0060-longitudinal-history-eval.md) | Proposed 2026-10-01; rejected 2026-12-06 |
 | 0061 | [ADR format and lifecycle](0061-adr-format-and-lifecycle.md) | Accepted 2026-11-01 |
-| 0062 | [Private mode names each person's number from a shared list of schemes](0062-private-mode-number-schemes.md) | Accepted 2026-11-05; supersedes in part ADR-0029 point 7 (fixed residue shape); superseded in part by ADR-0073 2026-11-08, by ADR-0074 2026-11-09 and by ADR-0078 2026-11-13 |
+| 0062 | Private mode names each person's number from a shared list of schemes (file removed 2026-11-28) | Accepted 2026-11-05; supersedes in part ADR-0029 point 7 (fixed residue shape); superseded in part by ADR-0073 2026-11-08, by ADR-0074 2026-11-09 and by ADR-0078 2026-11-13; superseded by ADR-0082 2026-11-28 |
 | 0064 | [The handout verifier opens cited product information](0064-verifier-opens-product-information.md) | Accepted 2026-11-07; supersedes ADR-0034 in part 2026-11-07 |
 | 0065 | [1.0.0 waits for a settled contract, not the public flip](0065-one-zero-waits-for-a-settled-contract.md) | Accepted 2026-11-08; supersedes in part ADR-0054 point 5 |
 | 0066 | [A public release is built from its tag and appended to the public copy](0066-public-releases-from-tags.md) | Accepted 2026-11-07; supersedes in part ADR-0012, ADR-0017, ADR-0050 and ADR-0054 2026-11-07 |
 | 0067 | [The off-machine backup takes any folder off this Mac's disk, refreshed at the operator's pace](0067-offsite-backup-any-folder.md) | Accepted 2026-11-07; supersedes in part ADR-0045 (its end-to-end-encryption condition, points 5 and 7) and ADR-0049 |
-| 0068 | [Private mode on a care-only install: no token files, no typed number, a form for v2](0068-private-mode-on-a-care-only-install.md) | Accepted 2026-11-07; supersedes in part ADR-0050 point 9 and ADR-0029 point 13.2; point 2 superseded in part by ADR-0074 2026-11-09; point 3 superseded in part by ADR-0075 2026-11-09 |
-| 0069 | [The handout verifier opens a private-mode person's filed masked pages](0069-verifier-opens-masked-pages.md) | Accepted 2026-11-07; supersedes ADR-0034 in part (point 9); point 2 superseded in part by ADR-0075 2026-11-09 |
+| 0068 | Private mode on a care-only install: no token files, no typed number, a form for v2 (file removed 2026-11-28) | Accepted 2026-11-07; supersedes in part ADR-0050 point 9 and ADR-0029 point 13.2; superseded in part by ADR-0074 2026-11-09 and by ADR-0075 2026-11-09; superseded by ADR-0082 2026-11-28 |
+| 0069 | The handout verifier opens a private-mode person's filed masked pages (file removed 2026-11-28) | Accepted 2026-11-07; supersedes ADR-0034 in part (point 9); superseded in part by ADR-0075 2026-11-09; superseded by ADR-0082 2026-11-28 |
 | 0070 | [A fact-check pass expires when the record changes](0070-verifier-pass-binds-the-record.md) | Accepted 2026-11-07; supersedes ADR-0034 and ADR-0039 in part |
 | 0071 | [Outside the main care folder: answer in full, send only the write to Claude Code](0071-answer-anywhere-write-in-claude-code.md) | Accepted 2026-11-08; supersedes in part ADR-0050 point 17 |
 | 0072 | [The relay scan matches personal details; nothing crosses word for word](0072-relay-scan-matches-personal-details.md) | Accepted 2026-11-08; supersedes in part ADR-0050 point 8, ADR-0013 points 5 and 6, ADR-0027 point 3, ADR-0029 point 9 and ADR-0049 point 5 |
-| 0073 | [Private mode reads its number tag strictly, before a second number ships](0073-private-mode-new-numbers.md) | Accepted 2026-11-08; supersedes in part ADR-0062 points 2 and 4; point 2 superseded in part by ADR-0076 2026-11-10; points 1 and 2 superseded in part by ADR-0077 2026-11-10 |
-| 0074 | [Private mode learns a number with no date inside from a page](0074-private-mode-known-number.md) | Accepted 2026-11-09; supersedes in part ADR-0068 point 2 and ADR-0062 point 5 |
-| 0075 | [One private mode: the identity file says what else is kept](0075-one-private-mode.md) | Accepted 2026-11-09; supersedes in part ADR-0029 points 13.1–13.3, ADR-0068 point 3 and ADR-0069 point 2 |
-| 0076 | [A number private mode cannot mask yet is covered by hand, not waited for](0076-unlisted-number-covered-by-hand.md) | Accepted 2026-11-10; supersedes in part ADR-0073 point 2; point 2 superseded in part by ADR-0077 2026-11-10 |
-| 0077 | [Private mode decides by the exact tag alone: an unlisted number is a key, no tag searches every row](0077-private-mode-exact-tokens-only.md) | Accepted 2026-11-10; supersedes in part ADR-0073 points 1 and 2 and ADR-0076 point 2; points 3 and 4 superseded in part by ADR-0079 2026-11-15 |
-| 0078 | [Private mode drops the Czech/Slovak and French number engines it never shipped](0078-private-mode-drops-unshipped-numbers.md) | Accepted 2026-11-13; supersedes in part ADR-0062 point 5 |
-| 0079 | [Fuller masking is an opt-in step of private mode, measured on invented pages, never a promise](0079-fuller-masking-opt-in.md) | Accepted 2026-11-13; supersedes in part ADR-0029 points 13.4–13.6 and control C3, and ADR-0077 points 3 and 4 (2026-11-15); superseded in part by ADR-0081 2026-11-17 |
+| 0073 | Private mode reads its number tag strictly, before a second number ships (file removed 2026-11-28) | Accepted 2026-11-08; supersedes in part ADR-0062; superseded in part by ADR-0076 2026-11-10 and by ADR-0077 2026-11-10; superseded by ADR-0082 2026-11-28 |
+| 0074 | Private mode learns a number with no date inside from a page (file removed 2026-11-28) | Accepted 2026-11-09; supersedes in part ADR-0068 and ADR-0062; superseded by ADR-0082 2026-11-28 |
+| 0075 | One private mode: the identity file says what else is kept (file removed 2026-11-28) | Accepted 2026-11-09; supersedes in part ADR-0029 points 13.1–13.3, ADR-0068 and ADR-0069; superseded by ADR-0082 2026-11-28 |
+| 0076 | A number private mode cannot mask yet is covered by hand, not waited for (file removed 2026-11-28) | Accepted 2026-11-10; supersedes in part ADR-0073; superseded in part by ADR-0077 2026-11-10; superseded by ADR-0082 2026-11-28 |
+| 0077 | Private mode decides by the exact tag alone: an unlisted number is a key, no tag searches every row (file removed 2026-11-28) | Accepted 2026-11-10; supersedes in part ADR-0073 and ADR-0076; superseded in part by ADR-0079 2026-11-15; superseded by ADR-0082 2026-11-28 |
+| 0078 | Private mode drops the Czech/Slovak and French number engines it never shipped (file removed 2026-11-28) | Accepted 2026-11-13; supersedes in part ADR-0062; superseded by ADR-0082 2026-11-28 |
+| 0079 | Fuller masking is an opt-in step of private mode, measured on invented pages, never a promise (file removed 2026-11-28) | Accepted 2026-11-13; supersedes in part ADR-0029 points 13.4–13.6 and control C3, and ADR-0077 (2026-11-15); superseded in part by ADR-0081 2026-11-17; superseded by ADR-0082 2026-11-28 |
 | 0080 | [Inference first: a check on a model's output is proposed, and the operator decides](0080-inference-first-checks-on-evidence.md) | Accepted 2026-11-15 |
-| 0081 | [Private mode is one level: on, it masks every personal detail it is proven for; off, nothing new](0081-private-mode-one-level.md) | Accepted 2026-11-17; supersedes in part ADR-0079 and ADR-0029 |
+| 0081 | Private mode is one level: on, it masks every personal detail it is proven for; off, nothing new (file removed 2026-11-28) | Accepted 2026-11-17; supersedes in part ADR-0079 and ADR-0029; superseded by ADR-0082 2026-11-28 |
+| 0082 | [Private mode: masked on this Mac and approved by the operator before any AI-service pass](0082-private-mode.md) | Accepted 2026-11-28; supersedes ADR-0062, 0068, 0069, 0073–0079 and 0081, and ADR-0029 in part |
+| 0083 | [The Claude plugin carries the rules for questions only](0083-claude-plugin-questions-only.md) | Proposed 2026-12-05 |

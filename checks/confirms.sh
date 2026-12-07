@@ -16,19 +16,19 @@
 #       future     — deadline month is ahead of now
 #       due        — deadline month IS this month (chase it)
 #       overdue    — deadline month already passed
-#       MALFORMED  — "confirm", "by" and a four-digit year in any other shape than the one exact form
-#                    ⟨confirm by YYYY-MM: text⟩ (another letter case, a non-breaking space or tab, a short
-#                    month such as 2026-1, a day after the month, a month outside 01-12, no colon and text,
-#                    a missing bracket), or a by-when date whose month is not 01-12. Prose with "confirm"
-#                    alone, or "confirm by" before anything but a year, is never a tag.
+#       MALFORMED  — the exact opening "⟨confirm by " not followed by the one exact form ⟨confirm by YYYY-MM:
+#                    text⟩ (a short month such as 2026-1, a day after the month, a month outside 01-12, no
+#                    colon and text, no closing bracket, a word for the date), or a by-when date whose month
+#                    is not 01-12. Any other spelling (letter case, spacing, no opening bracket), prose and a
+#                    tag whose date is still the templates' literal YYYY-MM are not tags and are not listed.
 # Exits 1 iff at least one tag or row is OVERDUE or MALFORMED (a deadline it cannot read may be past).
 # Month granularity (lexicographic YYYY-MM compare).
 #
 # This is a QUEUE MONITOR, deliberately SEPARATE from check.sh: a nonzero result means "an item in
 # the queue is overdue or unreadable and needs chasing", NOT "this edit session is broken". Keeping it out
 # of check.sh preserves the never-end-a-session-red rule (check.sh stays about record integrity).
-# The tag match keys on the ASCII substring "confirm by YYYY-MM" so it is locale-independent (the ⟨⟩
-# brackets are cosmetic). PII-free: no names or conditions live in this script.
+# The tag match keys on the exact bytes of "⟨confirm by ", case-sensitive, under the byte locale below.
+# PII-free: no names or conditions live in this script.
 # FAILS CLOSED: a file it cannot read, or a `find` that cannot list every file, is exit 2 with the
 # partial queue printed — never "no tags".
 #
@@ -37,7 +37,7 @@
 #        in the record — fix the tag or chase the item); 2 = setup error: not a repo root, or the scan
 #        was incomplete (the queue printed above it is partial).
 set -uo pipefail
-# byte semantics on every host, so the spacing alternation and [0-9] below read the same under any
+# byte semantics on every host, so the bracket bytes and [0-9] below read the same under any
 # inherited locale; the file scan also passes -a, so a stray NUL or non-UTF-8 byte cannot turn a file
 # "binary" and hide its lines
 export LC_ALL=C
@@ -52,19 +52,16 @@ fi
 NOW="$(date -u +%Y-%m)"
 overdue=0; due=0; future=0; malformed=0; scanned=0; incomplete=0
 
-# a candidate tag: "confirm", any run of spacing (a plain or non-breaking space, a tab), "by", and a
-# date token starting with a four-digit year, with a bracket before it and the text after it when they are
-# there. The candidate is found loosely so that a near-miss is reported; only the one exact form counts
-# (tag_month).
-SPACING="( |"$'\t'"|"$'\xc2\xa0'"|"$'\xe2\x80\xaf'")"
+# a candidate tag: the exact opening "⟨confirm by " and its text up to the closing bracket when there is
+# one; only the one exact form counts (tag_month).
 # one unit of a tag's text: any character but a bracket (⟨ = e2 9f a8, ⟩ = e2 9f a9, matched by their whole byte
 # sequences: under the byte locale above a bracket class such as [^⟩] would exclude each byte alone, and so cut the
 # text at an em dash or a curly apostrophe), or a whole withheld placeholder, the one token that may nest (the
 # identity tool swaps a kept value wherever it stands). A bare ⟨ ends the text, so a tag left unclosed never
-# swallows the next one. A multi-byte bracket takes a quantifier only inside a group: ⟩? would make its last byte
-# alone optional.
-TEXT_UNIT="([^"$'\xe2'"]|"$'\xe2'"[^"$'\x9f'"]|"$'\xe2\x9f'"[^"$'\xa8\xa9'"]|⟨withheld:[a-z-]+⟩)"
-CAND="(⟨)?confirm${SPACING}+by${SPACING}*[0-9]{4}[0-9-]*(:${TEXT_UNIT}*(⟩)?)?"
+# swallows the next one, and a stray e2 or e2 9f never takes the first byte of the bracket after it. A multi-byte
+# bracket takes a quantifier only inside a group: ⟩? would make its last byte alone optional.
+TEXT_UNIT="([^"$'\xe2'"]|"$'\xe2'"[^"$'\x9f\xe2'"]|"$'\xe2\x9f'"[^"$'\xa8\xa9\xe2'"]|⟨withheld:[a-z-]+⟩)"
+CAND="⟨confirm by ${TEXT_UNIT}*(⟩)?"
 EXACT="^⟨confirm by [0-9]{4}-[0-9]{2}: ${TEXT_UNIT}+⟩$"
 
 # $1 = YYYY-MM, $2 = locator, $3 = line -> print one queue line and count it
@@ -116,17 +113,17 @@ where(){ # $1 = a scanned path -> its printable locator
 scan(){
   local f="$1" loc hits rc ln rest toks hit m cells cell tok
   loc="$(where "$f")"
-  hits="$(grep -naiE "$CAND" "$f" 2>/dev/null)"; rc=$?
+  hits="$(grep -naE "$CAND" "$f" 2>/dev/null)"; rc=$?
   if [ "$rc" -ge 2 ]; then echo "UNREADABLE $loc — its tags and rows are not in this queue"; incomplete=1; return; fi
   scanned=$((scanned+1))
   # grep -n gives "lineno:linetext"; split on the FIRST colon only (line text keeps its own colons).
   while IFS=: read -r ln rest; do
     [ -n "${ln:-}" ] || continue
     # a single line may carry more than one tag — classify every hit
-    toks="$(grep -oiE "$CAND" <<<"$rest")"; rc=$?
+    toks="$(grep -oE "$CAND" <<<"$rest")"; rc=$?
     [ "$rc" -ge 2 ] && { echo "UNREADABLE $loc:$ln — the tag scan failed"; incomplete=1; continue; }
     while IFS= read -r hit; do
-      [ -n "$hit" ] || continue
+      case "$hit" in ''|'⟨confirm by YYYY-MM'*) continue ;; esac   # the templates' placeholder
       if m="$(tag_month "$hit")"; then report "$m" "$loc" "$ln"; else malformed "$loc" "$ln" "$m"; fi
     done <<EOF
 $toks

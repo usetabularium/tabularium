@@ -337,7 +337,7 @@ for script in ("check", "snapshot", "confirms"):
         RULES.append("Bash(%s)" % (run % script))
         RULES.append("Bash(%s *)" % (run % script))
 # the filing tools as the procedures call them: the ledger's first record, its appends and its read-only check
-# (not migrate or refresh-checkpoint), the word-for-word capture, and the large-original viewer in its venv
+# (not refresh-checkpoint), the word-for-word capture, and the large-original viewer in its venv
 for sub in ("init", "append", "verify"):
     RULES.append("Bash(python3 -m tools.person_ownership --root . %s *)" % sub)
 RULES.append("Bash(python3 -m tools.interview_capture *)")

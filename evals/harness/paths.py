@@ -1,15 +1,11 @@
 """Directory creation for the harness, in one spelling the export scan passes.
 
-WHY THIS MODULE EXISTS. `evals/` ships in the flip-time export (ADR-0049 publish posture, decided
-2026-09-06), and the export's PII firewall scans code as well as prose. An earlier spelling of the
-directory-creating call sites in this package tripped that firewall, so every one of them aborted
-a dry export. The export gate already admits one narrower form of that spelling through a
-carve-out kept deliberately narrow (ADR-0013
-point 8); widening that carve-out to cover the keyword form would blunt a scan whose
-teeth are the whole point, so the call sites were rewritten instead and this module is where they
-land. `os.makedirs` says the same thing in words the scan has no opinion about — and `fixture.py`
-had been spelling it that way since the harness landed, so this is the package's own idiom, not a
-new one. Nothing under `evals/` now depends on that carve-out at all, in either spelling.
+WHY THIS MODULE EXISTS. `evals/` ships in the release export (ADR-0049 publish posture), and the
+export's PII firewall scans code as well as prose. Another spelling of the directory-creating call
+trips that firewall unless it falls under a carve-out kept deliberately narrow (ADR-0013 point 8);
+widening that carve-out would blunt a scan whose teeth are the whole point. So directories are
+created with `os.makedirs`, which the scan has no opinion about: through these two helpers, or
+directly as in `fixture.py` and `run_eval.py`. Nothing under `evals/` depends on that carve-out.
 
 Both helpers accept a `str` or any `os.PathLike` (a `pathlib.Path` included) and create every
 missing ancestor. They differ only in what happens when the leaf already exists — which is

@@ -4,8 +4,7 @@
 # ADR-0050 splits the system into two instances: DEV (the product — tooling, templates, guards, ADRs,
 # the eval; it never holds a record) and CARE (a pull-only checkout of DEV at a release tag, plus the
 # record directories that are never committed anywhere). What differs between them is exactly the
-# machinery that is installed rather than committed, and the ADR's inventory of it lived only in
-# prose — so it was reproducible only by remembering. This script is that inventory, executable.
+# machinery that is installed rather than committed; this script is the ADR's inventory of it, executable.
 #
 # Usage:  checks/install-instance.sh dev | care [<release-tag>]
 # Exit:   0 = every action written or already in place · 1 = refused, or an action failed.
@@ -42,11 +41,11 @@
 #               complete or names each missing local tool. Never installed here and never a failure:
 #               only a person in private mode needs them (Python aside, which step 6 requires anyway).
 #   registry    checks/FIREWALL-REGISTRY must resolve, or the readers are blind. Since ADR-0050 Part B
-#               no session guard reads the registry at all: the readers are the flip-time export gate,
+#               no session guard reads the registry at all: the readers are the release export gate,
 #               the CARE relay scan and the eval's pre-transit scan. A care-only install has neither
 #               file and needs neither (ADR-0068): those readers stay refused, and nothing else reads them.
-#   private id  checks/PRIVATE-MODE-ID names the private-mode identifier's own file (ADR-0050 point 9,
-#               2026-09-16). The split is VERIFIED here, content-blind: owner-only, one identifier class line (plus private mode v2 class lines), a
+#   private id  checks/PRIVATE-MODE-ID names the private-mode identifier's own file (ADR-0050 point 9).
+#               The split is VERIFIED here, content-blind: owner-only, one identifier class line (plus kept-details class lines), a
 #               usable pattern, absent from every file beside the registry (cut, not copied), and folded
 #               back into exactly one class when the registry is sourced (the export gate's view).
 #   read-guard  the ADR-0050 A1 PreToolUse hook + the Read/Edit deny rules, MERGED into
@@ -89,8 +88,8 @@ warn(){ printf 'warn: %s\n' "$1"; }
 die(){  printf 'install-instance: REFUSED — %s\n' "$1" >&2; exit 1; }
 
 # git with the inherited git environment STRIPPED: this script may run from a session whose
-# GIT_DIR/GIT_INDEX_FILE point at another repository, and those OVERRIDE discovery (the 2026-07-19
-# incident that flipped core.bare). Read-only here — nothing below changes git state.
+# GIT_DIR/GIT_INDEX_FILE point at another repository, and those OVERRIDE discovery (a write through
+# them can flip core.bare). Read-only here — nothing below changes git state.
 xgit(){ env -u GIT_DIR -u GIT_WORK_TREE -u GIT_INDEX_FILE -u GIT_COMMON_DIR -u GIT_PREFIX -u GIT_OBJECT_DIRECTORY git "$@"; }
 
 # ---- release_copy(): is this file a release's own copy of that path? (care leftovers) -------------
@@ -186,14 +185,14 @@ split_unverified(){ # $1 = the private-mode identifier file · $2 = the token re
   case "$mode" in [0-7][0-7][0-7]|[0-7][0-7][0-7][0-7]) ;; *) echo "its file mode cannot be read"; return 0 ;; esac
   case "${mode: -2}" in 00) ;; *) echo "it is not owner-only (mode $mode) — chmod 600 it"; return 0 ;; esac
   case "$f" in "$SELF_ROOT"/*|"${WT_MAIN:-/nonexistent-family}"/*) echo "it sits inside a work tree — it must live outside every repository"; return 0 ;; esac
-  # One PII_PRIVATE_MODE_ID line, and for private mode v2 (ADR-0029 point 13) at most one
-  # PII_PRIVATE_<CLASS> line per registry class, holding a v2 person's withheld-value tokens moved out
+  # One PII_PRIVATE_MODE_ID line, and for kept details (checks/topics/relay-and-export.md) at most one
+  # PII_PRIVATE_<CLASS> line per registry class, holding a person's kept-detail tokens moved out
   # of the readable registry. Every value gets the same proof below: compiles, cut not copied, folded.
   # A PII_PRIVATE_CASEREF line (the retired case-reference class, ADR-0072) is accepted and ignored.
   # every line not blank or a `#` comment must be one of those assignments, exactly (a near miss —
   # `export …`, spaces around `=`, another case or name — would be ignored by every reader)
   # (under the C locale, as every reader does; one assignment per line; one quoted pair per value with
-  # no ' inside it — read greedily, `'a'|'b'` is one value matching neither token, Codex review of PR #92)
+  # no ' inside it — read greedily, `'a'|'b'` is one value matching neither token)
   n="$(LC_ALL=C grep -cvE '^[[:space:]]*(#.*)?$' "$f" 2>/dev/null)"
   { [ "$n" = "$(LC_ALL=C grep -cE "^[[:space:]]*PII_PRIVATE_(MODE_ID|IDENTITY|CASEREF|CLINICAL|BRAND|CONSENT)='[^']*'\$" "$f" 2>/dev/null)" ] \
     && [ "$(LC_ALL=C grep -cE '^[[:space:]]*PII_PRIVATE_MODE_ID=' "$f" 2>/dev/null)" = "1" ] \
@@ -217,7 +216,7 @@ split_unverified(){ # $1 = the private-mode identifier file · $2 = the token re
   # locale was found, and resetting it would read as "no UTF-8 locale" (relay-scan.sh's own note).
   lc="$(locale -a 2>/dev/null | grep -E '^(en_US|en_GB|C)\.(UTF-8|utf8)$' | head -1)" || true
   [ -n "$lc" ] || { echo "there is no UTF-8 locale on this host to test its pattern under"; return 0; }
-  # every value — the identifier's and each v2 line's — must compile and must not match an empty line
+  # every value — the identifier's and each kept-details line's — must compile and must not match an empty line
   for k in "$v" ${v2v[@]+"${v2v[@]}"}; do
     printf 'x' | LC_ALL="$lc" grep -qiE -- "$k" 2>/dev/null; c=$?
     [ "$c" -lt 2 ] || { echo "a pattern in it does not compile"; return 0; }
@@ -229,11 +228,11 @@ split_unverified(){ # $1 = the private-mode identifier file · $2 = the token re
   [ "$(grep -cE '^[[:space:]]*PII_PRIVATE_[A-Z_]+=' "$r" 2>/dev/null)" = "0" ] \
     || { echo "the registry itself carries a PII_PRIVATE_* line — those lines belong only in the private file"; return 0; }
   # Cut, not copied: nothing in the registry's directory (three levels down) — the registry itself, an
-  # editor's backup of it, a stray or staged copy — may still carry the identifier or a v2 value. Each is
+  # editor's backup of it, a stray or staged copy — may still carry the identifier or a kept-details value. Each is
   # checked THREE ways: as the pattern (a literal left behind); as the pattern's own TEXT, because a
-  # pattern written with regex syntax (`[ -]?`, `\b`) does not match its own spelling (review of PR #14);
-  # and as the text of each of its ALTERNATIVES at every nesting level, because a partial cut leaves one
-  # alternative of several behind and neither of the first two sees it (Codex review of PR #14).
+  # pattern written with regex syntax (`[ -]?`, `\b`) does not match its own spelling; and as the text
+  # of each of its ALTERNATIVES at every nesting level, because a partial cut leaves one alternative of
+  # several behind and neither of the first two sees it.
   pm_e=()
   for k in "$v" ${v2v[@]+"${v2v[@]}"}; do
     pm_alternatives "$k" || { echo "a pattern's alternatives cannot be told apart (an unbalanced ( ) or [ ], or a trailing backslash) — simplify the pattern"; return 0; }
@@ -259,7 +258,7 @@ split_unverified(){ # $1 = the private-mode identifier file · $2 = the token re
   PM_ALTS=(); pm_e=()
   [ "$hits" -eq 0 ] || { echo "$hits file(s) beside the registry (the registry itself, or a backup or copy of it) still carry the identifier, a kept-details value, its pattern or one of the pattern's alternatives — it was copied, not cut"; return 0; }
   # The export gate SOURCES the registry: sourced, it must fold the identifier back into exactly one
-  # class, and each v2 line back into its own class; every folded class must still compile and not match
+  # class, and each kept-details line back into its own class; every folded class must still compile and not match
   # every line (a class whose only alternative was the identifier folds into `|pattern`). Output and
   # errors discarded — a sourcing error could echo source text. Only three counters come back.
   set -- "$r" "$v"
@@ -301,8 +300,7 @@ if [ -n "$PIN" ] && [ "$MODE" != "care" ]; then
 fi
 case "$MODE" in
   dev|care) ;;
-  # `migration:YYYY-MM-DD`, the instance split's bounded third mode, was retired once the split
-  # finished (ADR-0050 point 14); guard L20 reds an old marker as unknown.
+  # `migration:YYYY-MM-DD` is not a mode (ADR-0050 point 14); guard L20 reds such a marker as unknown.
   *) die "mode must be dev | care (got '$(printf '%s' "$MODE" | cut -c1-32)')" ;;
 esac
 say "instance: $MODE (in $SELF_ROOT)"
@@ -319,8 +317,7 @@ say "instance: $MODE (in $SELF_ROOT)"
 # skills) still installs, which is exactly what a worktree created by hand needs.
 # A requested mode that disagrees with the family is REFUSED. A family that cannot be read is NOT a
 # refusal — it is a warn, and no marker is written: writing one here is the operator's deliberate act,
-# never this script's (round 2, N1: the version that wrote a marker in that branch completed a chain
-# that made a records-holding family read as `dev`).
+# never this script's (a marker written in that branch can make a records-holding family read as `dev`).
 WT_LINKED=0; WT_INHERIT=0; WT_MAIN=""
 if [ -f "$SELF_ROOT/checks/check.sh" ] && [ ! -L "$SELF_ROOT/checks/check.sh" ]; then
   im_out="$(bash "$SELF_ROOT/checks/check.sh" --instance-mode "$SELF_ROOT" 2>/dev/null)" || im_out=""
@@ -346,8 +343,7 @@ IMEOF
       [ "$im_marker" = "$MODE" ] \
         || die "the family asserts '$(printf '%s' "$im_marker" | cut -c1-32)' but this run asks for '$MODE' — the instance is a property of the checkout family, not of one worktree; re-run as: checks/install-instance.sh $im_marker"
       # A CARE family has no worktrees: guard L20 refuses this shape outright, so provisioning it
-      # would tell the operator the tree is fine and leave them with a board that can never go green
-      # (round 3, finding 5 — the third consumer disagreeing about the same tree).
+      # would tell the operator the tree is fine and leave them with a board that can never go green.
       [ "$im_marker" != "care" ] \
         || die "this is a linked worktree of a CARE instance — CARE is a pull-only checkout that never edits a tracked file, so it has no worktrees (ADR-0050); guard L20 refuses this tree, and installing tooling into it would not change that. Record work: start a new session in the main care folder with the client's worktree option off; tool work: do it in DEV"
       WT_INHERIT=1
@@ -399,14 +395,13 @@ elif [ "$WT_LINKED" -eq 1 ]; then
   # NEVER written in a linked worktree, in either branch. Where the family was read, its marker is
   # the answer and a second copy here could only drift out of agreement with it (which L20 reds).
   # Where it could not be read, writing one would be this script asserting an instance it did not
-  # verify — the step that completed the chain in the red-team's N1. It stays the operator's act.
+  # verify. It stays the operator's act.
   if [ "$WT_INHERIT" -eq 0 ]; then
     say "marker: not written (a linked worktree never carries one, and the family could not be read — see the warning above)"
   elif [ -f "$MARK" ] && { [ "$(tr -d '\r' < "$MARK" | sed '/^[[:space:]]*$/d' | head -1 | sed 's/^[[:space:]]*//; s/[[:space:]]*$//')" != "$MODE" ] \
        || [ "$(tr -d '\r' < "$MARK" | sed '/^[[:space:]]*$/d' | awk 'END { print NR }')" != "1" ]; }; then
-    # The WHOLE marker must agree, not its first line: `dev` followed by `care` used to be reported as
-    # a redundant copy that agrees with the family, while guard L20 rejects the same file as not a
-    # readable single line — the installer and the board disagreeing about one tree (PR #1 review).
+    # The WHOLE marker must agree, not its first line: guard L20 rejects `dev` followed by `care` as
+    # not a readable single line, so the installer must not report it as an agreeing copy.
     # Count logical lines, including an unterminated last line; wc -l counts only newline bytes.
     die "this worktree carries its own .tabularium-instance that is not exactly one line reading '$MODE' — delete it; the instance is inherited from the main checkout (ADR-0050)"
   elif [ -f "$MARK" ]; then
@@ -551,9 +546,8 @@ REG_ABS=""
 #   0 = the pre-A2 in-tree layout (the export gate still carries class lines)
 #   1 = post-A2 (present, and it carries none)
 #   2+ = grep could not read it, or it is a symlink / not a regular file — which is NOT "no class
-#        lines". Until 2026-09-07 an unreadable gate fell through to the reassuring "already
-#        token-free" branch: the installer told the operator the file holds no token when nobody had
-#        looked. A scan rc>=2 is an error, never a clean result (the COMMON guard idiom).
+#        lines" and must never reach the "already token-free" branch. A scan rc>=2 is an error,
+#        never a clean result (the COMMON guard idiom).
 PUBSH="$SELF_ROOT/checks/publish-skeleton.sh"
 PUB_PRESENT=0; CLS_RC=1
 if [ -e "$PUBSH" ] || [ -L "$PUBSH" ]; then
@@ -567,13 +561,13 @@ fi
 if [ "$REG_EXT" -eq 1 ]; then
   reg="$(registry_path "$FAM_CHECKS")"; reg_rc=$?
   if [ "$reg_rc" -ne 0 ] || [ -z "$reg" ]; then
-    warn "checks/FIREWALL-REGISTRY exists but is unusable — not a readable regular file, or it names no path, or the path it names is RELATIVE (it must be absolute; every reader runs from a different working directory) — the flip-time export gate and the CARE relay scan are blind until it resolves"
+    warn "checks/FIREWALL-REGISTRY exists but is unusable — not a readable regular file, or it names no path, or the path it names is RELATIVE (it must be absolute; every reader runs from a different working directory) — the release export gate and the CARE relay scan are blind until it resolves"
   elif [ -L "$reg" ]; then
     warn "the registry named by checks/FIREWALL-REGISTRY is a SYMLINK (path withheld) — it is never followed; replace it with the real file"
   elif [ ! -f "$reg" ] || [ ! -r "$reg" ]; then
     warn "the registry named by checks/FIREWALL-REGISTRY is missing or unreadable (path withheld) — restore it from .snapshots/<ts>/external/ before trusting any green"
   else
-    # registry_path() already refuses a relative path (review round 4, F5), so this is a belt: if that
+    # registry_path() already refuses a relative path, so this is a belt: if that
     # ever regresses, the deny rules are skipped rather than written against a path that means
     # something different in every working directory.
     case "$reg" in /*) REG_ABS="$reg" ;; *) REG_ABS="" ;; esac
@@ -585,13 +579,13 @@ elif [ "$PUB_PRESENT" -eq 1 ] && [ "$CLS_RC" -ge 2 ]; then
 elif [ "$PUB_PRESENT" -eq 1 ] && [ "$CLS_RC" -eq 0 ]; then
   # PRE-A2 ONLY. The same test §6 uses below, and it has to be here: without it this branch fires on
   # every fresh clone of the post-A2 tree — where the export script is tracked, token-free product —
-  # and tells the installer to externalize class lines that are not there (drift sweep 2026-09-06).
+  # and tells the installer to externalize class lines that are not there.
   say "registry: in-tree layout (the class lines are still in checks/publish-skeleton.sh and there is no checks/FIREWALL-REGISTRY yet) — take them out of the tree into a 0600 file named by checks/FIREWALL-REGISTRY (ADR-0050 A2)"
 elif [ "$PUB_PRESENT" -eq 1 ] && [ "$MODE" = "care" ]; then
   # nothing here tells an install used only for care from one that lost its pointer, so both are named
   say "registry: none. An install used only for care needs no token registry and no private-mode identifier file (ADR-0068). An install that relays to a development tree or exports has lost checks/FIREWALL-REGISTRY: restore it from .snapshots/<ts>/external/; until then its relay scan and export stay refused"
 elif [ "$PUB_PRESENT" -eq 1 ]; then
-  warn "no checks/FIREWALL-REGISTRY — the export gate is present and already token-free (post-A2), so nothing here resolves a registry. Expected in a fresh clone or an exported skeleton, where the pointer is untracked and there may be no registry at all; needed before this tree can run the flip-time export or a CARE relay scan, both of which abort rather than pass without it. Write it by hand — one line, the registry's ABSOLUTE path — or restore it from a snapshot. There are no class lines here to move"
+  warn "no checks/FIREWALL-REGISTRY — the export gate is present and already token-free (post-A2), so nothing here resolves a registry. Expected in a fresh clone or an exported skeleton, where the pointer is untracked and there may be no registry at all; needed before this tree can run the release export or a CARE relay scan, both of which abort rather than pass without it. Write it by hand — one line, the registry's ABSOLUTE path — or restore it from a snapshot. There are no class lines here to move"
 else
   warn "neither checks/FIREWALL-REGISTRY nor checks/publish-skeleton.sh is present — nothing here could scan for a token. In an EXPORT the pointer is untracked and absent by design (the export gate itself does ship); in a CARE instance the relay scan is blind until the pointer is restored"
 fi
@@ -645,7 +639,7 @@ HOOK_CMD = HOOK_BASE + "".join(
     [" --registry " + shlex.quote(reg)] if reg else []) + (" --split-verified" if verified else "")
 # Every tool that runs a shell command is judged like Bash (Monitor, the terminal tool); connector
 # tools (mcp__…) and the tools that send a file off this machine are judged for a private-mode
-# person's originals (ADR-0029 point 12).
+# person's originals (ADR-0082 point 13).
 MATCHER  = "Bash|Monitor|mcp__terminal__run_in_terminal|Read|Edit|Write|MultiEdit|NotebookEdit|Grep|Artifact|SendUserFile|mcp__.*"
 
 def refuse(msg):
@@ -941,10 +935,10 @@ esac
 
 # ---- 7b. the care-side skill: /private ---------------------------------------------------------------
 # Unlike `/architect` it serves CARE sessions, so it installs into EVERY instance — CARE most of all.
-# `/private` (ADR-0029 point 10) is the operator's declaration of a private-mode session.
+# `/private` (tools/private-mode/README.md) is the operator's declaration of a private-mode session.
 # Same drift class as the build-session skill (an untracked copy of a tracked source), same
-# byte-identity rule. (The `interview` skill was retired on 2026-10-19, ADR-0041 point 9; a care run
-# removes an installed copy by the leftovers path above.)
+# byte-identity rule. (A care run removes an installed copy of the retired `interview` skill, ADR-0041
+# point 9, by the leftovers path above.)
 install_skill(){ # $1 = skill dir · $2 = label · $3 = the "written" hint · $4 = what goes missing
   _cs_src="$SELF_ROOT/tools/claude-skills/$1/SKILL.md"
   _cs_dir="$SELF_ROOT/.claude/skills/$1"
@@ -975,7 +969,7 @@ case "$MODE" in
   *) install_skill guard-admission "guard-admission skill" "it fires before a new guard or control is proposed" "the guard-admission skill" ;;
 esac
 
-# ---- 7d. the update skill (ADR-0055 companion, accepted 2026-10-25) — care only ---------------------
+# ---- 7d. the update skill (ADR-0055) — care only ---------------------------------------------
 # `/update` runs checks/adopt-release.sh at the operator's word; the release notice points to it. A
 # development tree cuts releases and never adopts one, so it gets nothing.
 case "$MODE" in

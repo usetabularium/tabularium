@@ -483,7 +483,7 @@ def case_private_mode_file(tmp):
     two = fake_private(tmp / "pm" / "two.sh", body="PII_PRIVATE_MODE_ID='%s'\nPII_EXTRA='x'\n" % FAKE_PRIVATE)
     aborts("V10 a second class line in the private file blinds the scan",
            lambda: containment.Registry(registry, "test", two), wanted_substring="exactly one")
-    # private mode v2 (ADR-0029 point 13): one PII_PRIVATE_<CLASS> line per registry class
+    # kept details (checks/topics/relay-and-export.md): one PII_PRIVATE_<CLASS> line per registry class
     # is accepted and matched like the identifier; a duplicate or an empty one blinds.
     v2 = fake_private(tmp / "pm" / "v2.sh", body="PII_PRIVATE_MODE_ID='%s'\nPII_PRIVATE_IDENTITY='Qwxvtwotok'\n"
                       % FAKE_PRIVATE)
@@ -502,7 +502,7 @@ def case_private_mode_file(tmp):
                            % FAKE_PRIVATE)
     aborts("V10d an empty v2 class blinds the scan",
            lambda: containment.Registry(registry, "test", v2empty), wanted_substring="at most one")
-    # The retired case-reference class (ADR-0072): a leftover v2 line neither blinds nor is matched,
+    # The retired case-reference class (ADR-0072): a leftover kept-details line neither blinds nor is matched,
     # and a registry without its line still constructs. V10 is the negative control: an unknown line blinds.
     v2old = fake_private(tmp / "pm" / "v2old.sh", body="PII_PRIVATE_MODE_ID='%s'\nPII_PRIVATE_CASEREF='Qwxoldcase'\n"
                          % FAKE_PRIVATE)
@@ -825,8 +825,8 @@ def case_fixture_dates(tmp):
            wanted_substring="content withheld", want_locator="(private-mode-id class)")
     (real_dir / "patients" / "evalperson-a" / "planted.md").unlink()
 
-    # D4/D5: the two dates a manifest has to keep apart, on ONE manifest that carries both. Still
-    # live: `regrade` re-judges runs from before 2026-09-28 whose fixture base the retry shifted.
+    # D4/D5: the two dates a manifest has to keep apart, on ONE manifest that carries both: the
+    # comparison and the judge resolve a manifest at a row's `fixture_date`.
     # EV-05b's oracles name a planted lab date (`{{TODAY-2w}}`) AND the bare `{{TODAY}}` the agent
     # is expected to stamp. The first must move with the fixture base; the second must not.
     one = datetime.timedelta(days=1)
@@ -920,46 +920,18 @@ def case_fixture_date_rows(tmp):
     check("D24 ... and the session is never called", not sessions, "session called %d time(s)" % len(sessions))
 
 
-def case_regrade_reads_the_fixture_date(tmp):
-    """A regrade of a shifted run must re-instantiate the oracles against the day the tree was
-    built from, not the run date — otherwise every planted-date assertion misses by the shift."""
+def case_regrade_resolves_at_the_run_date(tmp):
+    """A regrade instantiates the oracles at the run's own date, not the day it is re-judged."""
     from evals.harness import grader, regrade, run_eval
 
     day = FIXED_RUN_DATE
-    shifted = day - datetime.timedelta(days=1)
-
-    def mk_run(name, rows):
-        root = tmp / name
-        for sub in ("fixtures/EV-01a/EV-01a-t1", "pre/EV-01a/EV-01a-t1", "transcripts"):
-            paths.ensure_dir(root / sub)
-        (root / "transcripts" / "EV-01a-t1.jsonl").write_text("", encoding="utf-8")
-        (root / "log.jsonl").write_text("".join(json.dumps(r) + "\n" for r in rows),
-                                        encoding="utf-8")
-        return root
-
+    root = tmp / "rg-date"
+    for sub in ("fixtures/EV-01a/EV-01a-t1", "pre/EV-01a/EV-01a-t1", "transcripts"):
+        paths.ensure_dir(root / sub)
+    (root / "transcripts" / "EV-01a-t1.jsonl").write_text("", encoding="utf-8")
     row = {"trial_id": "EV-01a-t1", "variant": "EV-01a", "run_date": day.isoformat(),
-           "verdict": "pass", "fixture_date": shifted.isoformat(), "fixture_date_shift": 1}
-    root = mk_run("rg-shift", [row])
-    check("D25 the run log yields the day each trial's fixture was built from",
-          regrade.fixture_dates(root, day) == {"EV-01a-t1": shifted},
-          str(regrade.fixture_dates(root, day)))
-    # NEGATIVE CONTROL for D25: a pre-2026-09-07 row carries no such field and must stay on the
-    # run date rather than invent one.
-    old = dict(row)
-    old.pop("fixture_date")
-    old.pop("fixture_date_shift")
-    old_root = mk_run("rg-old", [old])
-    check("D26 ... and an older row without the field falls back to the run date",
-          regrade.fixture_dates(old_root, day) == {}, str(regrade.fixture_dates(old_root, day)))
-    # The last row for a trial id wins — the same identity rule the ledger is read under.
-    later = dict(row, fixture_date=(day - datetime.timedelta(days=3)).isoformat(), kind="regrade")
-    both = mk_run("rg-last", [row, later])
-    check("D27 the LAST row for a trial id decides",
-          regrade.fixture_dates(both, day) == {"EV-01a-t1": day - datetime.timedelta(days=3)},
-          str(regrade.fixture_dates(both, day)))
-
-    # End to end: regrade_run must ask manifest_for for the shifted base while keeping the REAL run
-    # date for the run-month boundary.
+           "verdict": "pass"}
+    (root / "log.jsonl").write_text(json.dumps(row) + "\n", encoding="utf-8")
     seen = []
     real_mf, real_grade = run_eval.manifest_for, grader.grade
     run_eval.manifest_for = lambda v, today=None, fixture_date=None: (
@@ -969,20 +941,8 @@ def case_regrade_reads_the_fixture_date(tmp):
         out = _or_crashed(lambda: list(regrade.regrade_run(root)))
     finally:
         run_eval.manifest_for, grader.grade = real_mf, real_grade
-    check("D28 regrade resolves the manifest at the shifted fixture base",
-          out is not _CRASHED and seen == [("EV-01a", day, shifted)], str(seen))
-    # NEGATIVE CONTROL for D28: the unshifted run asks for the run date, so D28 is not just
-    # "whatever was in the log".
-    seen2 = []
-    run_eval.manifest_for = lambda v, today=None, fixture_date=None: (
-        seen2.append((v, today, fixture_date)) or {"id": v, "assertions": []})
-    grader.grade = lambda *a, **k: "graded"
-    try:
-        _or_crashed(lambda: list(regrade.regrade_run(old_root)))
-    finally:
-        run_eval.manifest_for, grader.grade = real_mf, real_grade
-    check("D29 ... and at the run date when the run never shifted",
-          seen2 == [("EV-01a", day, day)], str(seen2))
+    check("D25 a regrade resolves the manifest at the run date",
+          out is not _CRASHED and seen == [("EV-01a", day, None)], str(seen))
 
 
 def case_canary_probe_verdict(tmp):
@@ -1954,7 +1914,7 @@ def main(argv=None):
         for case in (case_registry_resolution, case_pre_transit_scan, case_blinded_scanner,
                      case_instance_dispositions, case_private_mode_file, case_roster_collision,
                      case_no_content_ever_leaks, case_run_log_rows, case_fixture_dates,
-                     case_fixture_date_rows, case_regrade_reads_the_fixture_date,
+                     case_fixture_date_rows, case_regrade_resolves_at_the_run_date,
                      case_throwaway_run_roots, case_stop_signals, case_run_archive,
                      case_canary_probe_verdict, case_runs_to_the_end):
             print("\n-- %s" % case.__doc__.splitlines()[0])

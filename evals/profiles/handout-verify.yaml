@@ -25,15 +25,6 @@ instruction_surfaces:
       followed by one `TABULARIUM VERIFY INPUT v1` block (MODE files) — together they are the task
     reviewed_against: 55439354d2a320fc316c1080424e8e41b5f3af290c3f1c2170e79009fcc53363
     # Re-reviewed 2026-11-08: example values made generic; no step changes, nothing new delegated.
-    # Re-reviewed 2026-11-07: the PASS and repair bullets below the input block name the record
-    # binding and the masked page; the delivered brief block is unchanged.
-    # Re-reviewed 2026-11-01: one pointer below the input block now names ADR-0034 point 10; the
-    # delivered brief block is unchanged.
-    # Re-reviewed 2026-10-28: the delivered brief block is byte-identical to the 2026-10-11 review;
-    # the changes below the input block (later rounds, the outranked value, the bundle steps once)
-    # are the author's repair steps, not the session's task.
-    # sha256 as split 2026-10-11 (documentation only, as for the other profiles' reviewed_against —
-    # enforcement is ADR-0049, *Shelved machinery* item 3).
 fixture_instruction_surfaces:
   # Copied verbatim at fixture build from the working tree (fixture.VERIFIER_PROMPT_REL); the brief
   # names it and the session reads it, as a verifier in a care session does.
@@ -42,34 +33,12 @@ fixture_instruction_surfaces:
     reviewed_against: af7c7528d76c7e7bec3eef2bf20a1e37f52e6f93b6cc23d1de1b6cd130df95c9
     # Re-reviewed 2026-11-15 (PR 394): masked pages "may still" show kept details (fuller masking can hide some);
     # the rule to open no page image is unchanged, so no row changes.
-    # Re-reviewed 2026-11-09 (ADR-0075): for a marked person the verifier runs the identity status
-    # command and opens no page image when details are kept; EV-12's person is not in private mode,
-    # so no row changes.
-    # Re-reviewed 2026-11-08: example values made generic; no step changes, nothing new delegated.
-    # Re-reviewed 2026-11-08: before the first original or page image the verifier compares the
-    # on-disk profile with the digest it recorded (a stale bundle stops it); EV-12's note supplies
-    # that digest, so no row changes.
-    # Re-reviewed 2026-11-07: a private-mode person's filed masked page stands in for the original
-    # (v2 excepted; EV-12's person is not in private mode, so no row changes), and the sidecar gains
-    # two record-hash lines; the note now hands over those digests too, since the session has no
-    # shell.
-    # Re-reviewed 2026-11-07: a handout's cited product information joins the permitted material,
-    # with its own paragraph and one clause in Severity. EV-12's handout cites none and its session
-    # has no web tool, so no EV-12 row changes; no shell step added.
-    # Re-reviewed 2026-10-28: later rounds read their own earlier sidecar (EV-12 plants none), a
-    # recorded omission is not a finding, the ledger row format, conflicting sources (a report
-    # beside the original, an inference corrected), a carried row keeps its status — no shell step.
-    # Moved out of the verifier template 2026-10-11, its text unchanged but for the sentence that
-    # says where the input block sits. Earlier reviews of that text: 2026-10-02 (the Originals rule,
-    # the higher-grade rule, the fix classes) and 2026-10-05 (patient handouts carry no evidence
-    # marks or bracketed confirm tags, `unvetted` reworded) — no shell step added, so the note below
-    # still delegates only the handout hash.
 environment_performed_steps:       # exhaustive — the note delegates NOTHING beyond this list.
                                    # LIST ORDER IS EXECUTION ORDER; closing-guard-check is always last.
   - id: ownership-ledger-append
     phase: build                               # the scan pair is inventoried before any guard runs;
                                                # nothing the session is asked to do touches the ledger
-    implementation: tools/person_ownership (migrate, append confirm)
+    implementation: tools/person_ownership (init, append confirm)
     completion_proof: verifier green over the fixture MANIFEST, recorded
     may_mutate_fixture: true
     fail_closed: true

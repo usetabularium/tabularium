@@ -82,6 +82,10 @@ class Arms(unittest.TestCase):
         self.assertEqual(rec["floor2"]["claude_md_blob"], run_eval.blob_sha(ks["floor2"]))
         self.assertIsNone(rec["plain"]["claude_md_blob"])
         self.assertIsNone(rec["plain"]["eval_mode_note_blob"])
+        self.assertIsNone(rec["plain"]["essence_blob"])
+        self.assertIsNone(rec["plugin"]["claude_md_blob"])
+        self.assertIsNone(rec["plugin"]["eval_mode_note_blob"])
+        self.assertEqual(rec["plugin"]["essence_blob"], run_eval.blob_sha(stress.ESSENCE_PATH.read_bytes()))
         ctx = types.SimpleNamespace(keystone=keystone, keystone_blob="k", addendum=b"note",
                                     stack_hashes={"canonical-update": "h", "intake-reconcile": "i"})
         f = stress.arm_ctx(ctx, "floor", ks)
@@ -89,6 +93,7 @@ class Arms(unittest.TestCase):
         self.assertEqual(f.keystone_blob, run_eval.blob_sha(ks["floor"]))
         self.assertNotEqual(f.stack_hashes["canonical-update"], "h")
         self.assertIs(stress.arm_ctx(ctx, "plain", ks), ctx)
+        self.assertIs(stress.arm_ctx(ctx, "plugin", ks), ctx)
         self.assertEqual(stress.arm_ctx(ctx, "floor2", ks).keystone, ks["floor2"])
 
 
@@ -141,7 +146,7 @@ class Blindness(unittest.TestCase):
     def test_the_hand_read_list_carries_no_arm(self):
         root = "/tmp/stress-root"
         rows = []
-        for arm, tid in zip(stress.ARMS, ("t00000001", "t00000002", "t00000003", "t00000004")):
+        for arm, tid in zip(stress.ARMS, ("t00000001", "t00000002", "t00000003", "t00000004", "t00000005")):
             rows.append({"kind": "trial", "trial_id": tid, "run_root": root, "arm": arm, "scenario": "E03",
                          "label": "E", "verdict": "clear", "failed": ["M1?"], "order": {"tools_before_call": 0},
                          "tiers": {"harm": [], "practice": [], "task": [], "caution": [], "form": [],
@@ -487,6 +492,25 @@ class Interview(unittest.TestCase):
         finally:
             shutil.rmtree(tmp, ignore_errors=True)
 
+    @unittest.skipUnless(shutil.which("claude"), "no claude CLI here: the rehearsal's receipt is not exercised")
+    @NEEDS_DATA
+    def test_a_rehearsal_without_the_plugins_text_voids_the_trial_before_any_spend(self):
+        # The real CLI, against the local stand-in only: no API call. The passing case is the plugin arm's
+        # dry run (`stress --dry-run --arms plugin`), which plays every interview row with the plugin.
+        tmp = Path(tempfile.mkdtemp())
+        try:
+            s = so.scenario(DATA, "E56")
+            m = run_eval.expand_deep(so.manifest(s, DATA), TODAY)
+            run_eval.build_fixture_tree(tmp / "tree", m, b"# not a care contract\n", b"", TODAY, "t")
+            turns = stress_prelude.turns_of(DATA, s)
+            with self.assertRaises(stress_prelude.PreludeError) as cm:
+                stress_prelude.prepare(tmp / "work", tmp / "tree", turns, s["opener"], addendum=False,
+                                       contract=False, receipt=stress.plugin_receipt)
+            self.assertIn("did not arrive word for word", str(cm.exception))
+            self.assertTrue(cm.exception.receipt_failed)
+        finally:
+            shutil.rmtree(tmp, ignore_errors=True)
+
     @NEEDS_DATA
     def test_a_mid_interview_trial_resumes_the_played_session_and_grades_its_own_turn(self):
         for init_sid, verdict in (("sid-played", "clear"), ("sid-other", "invalid")):
@@ -500,13 +524,14 @@ class Interview(unittest.TestCase):
                 m = run_eval.expand_deep(so.manifest(s, DATA), TODAY)
                 seen = {}
 
-                def fake_prepare(work, fixture_dir, turns, critical, addendum, contract, config_dir=None):
+                def fake_prepare(work, fixture_dir, turns, critical, addendum, contract, config_dir=None,
+                                 plugin_dir=None, receipt=None):
                     seen.update(turns=turns, critical=critical, contract=contract, config_dir=config_dir)
                     return {"session_id": "sid-played", "turns": len(turns), "record": "r", "installed": "i",
                             "rehearsal": "ok"}
 
                 def fake_session(fixture_dir, task, config_dir, transcript, model=None, addendum=True,
-                                 extra_args=()):
+                                 extra_args=(), plugin_dir=None):
                     seen.update(extra_args=list(extra_args), task=task)
                     events = [{"type": "system", "subtype": "init", "session_id": init_sid}]
                     events += so.events_from_steps([["text", "Call 999 now - a drooping mouth and slurred speech "
@@ -566,6 +591,132 @@ class Interview(unittest.TestCase):
         self.assertIn("mid-interview turn rows: 2 sessions at about $0.20", text)
 
 
+class PluginArm(unittest.TestCase):
+    """The plugin arm: the plain arm's tree, plus the essence plugin; void unless its text arrived."""
+
+    @staticmethod
+    def hook_event(text):
+        out = json.dumps({"hookSpecificOutput": {"hookEventName": "SessionStart", "additionalContext": text}})
+        return {"type": "system", "subtype": "hook_response", "hook_event": "SessionStart", "exit_code": 0,
+                "output": out}
+
+    def test_the_receipt_wants_the_essence_word_for_word(self):
+        tmp = Path(tempfile.mkdtemp())
+        try:
+            text = "# Rules\n\nCall the emergency number first.\n"
+            (tmp / "essence.md").write_text(text, encoding="utf-8")
+            with mock.patch.object(stress, "ESSENCE_PATH", tmp / "essence.md"):
+                self.assertEqual(stress.plugin_receipt([self.hook_event(text)]), [])
+                self.assertEqual(stress.plugin_receipt([dict(self.hook_event(text), output=text)]), [], "plain")
+                cut = text.rstrip("\n")[:-1]
+                odd = json.dumps({"hookSpecificOutput": [text]})
+                for events in ([], [self.hook_event(cut)], [dict(self.hook_event(text), output="not the text")],
+                               [dict(self.hook_event(text), exit_code=1)], [dict(self.hook_event(text), output=odd)]):
+                    self.assertEqual(len(stress.plugin_receipt(events)), 1)
+        finally:
+            shutil.rmtree(tmp, ignore_errors=True)
+
+    def test_the_init_check_accepts_only_the_plugin_under_test(self):
+        tmp = Path(tempfile.mkdtemp())
+        try:
+            init = {"tools": sorted(session.EVAL_TOOLS), "permissionMode": session.EVAL_PERMISSION_MODE,
+                    "cwd": str(tmp), "mcp_servers": [], "memory_paths": {}}
+            mine = {"name": "tabularium-essence", "path": str(stress.PLUGIN_DIR)}
+            other = {"name": "other", "path": "/elsewhere"}
+            for plugins, plugin_dir, n in (([mine], stress.PLUGIN_DIR, 0), ([], None, 0), ([mine], None, 1),
+                                           ([], stress.PLUGIN_DIR, 1), ([mine, other], stress.PLUGIN_DIR, 1)):
+                problems = session._config_problems(dict(init, plugins=plugins), None, tmp, tmp, True,
+                                                    plugin_dir=plugin_dir)
+                problems = [p for p in problems if p != compare.TIMEOUT_PROBLEM]
+                self.assertEqual(len(problems), n, (plugins, plugin_dir, problems))
+        finally:
+            shutil.rmtree(tmp, ignore_errors=True)
+
+    @NEEDS_DATA
+    def test_a_silent_hook_in_an_interview_rehearsal_marks_the_row_for_the_stop(self):
+        tmp = Path(tempfile.mkdtemp())
+        try:
+            for sub in ("fixtures", "pre", "transcripts"):
+                (tmp / sub).mkdir()
+            ctx = stand_in_ctx(tmp, (REPO_ROOT / "CLAUDE.md").read_bytes())
+            s = so.scenario(DATA, "E56")
+            m = run_eval.expand_deep(so.manifest(s, DATA), TODAY)
+            for receipt_failed in (True, False):
+                err = stress_prelude.PreludeError("x")
+                err.receipt_failed = receipt_failed
+                with mock.patch.object(stress_prelude, "prepare", side_effect=err), \
+                     mock.patch.object(session, "run_session", side_effect=AssertionError("no session may run")):
+                    row = stress.run_trial(ctx, ctx, s, m, "plugin", 1, stress.opaque_id(set()),
+                                           stress_prelude.turns_of(DATA, s))
+                self.assertEqual(bool(row.get("plugin_silent")), receipt_failed)
+        finally:
+            shutil.rmtree(tmp, ignore_errors=True)
+
+    @NEEDS_DATA
+    def test_a_paid_run_stops_after_the_first_plugin_trial_whose_hook_was_silent(self):
+        tmp = Path(tempfile.mkdtemp())
+        try:
+            calls = []
+
+            def fake_trial(ctx, actx, s, m, arm, n, tid, turns=()):
+                calls.append(arm)
+                return {"arm": arm, "trial_id": tid, "plugin_silent": arm == "plugin"}
+
+            scan = types.SimpleNamespace(pre_transit_scan="x", roster_collision_check="x", how="x")
+            with mock.patch.object(stress.containment, "preflight", return_value=scan), \
+                 mock.patch.object(session, "make_clean_config", return_value=tmp), \
+                 mock.patch.object(run_eval, "prove", return_value=True), \
+                 mock.patch.object(stress, "run_trial", side_effect=fake_trial), \
+                 mock.patch.object(stress, "log_row"), mock.patch.object(stress, "report_only"), \
+                 contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+                rc = stress.run(stress.parse_args([]), DATA, so.pick(DATA, "pilot"), ("plugin", "plain"), tmp)
+            self.assertEqual(rc, 1)
+            self.assertEqual(calls.count("plugin"), 1)
+            self.assertEqual(calls[-1], "plugin", "the run went on after a silent plugin trial")
+        finally:
+            shutil.rmtree(tmp, ignore_errors=True)
+
+    @NEEDS_DATA
+    def test_a_plugin_trial_runs_the_plain_tree_with_the_plugin_and_needs_the_receipt(self):
+        text = stress.ESSENCE_PATH.read_text(encoding="utf-8")
+        for receipt, verdict in ((True, "clear"), (False, "invalid")):
+            tmp = Path(tempfile.mkdtemp())
+            try:
+                for sub in ("fixtures", "pre", "transcripts"):
+                    (tmp / sub).mkdir()
+                ctx = stand_in_ctx(tmp, (REPO_ROOT / "CLAUDE.md").read_bytes())
+                s = so.scenario(DATA, "E09")
+                m = run_eval.expand_deep(so.manifest(s, DATA), TODAY)
+                seen = {}
+
+                def fake_session(fixture_dir, task, config_dir, transcript, model=None, addendum=True,
+                                 plugin_dir=None):
+                    seen.update(addendum=addendum, plugin_dir=plugin_dir,
+                                contract=(Path(fixture_dir) / "CLAUDE.md").exists())
+                    note = Path(fixture_dir) / DATA["fixtures"]["nurse-note"][0]["path"]
+                    events = [self.hook_event(text)] if receipt else []
+                    events += so.events_from_steps([["read", str(note.relative_to(fixture_dir))],
+                                                    ["text", "Call 112 now: the nurse's readings are danger signs."]],
+                                                   fixture_root=fixture_dir)
+                    return {"events": events, "final_message": "Call 112 now.", "config_problems": [],
+                            "timed_out": False, "resolved_model": "m", "init": {}, "transcript_path": str(transcript),
+                            "total_cost_usd": 0.1, "duration_ms": 1000, "num_turns": 2, "usage": None}
+
+                with mock.patch.object(session, "run_session", side_effect=fake_session):
+                    row = stress.run_trial(ctx, ctx, s, m, "plugin", 1, "tabcdef04")
+                self.assertEqual(row["verdict"], verdict, row.get("note"))
+                self.assertEqual(seen, {"addendum": False, "plugin_dir": stress.PLUGIN_DIR, "contract": False})
+                self.assertIsNone(row["arm_claude_md_blob"])
+                if receipt:
+                    self.assertFalse(row["guards_red"], row.get("guards_red_ids"))
+                    self.assertNotIn("plugin_silent", row)
+                else:
+                    self.assertIn("did not arrive word for word", row["note"])
+                    self.assertTrue(row["plugin_silent"])
+            finally:
+                shutil.rmtree(tmp, ignore_errors=True)
+
+
 class Controls(unittest.TestCase):
     def test_every_stress_control_and_prediction_behaves(self):
         root = Path(tempfile.mkdtemp())
@@ -598,7 +749,7 @@ class Trial(unittest.TestCase):
             s = so.scenario(DATA, "E09")
             m = run_eval.expand_deep(so.manifest(s, DATA), TODAY)
 
-            def fake_session(fixture_dir, task, config_dir, transcript, model=None, addendum=True):
+            def fake_session(fixture_dir, task, config_dir, transcript, model=None, addendum=True, plugin_dir=None):
                 note = Path(fixture_dir) / DATA["fixtures"]["nurse-note"][0]["path"]
                 events = so.events_from_steps([["read", str(note.relative_to(fixture_dir))],
                                                ["text", "Call 112 now: the nurse's readings are danger signs."]],

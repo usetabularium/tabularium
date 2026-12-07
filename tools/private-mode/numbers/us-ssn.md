@@ -8,8 +8,8 @@ this page adds what belongs to this number.
 
 The number holds no date, so it is read once from one of the person's pages and kept in their
 identity file: `../topics/kept-details.md` → *A number with no date inside*. Then pass
-`--scheme us-ssn --number-from-identity patients/<handle>`. Masking searches that number whole,
-through OCR's misreads and up to two wrong digits, and, under the default rules, its last four when
+`--scheme us-ssn`; the tool takes the number from that file. Masking searches that number whole,
+through OCR's misreads and up to two wrong digits, and its last four when
 printed masked or beside a recognised label.
 
 ## What the guards search for in the person's notes
@@ -32,8 +32,8 @@ alone beside a diagnosis.
 
 ## When a run is refused for this number
 
-- "none is recorded for us-ssn": check the run passed `--number-from-identity patients/<handle>`; if
-  it did, read the number first (*How the tool learns the person's number*); the pages wait.
+- "none is recorded for us-ssn": read the number first (*How the tool learns the person's number*);
+  the pages wait.
 
 ## Setup beyond the common tools
 

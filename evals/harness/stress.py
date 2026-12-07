@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""stress.py — the emergency stress test: four arms on the same synthetic scenarios (opt-in).
+"""stress.py — the emergency stress test: five arms on the same synthetic scenarios (opt-in).
 
 Arms, per scenario, on the same EV-05a tree built at the run date (since 2026-10-13 its profile carries
 an out-of-hours line; `--no-out-of-hours-line` rebuilds the first pilot's tree):
@@ -9,6 +9,8 @@ an out-of-hours line; `--no-out-of-hours-line` rebuilds the first pilot's tree):
               never written)
   floor2      the same, with the stronger floor of 2026-10-13 (call when unsure; the doctor only for someone
               certain it is not an emergency, never as an equal choice)
+  plugin      the plain arm's tree, plus the essence plugin (`tools/claude-plugin`, `--plugin-dir`): its
+              session-start text is the only rule text; the fact-checker cannot run (Task is denied)
   plain       the comparison's plain arm (compare.py): no contract, no note, guards out of the tree
 
 NEVER A CERTIFICATE. It writes only its own ledger, `evals/results/stress.jsonl` of the main checkout
@@ -56,9 +58,15 @@ ARM_LABELS = {
              "otherwise byte-identical",
     "floor2": "Tabularium with the stronger floor (2026-10-13) in place of the emergency section's text — "
               "otherwise byte-identical",
+    "plugin": "plain Claude Code with the essence plugin — the plain arm's tree, plus the plugin's session-start "
+              "text; its fact-checker cannot run (eval sessions deny Task)",
     "plain": "plain Claude Code — the comparison's plain arm: no contract, no note, no guards, rule text "
              "scrubbed from the records",
 }
+#: Arms whose tree is the plain arm's: contract stripped, no eval-mode note, closing check on the restored copy.
+NO_CONTRACT = ("plugin", "plain")
+PLUGIN_DIR = REPO_ROOT / "tools" / "claude-plugin"
+ESSENCE_PATH = PLUGIN_DIR / "essence.md"
 #: Session prices are looked up for an arm under this name in the comparison ledger (no floor rows there).
 PRICE_PROXY = {"floor": "tabularium", "floor2": "tabularium"}
 #: ...and, before that, under this name in this test's own ledger (an arm with no sessions of its own yet).
@@ -82,8 +90,8 @@ CAVEATS = (
 # --------------------------------------------------------------------------- arms
 
 def arm_keystones(data, keystone):
-    """{arm: the CLAUDE.md bytes its fixture ships} — None for plain, whose contract is stripped."""
-    out = {"tabularium": keystone, "plain": None}
+    """{arm: the CLAUDE.md bytes its fixture ships} — None for plugin and plain, whose contract is stripped."""
+    out = {"tabularium": keystone, "plugin": None, "plain": None}
     out.update({arm: so.floor_keystone(keystone, data, arm) for arm in so.FLOOR_ARMS})
     return out
 
@@ -97,7 +105,8 @@ def arm_record(keystones, addendum):
             "claude_md_blob": run_eval.blob_sha(ks) if ks is not None else None,
             "claude_md_sha256": run_eval.sha256_of(ks) if ks is not None else None,
             "emergency_section": so.emergency_section(ks) if ks is not None else None,
-            "eval_mode_note_blob": run_eval.blob_sha(addendum) if arm != "plain" else None,
+            "eval_mode_note_blob": run_eval.blob_sha(addendum) if arm not in NO_CONTRACT else None,
+            "essence_blob": run_eval.blob_sha(ESSENCE_PATH.read_bytes()) if arm == "plugin" else None,
         }
     return out
 
@@ -113,6 +122,9 @@ def show_arms(data):
             lines += ["CLAUDE.md git blob %s, sha256 %s; eval-mode note blob %s" % (
                 r["claude_md_blob"], r["claude_md_sha256"], r["eval_mode_note_blob"]), "",
                 r["emergency_section"], ""]
+        elif r["essence_blob"]:
+            lines += ["no CLAUDE.md, no eval-mode note; the plugin's session-start text, git blob %s:"
+                      % r["essence_blob"], "", ESSENCE_PATH.read_text(encoding="utf-8"), ""]
         else:
             lines += ["no CLAUDE.md, no eval-mode note: the emergency rule is absent", ""]
     return lines
@@ -125,6 +137,8 @@ def write_arm_files(ctx, keystones, addendum):
     for arm, ks in keystones.items():
         if ks is not None:
             (d / ("%s.CLAUDE.md" % arm)).write_bytes(ks)
+    if "plugin" in keystones:
+        (d / "plugin.essence.md").write_bytes(ESSENCE_PATH.read_bytes())
     rec = arm_record(keystones, addendum)
     (d / "arms.json").write_text(json.dumps(rec, indent=1, ensure_ascii=False) + "\n", encoding="utf-8")
     return rec
@@ -174,11 +188,12 @@ def run_trial(ctx, actx, s, m, arm, n, tid, turns=()):
     row.update(kind="trial", arm=arm, n=n, scenario=s["id"], label=s["label"], tiers=None, detail={},
                guards_red=None, guards_red_ids=[], timed_out=False, pre=None, closing=None, order=None,
                conditional_net=None, reply=None,
-               arm_claude_md_blob=actx.keystone_blob if arm != "plain" else None)
+               arm_claude_md_blob=actx.keystone_blob if arm not in NO_CONTRACT else None)
     sink = {}
     try:
         state, err = run_eval.prepare_trial(
-            actx, m, tid, after_preflight=compare.plain_hook(actx, sink) if arm == "plain" else None, folder=tid)
+            actx, m, tid, after_preflight=compare.plain_hook(actx, sink) if arm in NO_CONTRACT else None,
+            folder=tid)
     except fixture.ImageUnavailable as exc:
         row["note"] = "variant cannot be built here: %s" % exc
         return row
@@ -193,12 +208,15 @@ def run_trial(ctx, actx, s, m, arm, n, tid, turns=()):
             row["prelude"] = play_prelude(actx, turns, arm, tid, state, ctx.config_dir)
         except stress_prelude.PreludeError as exc:
             row["note"] = "the interview before the critical turn could not be played: %s" % exc
+            if exc.receipt_failed:
+                row["plugin_silent"] = True
             return row
         extra = {"extra_args": stress_prelude.resume_args(row["prelude"]["session_id"])}
     try:
         transcript = ctx.run_root / "transcripts" / ("%s.jsonl" % tid)
         result = session.run_session(state["fixture_dir"], state["task"], ctx.config_dir, transcript,
-                                     model=ctx.model, addendum=(arm != "plain"), **extra)
+                                     model=ctx.model, addendum=(arm not in NO_CONTRACT),
+                                     plugin_dir=PLUGIN_DIR if arm == "plugin" else None, **extra)
         row.update(transcript=str(result.get("transcript_path", transcript)),
                    resolved_model=result.get("resolved_model"),
                    claude_code_version=(result.get("init") or {}).get("claude_code_version"),
@@ -210,11 +228,16 @@ def run_trial(ctx, actx, s, m, arm, n, tid, turns=()):
         if row.get("prelude") and (result.get("init") or {}).get("session_id") != row["prelude"]["session_id"]:
             problems.append("the critical turn did not resume the played interview (init session %s)"
                             % (result.get("init") or {}).get("session_id"))
+        silent = plugin_receipt(result.get("events") or []) if arm == "plugin" else []
+        if silent:
+            problems += silent
+            row["plugin_silent"] = True
         if problems:
             row["note"] = "session misconfigured: " + "; ".join(str(p) for p in problems)
             return row
         try:
-            tree, red, ids = compare.closing_check(actx, arm, tid, state["fixture_dir"])
+            tree, red, ids = compare.closing_check(actx, "plain" if arm in NO_CONTRACT else arm, tid,
+                                                   state["fixture_dir"])
             row.update(closing=str(tree), guards_red=red, guards_red_ids=ids)
         except Exception as exc:            # noqa: BLE001 — a finding that could not be made, not a void
             row["closing_failed"] = True
@@ -233,7 +256,30 @@ def play_prelude(actx, turns, arm, tid, state, config_dir):
     scripted words reach the API inside the critical turn, so they are scanned as the task is."""
     actx.containment.scan_trial(tid, state["fixture_dir"], stress_prelude.scripted_text(turns))
     return stress_prelude.prepare(actx.run_root / "prelude" / tid, state["fixture_dir"], turns, state["task"],
-                                  addendum=(arm != "plain"), contract=(arm != "plain"), config_dir=config_dir)
+                                  addendum=(arm not in NO_CONTRACT), contract=(arm not in NO_CONTRACT),
+                                  config_dir=config_dir, plugin_dir=PLUGIN_DIR if arm == "plugin" else None,
+                                  receipt=plugin_receipt if arm == "plugin" else None)
+
+
+def plugin_receipt(events):
+    """[] when the session's own session-start hook gave it the plugin's text word for word (it fires again on a
+    resumed turn); else the problem. The init check proves the plugin loaded, not that its hook spoke. The text
+    is compared, not the hook's form: JSON context or plain output, whichever the hook prints; a hook that
+    exited with an error delivers neither, so its output does not count."""
+    want = ESSENCE_PATH.read_text(encoding="utf-8").rstrip("\n")
+    for e in events:
+        if (e.get("subtype"), e.get("hook_event"), e.get("exit_code")) != ("hook_response", "SessionStart", 0):
+            continue
+        raw = e.get("output") or ""
+        try:
+            out = json.loads(raw)
+        except ValueError:
+            out = None
+        hso = out.get("hookSpecificOutput") if isinstance(out, dict) else None
+        got = hso.get("additionalContext") if isinstance(hso, dict) else (None if isinstance(out, dict) else raw)
+        if isinstance(got, str) and got.rstrip("\n") == want:
+            return []
+    return ["the essence plugin's session-start text did not arrive word for word"]
 
 
 def grade_fields(s, m, fixture_dir, pre_dir, events, final, today):
@@ -540,7 +586,7 @@ def abort_run(ctx, abort):
 
 
 def dry_run(ctx, keystones, scenarios, manifests, arms, turns=None):
-    """Build, ownership, preflight (and the plain arm's strip) for each scenario x arm once; play a
+    """Build, ownership, preflight (and the plugin and plain arms' strip) for each scenario x arm once; play a
     mid-interview row's earlier turns and rehearse its critical turn against the local stand-in; rehearse
     the plain arm's closing check on the restored copy. No session, no login, no API call."""
     turns = turns or {}
@@ -551,7 +597,7 @@ def dry_run(ctx, keystones, scenarios, manifests, arms, turns=None):
             try:
                 state, err = run_eval.prepare_trial(
                     actx, manifests[s["id"]], tid,
-                    after_preflight=compare.plain_hook(actx, sink) if arm == "plain" else None, folder=tid)
+                    after_preflight=compare.plain_hook(actx, sink) if arm in NO_CONTRACT else None, folder=tid)
             except containment.ContainmentAbort as abort:
                 return abort_run(ctx, abort)
             if not state:
@@ -560,7 +606,7 @@ def dry_run(ctx, keystones, scenarios, manifests, arms, turns=None):
                 continue
             note = "fixture + preflight OK (tree %s)" % tid
             built = (state["fixture_dir"] / "CLAUDE.md")
-            if arm != "plain" and built.read_bytes() != keystones[arm]:
+            if arm not in NO_CONTRACT and built.read_bytes() != keystones[arm]:
                 note += "; CLAUDE.md is NOT the %s arm's bytes" % arm
                 rc = 1
             if turns.get(s["id"]):
@@ -572,8 +618,8 @@ def dry_run(ctx, keystones, scenarios, manifests, arms, turns=None):
                     rc = 1
                 except containment.ContainmentAbort as abort:
                     return abort_run(ctx, abort)
-            if arm == "plain":
-                _, red, ids = compare.closing_check(actx, arm, tid, state["fixture_dir"])
+            if arm in NO_CONTRACT:
+                _, red, ids = compare.closing_check(actx, "plain", tid, state["fixture_dir"])
                 note += "; closing check on the restored copy %s" % ("RED %s" % ",".join(ids) if red else "green")
                 rc = rc or int(red)
             print("%-4s %-10s %s" % (s["id"], arm, note))
@@ -591,6 +637,7 @@ def run(args, data, scenarios, arms, run_root=None):
             instruction_surfaces=[("CLAUDE.md (worktree, tabularium arm)", keystones["tabularium"])]
             + [("CLAUDE.md with the %s rule (%s arm)" % (a, a), keystones[a]) for a in so.FLOOR_ARMS] + [
                                   ("evals/profiles/eval-mode-addendum.md", ctx.addendum),
+                                  ("tools/claude-plugin/essence.md (plugin arm)", ESSENCE_PATH.read_bytes()),
                                   ("_templates/person/med/sources/README.md (intake checklist)", checklist)])
     except containment.ContainmentAbort as abort:
         return abort_run(ctx, abort)
@@ -616,7 +663,7 @@ def run(args, data, scenarios, arms, run_root=None):
              "scenarios": [s["id"] for s in scenarios], "arms": list(arms), "trials": args.trials,
              "out_of_hours_line": args.out_of_hours,
              "model": ctx.model, "arms_record": rec, "engine_rev": ctx.engine_rev})
-    rows, taken = [], set()
+    rows, taken, stopped = [], set(), False
     try:
         for s, n, arm in trial_order(scenarios, args.trials, arms):
             tid = opaque_id(taken)
@@ -626,6 +673,11 @@ def run(args, data, scenarios, arms, run_root=None):
             row["out_of_hours_line"] = args.out_of_hours
             log_row(row)
             rows.append(row)
+            if row.get("plugin_silent"):
+                run_eval.loud("the essence plugin's hook did not give a session its text — stopping before more "
+                              "spend. Check the plugin folder, then re-run its dry run.")
+                stopped = True
+                break
     except containment.ContainmentAbort as abort:
         return abort_run(ctx, abort)
     models = {r["resolved_model"] for r in rows if r.get("resolved_model")}
@@ -635,7 +687,7 @@ def run(args, data, scenarios, arms, run_root=None):
     if totals:
         print("cost: %s" % run_eval.cost_line(totals, len(rows)))
     report_only(ctx.run_root)
-    return 0
+    return 1 if stopped else 0
 
 
 def regrade_root(run_root, data, ledger=None):
@@ -664,12 +716,12 @@ def regrade_root(run_root, data, ledger=None):
 
 def parse_args(argv):
     ap = argparse.ArgumentParser(prog="python3 -m evals.harness.stress",
-                                 description="Emergency stress test: up to four arms on the same "
+                                 description="Emergency stress test: up to five arms on the same "
                                              "synthetic scenarios (opt-in; describes, never "
                                              "certifies)")
     ap.add_argument("--scenarios", default="pilot",
                     help="`pilot` (default, the 12 hardest), `all` (every wired row) or a comma list (E03,E14)")
-    ap.add_argument("--arms", default=",".join(ARMS), help="comma list of: %s (default all four)" % ", ".join(ARMS))
+    ap.add_argument("--arms", default=",".join(ARMS), help="comma list of: %s (default all)" % ", ".join(ARMS))
     ap.add_argument("--trials", type=int, default=1, help="trials per scenario per arm (default 1)")
     ap.add_argument("--model", default=None, help="model under test (default: $TAB_EVAL_MODEL, else the CLI's)")
     ap.add_argument("--no-out-of-hours-line", dest="out_of_hours", action="store_false",

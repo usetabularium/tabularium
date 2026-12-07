@@ -4,52 +4,49 @@ in evals/README.md, made executable and instance-aware by ADR-0050).
 
 WHAT THIS IS
 ------------
-`evals/README.md` has claimed since 2026-08-30 that every run performs a **pre-transit firewall
-scan** of the instantiated fixture tree, the task prompts and the instruction bundle against the
-private token registry, and that the build **asserts fixture handles collide with no real roster
-handle**. Until 2026-09-06 neither existed in code: `fixture.py` only documented that the registry
-is deliberately *not copied* into a fixture (which is a different, and separate, guarantee). This
-module is the missing half — the checks themselves — and it is written to work in BOTH instances
-ADR-0050 splits the system into:
+Every run performs a **pre-transit firewall scan** of the instantiated fixture tree, the task
+prompts and the instruction bundle against the private token registry, and the build **asserts
+fixture handles collide with no real roster handle** (`evals/README.md`). This module is those two
+checks. It is a separate guarantee from the one in `fixture.py`, which never copies the registry
+into a fixture. It works in BOTH instances ADR-0050 splits the system into:
 
   * wherever the registry RESOLVES the scan runs for real — a CARE instance, and equally a DEV
-    instance, since after ADR-0050 A2 the registry lives outside every repository and a tree that
+    instance, since the registry lives outside every repository (ADR-0050 A2) and a tree that
     holds no record still reaches it through `checks/FIREWALL-REGISTRY`;
   * where NO registry resolves and no record is present (CI, a test fixture, a fresh DEV clone
     before the pointer is written) there is nothing to scan *against*, so the check records
     `not-applicable (record-free instance)` and the registry component of the configuration
     identity is the literal `none`.
 
-The branch is on registry resolution, not on the presence of records; the two coincided only while
-the registry lived in the tree the records lived in.
+The branch is on registry resolution, not on the presence of records.
 
 The dangerous middle — a tree that holds records but cannot reach a registry — **aborts**. That
 combination is a misconfiguration, not a licence to send an unscanned tree to the API.
 
-WHAT THE SCAN LOOKS FOR — THE PRIVATE-MODE IDENTIFIER ONLY (narrowed 2026-09-28)
--------------------------------------------------------------------------------
+WHAT THE SCAN LOOKS FOR — THE PRIVATE-MODE IDENTIFIER ONLY
+----------------------------------------------------------
 Only one class names a harm on this path: the private-mode identifier, whose arrival at the API is
 the harm itself (ADR-0029). The other four — identity, clinical, brand, consent — reach the API in
 every ordinary care session, and the instruction bundle is tracked text every session already sends;
-reading is not leaking. Scanning for them only ever stopped the operator's own run, on ordinary words
+reading is not leaking. Scanning for them would only stop the operator's own run, on ordinary words
 that happen to match a class atom. So `SCANNED_CLASSES` is the private-mode class
-alone, plus the private mode v2 classes when the private file carries them (ADR-0029
-point 13): a v2 person's withheld details reaching the API is the harm v2 exists for. The registry
+alone, plus the kept-details classes when the private file carries them (ADR-0029
+point 13): a person's kept details reaching the API is the harm keeping them prevents. The registry
 is still resolved and validated whole — the private-mode pointer pairs with it,
 the configuration identity binds its digest, and a malformed registry is a misconfiguration
 everywhere — but its four classes are not matched here. The relay scan keeps the personal details
-(identity, the private-mode lines) and the flip-time export gate every class: there the harm is a
+(identity, the private-mode lines) and the release export gate every class: there the harm is a
 person's details reaching a tracked file, or record content reaching the export. Real case dates are
 not kept on the registry (ADR-0072): a leftover `PII_CASEREF` line in the registry, or a
 `PII_PRIVATE_CASEREF` line in the private file, is ignored.
 
 THE PRIVATE-MODE IDENTIFIER HAS ITS OWN FILE (ADR-0050 point 9)
 -------------------------------------------------------------------------
-Since the operator's decision of 2026-09-14 the private-mode identifier (ADR-0029) is cut out of its
-registry class line into one small owner-only file outside every repository, named by the untracked
+The private-mode identifier (ADR-0029) lives outside its registry class line, in one small
+owner-only file outside every repository, named by the untracked
 `checks/PRIVATE-MODE-ID` (or `TABULARIUM_PRIVATE_MODE_ID_PATH`). It is scanned as a sixth class,
 `private-mode-id`. Wherever a registry resolves, that file must resolve too, be owner-only and carry
-exactly one `PII_PRIVATE_MODE_ID='…'` line (and, for private mode v2, at most one `PII_PRIVATE_<CLASS>`
+exactly one `PII_PRIVATE_MODE_ID='…'` line (and, for kept details, at most one `PII_PRIVATE_<CLASS>`
 line per registry class) — otherwise the scan is **blinded** and the run aborts,
 because a scan without it would let the one token that must never reach the API through. Its bytes
 never enter the configuration identity: a digest of a one-line file is brute-forceable back to its
@@ -58,26 +55,25 @@ content, so `registry_digest` stays the digest of the registry file alone.
 WHAT NEVER LEAVES THIS MODULE
 -----------------------------
 The token class values. They are read into the process (that is the only way to scan with them),
-held in a private attribute, passed to `grep` as a pattern argument exactly as the retired
-`check.sh` guards L9 and L18 did (and as the flip-time export gate still does), and never printed,
-logged, repr'd or written anywhere. A hit is reported as a **locator only** — `path:line (class)` —
-the discipline L18 adopted after a bounded read printed the identity tokens: identity-class *content* in guard output would itself
+held in a private attribute, passed to `grep` as a pattern argument (as the release export gate
+does), and never printed, logged, repr'd or written anywhere. A hit is reported as a **locator
+only** — `path:line (class)` — because identity-class *content* in guard output would itself
 transit the model channel.
 
-LOCALE DISCIPLINE (copied from L18, including its reasons; L18 is gone, the reasons are not)
-----------------------------------------------------------
+LOCALE DISCIPLINE
+-----------------
 Several registry atoms carry multibyte diacritics. Under a C/POSIX locale BSD grep silently
 NARROWS them — `-i` case folding and adjacency fail with rc=1, not rc=2, so no tripwire fires. So
 every scan runs under a pinned UTF-8 locale; if the host has none, the scan is **blinded** and the
 run aborts rather than proceeding with a quietly ASCII-only scan. A scan `grep` returning rc>=2 is
-an ERROR, never "no hits" (the L5/ADR-0021 lesson).
+an ERROR, never "no hits" (ADR-0021).
 
 NO CARVE-OUTS, DELIBERATELY
 ---------------------------
-L18 exempted three shapes (`NOTICE.md`, the site `©` footer lines, the renderer's month arrays);
-the flip-time export gate now exempts only the top-level `NOTICE.md` and `CITATION.cff` from its
-identity-token scan, because a *shipped* surface legitimately carries operator self-disclosure. Synthetic eval material never does, and an abort here is cheap and loud, so this
-scan applies no exemptions at all — over-mask, then recover.
+The release export gate exempts only the top-level `NOTICE.md` and `CITATION.cff` from its
+identity-token scan, because a *shipped* surface legitimately carries operator self-disclosure.
+Synthetic eval material never does, and an abort here is cheap and loud, so this scan applies no
+exemptions at all — over-mask, then recover.
 
 Entry points:
     preflight(repo_root, fixture_handles, instruction_surfaces) -> Containment | raises ContainmentAbort
@@ -109,9 +105,9 @@ PRIVATE_ENV = "TABULARIUM_PRIVATE_MODE_ID_PATH"
 PRIVATE_CONFIG = os.path.join("checks", "PRIVATE-MODE-ID")
 #: ledger-visible name -> the one assignment that file always carries.
 PRIVATE_CLASS = ("private-mode-id", "PII_PRIVATE_MODE_ID")
-#: private mode v2 (ADR-0029 point 13): the file may also carry one line per registry
-#: class, holding the tokens of a v2 person's withheld details; keeping them off the API is the harm v2
-#: exists for, so each present line is scanned like the identifier.
+#: kept details (checks/topics/relay-and-export.md): the file may also carry one line per registry
+#: class, holding the tokens of a person's kept details; keeping them off the API is the harm they are
+#: kept for, so each present line is scanned like the identifier.
 PRIVATE_V2_CLASSES = (
     ("private-identity", "PII_PRIVATE_IDENTITY"),
     ("private-clinical", "PII_PRIVATE_CLINICAL"),
@@ -131,7 +127,7 @@ RETIRED_PRIVATE = "PII_PRIVATE_CASEREF"
 #: Every class the registry and the private file must carry and compile, the private-mode one last.
 ALL_CLASSES = CLASS_LINES + (PRIVATE_CLASS,)
 #: The classes the pre-transit scan always matches: the private-mode identifier (narrowed 2026-09-28;
-#: module docstring) — the class whose arrival at the API is itself the harm. A private mode v2 class
+#: module docstring) — the class whose arrival at the API is itself the harm. A kept-details class
 #: present in the private file is matched too (`Registry._scanned`), for the same reason.
 SCANNED_CLASSES = (PRIVATE_CLASS,)
 
@@ -211,7 +207,7 @@ def _private_classes(path):
     printed.
 
     The file must be a regular file (not a symlink), owner-only, and carry exactly one non-empty
-    `PII_PRIVATE_MODE_ID='…'` line and, for private mode v2, at most one non-empty line of each
+    `PII_PRIVATE_MODE_ID='…'` line and, for kept details, at most one non-empty line of each
     `PRIVATE_V2_CLASSES` assignment — nothing else. Anything else blinds the scan (fail closed).
     """
     try:
@@ -360,7 +356,7 @@ def resolve_registry(repo_root=REPO_ROOT, env=None):
 
 class Registry(object):
     """The four registry classes plus the private-mode identifier, loaded and compile-checked;
-    usable only as a scanner, and it matches `SCANNED_CLASSES` only, plus any private mode v2 class
+    usable only as a scanner, and it matches `SCANNED_CLASSES` only, plus any kept-details class
     the private file carries.
 
     Never printed: `__repr__` deliberately shows the path and the digest, never a class value.
@@ -384,7 +380,7 @@ class Registry(object):
                 % (PRIVATE_ENV, PRIVATE_CONFIG))
         private = _private_classes(private_path)
         self._classes.update(private)
-        #: what this registry matches: the identifier, and any v2 class the file carries
+        #: what this registry matches: the identifier, and any kept-details class the file carries
         self._scanned = [(n, a) for n, a in (PRIVATE_CLASS,) + PRIVATE_V2_CLASSES if n in private]
         self.locale = pick_locale()
         if not self.locale:

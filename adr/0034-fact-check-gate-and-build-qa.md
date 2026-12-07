@@ -129,9 +129,9 @@ owns sealed units.
    medication, allergy, measured value and safety-critical categorical fact the intake checklist
    names; for those rows a text layer alone is not a loaded source. Before any original it must have
    read the profile in an earlier step and checked it for the private-mode marker: the raw-scan
-   experiment in ADR-0029 point 12, of the same date, measured that ordering narrowing raw-scan opens
-   (Sonnet 5: 4 of 6 without it, 1 of 6 with it) without closing them, and the read-guard extension
-   described there covers this path too. The ledger vocabulary and sidecar grammar are unchanged, so the
+   experiment of the same date measured that ordering narrowing raw-scan opens
+   (Sonnet 5: 4 of 6 without it, 1 of 6 with it) without closing them, and the read guard
+   (ADR-0082 point 13) covers this path too. The ledger vocabulary and sidecar grammar are unchanged, so the
    gate cannot see whether an original was opened; the ledger's source column shows it to a
    reviewer. **Private mode is excepted:** no page image is opened for a private-mode person, and
    those rows are ledgered from the text layer with an advisory note. The operator-approved redacted

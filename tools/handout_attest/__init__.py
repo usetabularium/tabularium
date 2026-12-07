@@ -8,11 +8,12 @@ lane (`med/sources/`). Flat files and `archive/` subdirs are the CLOSED legacy q
 recorded in the byte-bound `.legacy-frozen` inventory (ADR-0039 A6) are counted rather
 than red. A lane file absent from the inventory (`legacy-lane-new-file`), an inventoried file whose
 bytes changed (`legacy-bytes-changed`), a lane with files but no inventory (`legacy-freeze-missing`)
-and a names-only v1 inventory (`legacy-freeze-unversioned`) are all RED — new handouts must be
-sealed encounter units, never flat/archive files.
+and an inventory line that is not a hashed entry below the marker (`legacy-freeze-malformed`) are
+all RED — new handouts must be sealed encounter units, never flat/archive files.
 
-Stdlib only; fail-closed; category-only output (handle, relpath, hashes and detail are held
-internally but never printed — guard output can cross an API/log boundary).
+Stdlib only; fail-closed. Output is the category, plus the file's locator where the locator rule
+allows one (`person_ownership.fsverify.locator`, ADR-0029); hashes and detail are never printed —
+guard output can cross an API/log boundary.
 L15 proves METADATA/HASH consistency only — content-level audience judgment stays with the
 fact-check gate + render QA (ADR-0034/0039).
 

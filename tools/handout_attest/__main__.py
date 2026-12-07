@@ -8,11 +8,6 @@ Subcommands:
   freeze-legacy  create patients/<handle>/med/handouts/.legacy-frozen ONCE from the lane's current
                  flat/archive contents. Existing inventory is never replaced: the legacy lane is
                  closed to new writes, so a refresh would be a laundering command.
-  migrate-legacy one-way v1 (names only) -> v2 (names + SHA-256) conversion of an existing
-                 inventory (ADR-0039 A6). Admits NO path the v1 list did not already
-                 carry, and refuses a v2 inventory outright — re-hashing an already-bound
-                 inventory would re-bless mutated bytes, i.e. the laundering command this whole
-                 lane closure exists to prevent.
   next-id        print a person's next free stable handout ID(s) with correct check characters
                  (ADR-0033; handout_id.py). Read-only; prints IDs and notes, never a path.
 """
@@ -202,126 +197,6 @@ def _freeze_header(stamp):
             "# generated: %s\n" % (_verify.LEGACY_FREEZE_MARKER, stamp))
 
 
-def _cmd_migrate_legacy(a):
-    """One-way v1 (names) -> v2 (names + SHA-256). ADR-0039 A6.
-
-    Deliberately narrow, because this is the only command allowed to REPLACE an inventory:
-      * refuses anything that is not a v1 inventory (a v2 re-hash would re-bless mutated bytes —
-        the laundering command the closed lane exists to prevent);
-      * admits NO key the v1 list did not already carry — migration is not a re-freeze;
-      * a listed path that no longer exists is DROPPED, so the whitelist only ever shrinks. If such
-        a file reappears later it reds as a post-adoption write, which is the correct reading of a
-        closed lane (restore it from .snapshots/ and migrate deliberately, or seal it properly);
-      * honest scope: the baseline is the bytes AT MIGRATION TIME, not at original authoring. A
-        deliverable already mutated before today is blessed as-is — the same limit the original
-        freeze had, and the reason this lane shrinks toward sealed units rather than growing.
-    """
-    handle = a.handle
-    if not handle or handle.startswith(".") or os.path.isabs(handle) \
-       or os.path.basename(handle) != handle or os.sep in handle \
-       or (os.altsep and os.altsep in handle):
-        print("migrate-legacy: invalid patient handle shape (locator withheld)")
-        return 2
-    hroot = os.path.join(a.root, "patients", handle, "med", "handouts")
-    for p in (os.path.join(a.root, "patients"), os.path.dirname(os.path.dirname(hroot)),
-              os.path.dirname(hroot), hroot):
-        if os.path.islink(p) or not os.path.isdir(p):
-            print("migrate-legacy: requested patient handouts tree is absent (locator withheld)")
-            return 2
-    fpath = os.path.join(hroot, _verify.LEGACY_FREEZE)
-    if os.path.islink(fpath) or not os.path.isfile(fpath):
-        print("migrate-legacy: no regular inventory to migrate (locator withheld)")
-        return 2
-    frozen = _verify.read_freeze(hroot)
-    if frozen is None or frozen.errors:
-        print("migrate-legacy: inventory is unreadable or structurally untrustworthy; "
-              "restore it from .snapshots/ instead (locator withheld)")
-        return 2
-    if frozen.version != 1:
-        print("migrate-legacy: inventory is already byte-bound; re-hashing is forbidden "
-              "(it would re-bless current bytes)")
-        return 2
-    hashed = []
-    hroot_abs = os.path.abspath(hroot)
-    for key in sorted(frozen.entries):
-        # containment: a '..' or absolute key from a hand-edited inventory must not make this
-        # command hash — and thereby bless — a file outside the lane. Both sides are absolutized
-        # before comparison (a relative-vs-absolute compare would refuse every ordinary key).
-        target = os.path.normpath(os.path.join(hroot_abs, key))
-        if os.path.isabs(key) or (target != hroot_abs and not target.startswith(hroot_abs + os.sep)):
-            print("migrate-legacy: inventory carries a non-contained path; refusing (locator withheld)")
-            return 2
-        try:
-            mode = os.lstat(target).st_mode
-        except FileNotFoundError:
-            continue          # migrated away / deleted: drop it, the whitelist only shrinks
-        except OSError:
-            print("migrate-legacy: inventoried entry could not be inspected; nothing written")
-            return 2
-        if stat.S_ISLNK(mode) or not stat.S_ISREG(mode):
-            print("migrate-legacy: inventoried entry is a symlink or non-regular file; nothing written")
-            return 2
-        if _verify.unsafe_freeze_key(key):
-            # same injection class as freeze-legacy: an ambiguous key must never be rewritten into
-            # the line-oriented v2 form (red-team 2026-08-09)
-            print("migrate-legacy: inventoried path carries a line break or control character; "
-                  "refusing to rewrite an ambiguous inventory (locator withheld)")
-            return 2
-        try:
-            hashed.append((key, _verify._sha256(target)))
-        except OSError:
-            print("migrate-legacy: inventoried entry could not be hashed; nothing written")
-            return 2
-    if not set(k for k, _ in hashed) <= set(frozen.entries):
-        # belt: migration must never admit a path the v1 list did not carry
-        print("migrate-legacy: refusing to admit a path absent from the existing inventory")
-        return 2
-    stamp = datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="seconds")
-    tmp = os.path.join(hroot, ".legacy-frozen.migrating")
-    fd = None
-    committed = False
-    try:
-        if os.path.lexists(tmp):
-            os.unlink(tmp)
-        fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
-        with os.fdopen(fd, "w", encoding="utf-8") as f:
-            fd = None
-            f.write(_freeze_header(stamp))
-            f.write("# migrated from the v1 names-only inventory (ADR-0039 A6)\n")
-            for key, digest in hashed:
-                f.write("%s  %s\n" % (digest, key))
-            f.flush()
-            os.fsync(f.fileno())
-        os.replace(tmp, fpath)   # atomic: a crash leaves either the v1 or the v2 inventory, never a torn one
-        committed = True
-        dirfd = os.open(hroot, os.O_RDONLY)
-        try:
-            os.fsync(dirfd)
-        finally:
-            os.close(dirfd)
-    except OSError:
-        if fd is not None:
-            os.close(fd)
-        try:
-            os.unlink(tmp)
-        except OSError:
-            pass
-        if committed:
-            # The replace already landed, so "existing inventory retained" would be a lie — and it
-            # would steer the operator toward restoring the old inventory, the one action that
-            # re-opens the re-bless path (red-team 2026-08-09). Report the true state instead.
-            print("migrate-legacy: the migration WAS applied (the inventory on disk is the new "
-                  "byte-bound one and verifies), but its durability barrier failed — do NOT restore "
-                  "the previous inventory; re-run `verify` and treat only a power loss in this "
-                  "window as suspect")
-            return 2
-        print("migrate-legacy: migration failed closed (existing inventory retained)")
-        return 2
-    print("migrate-legacy: inventory migrated to byte-bound form "
-          "(patient locator and corpus count withheld)")
-    return 0
-
-
 class _NextIdStop(Exception):
     """next-id cannot answer; the message says why (no path, no content)."""
 
@@ -453,9 +328,6 @@ def build_parser():
     fl = sub.add_parser("freeze-legacy",
                         help="create a patient's legacy inventory once (replacement forbidden)")
     fl.add_argument("handle", help="patient folder handle under patients/")
-    ml = sub.add_parser("migrate-legacy",
-                        help="one-way v1->v2 (byte-binding) migration of an existing inventory")
-    ml.add_argument("handle", help="patient folder handle under patients/")
     ni = sub.add_parser("next-id", help="print the person's next free handout ID(s) with their "
                         "check characters (read-only, ADR-0033)")
     ni.add_argument("handle", help="patient folder handle under patients/")
@@ -469,7 +341,6 @@ def main(argv=None):
     a = build_parser().parse_args(argv)
     return {"verify": _cmd_verify,
             "freeze-legacy": _cmd_freeze_legacy,
-            "migrate-legacy": _cmd_migrate_legacy,
             "next-id": _cmd_next_id}[a.cmd](a)
 
 

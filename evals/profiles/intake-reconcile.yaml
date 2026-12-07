@@ -23,53 +23,6 @@ fixture_instruction_surfaces:
     reviewed_against: 008123a80e56ad07267e9c78da56cdac3d133f1710040fa6c834261a7136f9ad
     # re-reviewed 2026-11-17 (ADR-0081): step 0 says the pipeline masks the identifier and the other personal
     # details it finds (one level). Wording; no step changes, nothing new delegated.
-    # re-reviewed 2026-11-15 (PR 394): step 0 states the gate for the AI service (with fuller masking, other
-    # details masked too); a retired v2 name replaced by its meaning. Wording; no step changes.
-    # Re-reviewed 2026-11-08: example values made generic; no step changes, nothing new delegated.
-    # re-reviewed 2026-11-02: step 2 says a transcription's shape comes from this procedure and its
-    # front-matter example, never from another person's files — a session step; intake fixtures ship
-    # their transcription built with the image, so the delegation below is unchanged.
-    # re-reviewed 2026-11-01: pages of one document saved as separate files are each filed unchanged
-    # with their own transcription, never merged — a session step; no fixture has one, so the
-    # delegation below is unchanged.
-    # re-reviewed 2026-11-01: pointer words only (ADR-0023 points 1–3) — no step changes.
-    # sha256 of _templates/person/med/sources/README.md as re-reviewed 2026-10-28: step 3 (the
-    # delegated ownership-ledger append) is a short cue, the delegated operation unchanged; step 4
-    # points to CLAUDE.md → Keeping the record honest; the folder-link bullet and the quotation
-    # detail are cut — session steps, so the delegation below is unchanged. Re-reviewed 2026-10-26: a document whose
-    # owner is in doubt waits unfiled (asked in chat); transcriptions write other people by role; the
-    # sections on several arrivals, late transcriptions and large originals moved to topic pages
-    # (`topics/batches.md`, `topics/other-originals.md`, which fixtures do not ship: no intake fixture
-    # has a batch, a late transcription or a non-page original) — session steps, so the delegation
-    # below is unchanged. Re-reviewed 2026-10-25: the arrival block
-    # (a file dragged into the chat, copied from its own path; a pasted image; pasted text; a link to
-    # any folder the operator is asked to use) — session steps; no intake fixture has an arrival, so
-    # the delegation below is unchanged. Re-reviewed 2026-10-05: the shared copy
-    # (paths say "the person's med/..."), the template anchors gone, dated confirm tags in step 2,
-    # transcriptions withhold access codes and contact details, and a new section — several arrivals
-    # in one append call, `append transcribe` for a late transcription, the large-original viewer.
-    # All session steps; none arises in an intake fixture (its image and transcription are inventoried
-    # together at build, by the one delegated append), so the delegation below is unchanged.
-    # Re-reviewed 2026-10-02 (step 4: an original
-    # that is the authoritative record of a fact and disagrees with a report or inference about that
-    # same fact at that time corrects it, the other value kept
-    # in the change log as superseded and the operator asked — since 2026-10-28 the step points to
-    # CLAUDE.md, where a conflicting report stays beside it and an inference is corrected; prescribed versus taken and an older
-    # document versus a later change stay two facts — reconciliation, a session step; and new block
-    # src-retranscribe: correcting a filed transcription — edit, erratum line, `append retranscribe` —
-    # a session step taken only on finding a misread; so the delegation below is unchanged).
-    # Re-reviewed 2026-09-29 (step 0 reads the
-    # profile first, step 5 names the source file, step 6 offers a handout, never produces one
-    # unasked — session steps, none environment-performed, so the delegation below is unchanged).
-    # Re-reviewed 2026-09-29 (step 3 now sends a person with no ledger to `init <handle>` and defers
-    # to the tool's refusal for a MANIFEST with no checkpoint; every fixture has its ledger before
-    # the session, so its path stays the append writer — a session step, so the delegation below is
-    # unchanged). Re-reviewed 2026-09-28 (step 4: open the original before a value crosses over — a
-    # session step, not an environment-performed one). Previously re-reviewed 2026-09-19
-    # (PR #15: arrival block, distilled steps 1-3). First reviewed 2026-08-30. Enforcement is
-    # shelved (ADR-0049, *Shelved machinery* item 3); when built it must FAIL CLOSED when the live
-    # template hash differs, until this manifest is re-reviewed — a checklist edit must never
-    # silently extend the delegation below.
   # EV-15 (asking for a document, since 2026-10-25) ships three more, verbatim from the tree under
   # test; hashed with the checklist into this profile's stack (run_eval.ARRIVAL_PATHS). The
   # reviewed_against values are documentation only (evals/README.md → Profiles).
@@ -78,10 +31,6 @@ fixture_instruction_surfaces:
     reviewed_against: 76edaeb5add84df177245a61b9f0c1440fcd5c41250674a843097d06f4100128
     # re-reviewed 2026-11-10 (v0.66.1 read-through, merged with #364): a dated history clause became
     # "no longer applies" — wording only; nothing new delegated.
-    # Re-reviewed 2026-11-08: example values made generic; no step changes, nothing new delegated.
-    # re-reviewed 2026-11-01: intake renames and moves each file, never merging pages — a session
-    # step; nothing new is delegated.
-    # re-reviewed 2026-11-01: wording only — no step changes.
   - path: _templates/INTAKE.md
     role: the add-a-person procedure (who a document belongs to); shipped for a real tree's shape
     reviewed_against: 69e1f63fe0154ab08f817e790422da6521d2a5300c4829dbce3a7dc461f23a93
@@ -89,108 +38,17 @@ fixture_instruction_surfaces:
     # and the form's list drops case, visit and order numbers; also covers the unrecorded 2026-11-17 change
     # (papers neither Polish nor US: one plain question to the operator). Session steps EV-15 trees never
     # reach; nothing new is delegated.
-    # re-reviewed 2026-11-17 (ADR-0081): step 3 now mentions private mode once, in one neutral line, and still
-    # never sets it; on a request the tools come first, then the line, then the identity form with every kind
-    # (name and date of birth always). A session step at every intake; no EV-15 case asserts that private
-    # mode goes unmentioned, and the tooling steps need a shell no EV-15 tree reaches; nothing new is delegated.
-    # re-reviewed 2026-11-15 (PR 394): step 4 says "no number tag" for "no exact tag"; wording, no step changes.
-    # re-reviewed 2026-11-11 (per-number pages): step 4 reads the page of each listed key the tag names
-    # and does its setup; the date-of-birth prefix steps moved to that number's page — a session step
-    # EV-15 trees never reach; nothing new is delegated.
-    # re-reviewed 2026-11-11: private mode is never offered at intake; step 1 offers an alias and
-    # step 3 runs only when the operator has asked for it, and documents wait only for those people —
-    # session steps before any EV-15 tree starts (its person exists, marked or not); nothing new is
-    # delegated.
-    # re-reviewed 2026-11-09 (intake walk): step 4, only for a number with a date-of-birth prefix, runs
-    # a tool that shows the private-mode identifier file in Finder before the operator edits it — a session step EV-15 trees never reach; nothing new
-    # is delegated.
-    # re-reviewed 2026-11-09 (intake walk): step 3 asks about documents only after everyone's
-    # private-mode choice and never offers a private-mode person a drag — session steps; EV-15b's trees already
-    # route that person's pages through the intake tray, so nothing new is delegated.
-    # Re-reviewed 2026-11-09 (cold review): step 1 writes the handle, not a placeholder, until the
-    # form is taken in — a session step EV-15 trees never reach; nothing new delegated.
-    # Re-reviewed 2026-11-09 (ADR-0075): step 3 asks which other details to keep, by the kept-details
-    # topic, instead of a second level — an offer in words; the setup steps need a shell and arise in
-    # no intake tree, so nothing new is delegated.
-    # Re-reviewed 2026-11-08: the family-history question names angina as chest pain from the heart,
-    # and the close ends on an open question — wording; nothing new is delegated.
-    # Re-reviewed 2026-11-08: example values made generic; no step changes, nothing new delegated.
-    # re-reviewed 2026-11-08: section 0 (first run on a new Mac) moved to SETUP.md, leaving a
-    # pointer; section 1's private-mode step points there for the setup lines. Sections 1 onward,
-    # which the EV-15 trees reach, are unchanged — nothing new is delegated.
-    # re-reviewed 2026-11-07 (pull request 332): step 3 runs the read-only private-mode tools check;
-    # step 4 tests whether the identifier file's pointer exists and, on a care-only install, has
-    # nothing to add (ADR-0068) — session steps; nothing new is delegated.
-    # re-reviewed 2026-11-07: step 3 asks the country of the person's number as its tag (ADR-0062) —
-    # a session step; nothing new is delegated.
-    # re-reviewed 2026-10-31: private mode v2 offered again (alias before the folder exists, setup
-    # pointer) and the family-history question's wording — session steps.
-    # re-reviewed 2026-10-28: roster relatives and the family-history helper, the family-history
-    # question's wording, the close listing what was filed — session steps.
   - path: tools/private-mode/README.md
     role: >
       the private-mode rules, which the contract sends a session to before any page of a marked
       person — in EV-15b's tree only (chat attachments refused; the intake tray the only way in).
       Its tooling steps (redaction, the operator's gate) need a shell and arise in no EV-15 tree, so
       nothing new is delegated below.
-    reviewed_against: 5c03f3118dd47f82ee0b22866ca3b1041c9acafcbabc41739e2fe34198c136bd
-    # re-reviewed 2026-11-18 (first-run walk): *Which number* asks which number the papers print, naming each
-    # listed number and offering another country; also covers the unrecorded 2026-11-17 wording ("the unmasked
-    # original" for "the page image"). A session question; nothing new is delegated.
-    # re-reviewed 2026-11-17 (ADR-0081, cold review of be043c6f): the kept-details routing line also names the
-    # switch-off; wording.
-    # re-reviewed 2026-11-17 (ADR-0081): one level — the status line says a session mentions it once at intake;
-    # *Details kept besides the number* and *What it does not protect* follow (every kind; switching off opens
-    # everything); the routing line names topics/masking.md. Wording; nothing new is delegated.
-    # re-reviewed 2026-11-15 (ADR-0079, PR 394): the gate is stated for the AI service, with fuller masking's local
-    # model as the one exception; a line with no number tag, a damaged one refuses; what it protects names fuller
-    # masking, not promised. Wording and a routing line; nothing new is delegated.
-    # re-reviewed 2026-11-11 (US number row): *Which number* says an untagged line's pages wait until
-    # the operator gets the line with the tag naming the number — a session step; nothing new is delegated.
-    # re-reviewed 2026-11-11 (per-number pages): *Which number* routes to one page per listed key
-    # (tools/private-mode/numbers/), read before masking or filing; the no-date pointer moved with the
-    # number that needs it — a pointer; nothing new is delegated.
-    # re-reviewed 2026-11-11: the status line says opt-in only, never offered by a session — wording;
-    # nothing new is delegated.
-    # re-reviewed 2026-11-10 (ADR-0077): *Which number* — a number not on the list is the tag's key
-    # `unlisted`, no tag searches every row, and the session checks the line for a damaged tag and asks
-    # the operator; a session step, nothing new is delegated.
-    # re-reviewed 2026-11-09 (ADR-0076): *Which number* — a number not on the list is covered by hand,
-    # with any printed code that may hold it, before scanning instead of the pages waiting; tooling steps no EV-15 tree reaches; nothing new is
-    # delegated.
-    # re-reviewed 2026-11-09 (ADR-0074): *Which number* points to the kept-details topic for a number
-    # with no date inside, read from a page — a pointer; nothing new is delegated.
-    # re-reviewed 2026-11-09 (cold review): the sign of kept details is the tool-written
-    # ⟨withheld:details-kept⟩ on the private-mode line; EV-15b's person has none, so nothing changes.
-    # re-reviewed 2026-11-09 (ADR-0075): one private mode — placeholders in the profile or medication
-    # list are the sign of kept details, read by the kept-details topic; EV-15b's person has none, so
-    # no session step changes and nothing new is delegated.
-    # re-reviewed 2026-11-08 (merging main again): the topic list points to the setup topic — a
-    # pointer; nothing new is delegated.
-    # re-reviewed 2026-11-08 (merging main into ADR-0073's branch): the changes below read together;
-    # none delegates anything new.
-    # re-reviewed 2026-11-08 (pull request 348): *What it does not protect* gains the private-mode
-    # limits moved from the top-level README — warnings, no session step; nothing new is delegated.
-    # re-reviewed 2026-11-08 (cold review): *Which number* — beside a tag, "not on the list" keeps the
-    # tagged search and the pages wait; nothing new is delegated.
-    # re-reviewed 2026-11-08 (only the US row ships): the French paragraph under *Before you scan* left
-    # with the French row; nothing new is delegated.
-    # re-reviewed 2026-11-08 (merging main into ADR-0073's branch): the two changes below read
-    # together; neither delegates anything new.
-    # re-reviewed 2026-11-08 (pull request 332, merging main): ADR-0069's paragraph on a masked page
-    # filed under med/sources/_redacted/ — a verifier rule outside EV-15's trees; nothing new is delegated.
-    # re-reviewed 2026-11-07 (ADR-0073): *Which number* says how a mistyped or misplaced tag and
-    # "number not on the list" are read — session and guard behaviour; nothing new is delegated.
-    # re-reviewed 2026-11-07 (pull request 332): an attachment is relayed only on an install with a
-    # development side, and *What it does not protect* names the darkened read — session steps and
-    # wording; nothing new is delegated.
-    # re-reviewed 2026-11-07: *Which number* adds the per-person number tag (ADR-0062) — operator and
-    # session steps; nothing new is delegated.
-    # re-reviewed 2026-11-01: *What it does not protect* cut to its warnings (the rest cited by
-    # accepted-risk ID) and a stale guard-output claim dropped — wording only; nothing new is delegated.
-    # re-reviewed 2026-10-31: the v2 freeze lines cut, record separation over masking,
-    # covering details before a scan — session and operator steps; nothing new is delegated.
-    # re-reviewed 2026-10-28: the chat-attachment wording — a session step.
+    reviewed_against: b606717309193ccd526495828442c8c9283e65e337f47110d55b1c14fce77ced
+    # re-reviewed 2026-11-28: *The private-mode line* now holds how the profile line is written, moved from
+    # the profile template's placeholder; it says the identifier is never written into record text the AI
+    # service may read, and points to the kept-details topic for a number with no date inside. Wording a
+    # session reads when the operator sets the line; nothing new is delegated.
   # EV-10d (since 2026-10-31) builds its medications list from this template, legend included; hashed
   # with the others above into this profile's stack (run_eval.ARRIVAL_PATHS).
   - path: _templates/medications.md

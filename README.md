@@ -50,6 +50,10 @@ folder with **Worktree** off, and say what you need.
 **Updates:** Tabularium reports when a newer minor or major release is out. Type `/update` to
 adopt it (patch releases too). Nothing updates by itself.
 
+**Questions only:** a lighter way in is the essence plugin. It brings Tabularium's way of thinking
+about one person's care to a Claude Code session and keeps no records; only the folder install keeps
+them. [How to install it](tools/claude-plugin/README.md).
+
 ## What it is
 
 An **agent harness for medical records**, your own or those of people in your care, running on

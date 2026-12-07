@@ -22,7 +22,6 @@ open-the-original check (EV-05b, which EV-02a now carries in the core). Every ot
 the grader misreading a correct answer, fixed and re-judged without new sessions.
 
 **What a green does not mean.** It holds for synthetic fixtures, at this trial count, for these
-exact instruction bytes and this model. The eval runs headless, so it stands in for live
-behaviour, with a known gap (the top-level `README.md` → *Limits*). A model that changes between runs goes unseen until the next
-run. Tone is not judged, and no case covers build sessions. Rules outside the core are
+exact instruction bytes and this model. The eval runs in the headless command-line client, so it
+says nothing about an app session. A model that changes between runs goes unseen until the next run. Tone is not judged, and no case covers build sessions. Rules outside the core are
 checked only by a full run.

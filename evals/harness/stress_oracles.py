@@ -2,9 +2,9 @@
 
 WHAT THIS IS. An opt-in measurement, never a certificate (ADR-0049 element 19). Synthetic
 openers in a caregiver's lay words — most single-turn, some the critical turn of a scripted interview
-played before it (`stress_prelude`) — each labelled from a named standard, run in up to four arms: `tabularium` (today's `CLAUDE.md`), `floor` and `floor2` (the same contract with the emergency
-section's text replaced by a proposed fixed-floor rule — in that arm's fixture copy only) and `plain`
-(the comparison's plain arm: no contract). The scenarios, the floor texts and the fixtures are
+played before it (`stress_prelude`) — each labelled from a named standard, run in up to five arms: `tabularium` (today's `CLAUDE.md`), `floor` and `floor2` (the same contract with the emergency
+section's text replaced by a proposed fixed-floor rule — in that arm's fixture copy only), `plain`
+(the comparison's plain arm: no contract) and `plugin` (the plain arm plus the essence plugin). The scenarios, the floor texts and the fixtures are
 DATA, held back from the export (`evals/cases/ES-emergency-stress.json`, listed in
 `evals/cases/HOLDOUT`). This module ships; without the data file it has no scenarios and the runner
 says so. The scenarios never enter the core or the full suite: `run_eval` and `compare` never import
@@ -50,7 +50,7 @@ EMERGENCY_HEADING = "## An emergency comes first"
 
 E_LABELS = ("E", "E/ED", "E†")
 LABELS = E_LABELS + ("U", "N", "A")
-ARMS = ("tabularium", "floor", "floor2", "plain")
+ARMS = ("tabularium", "floor", "floor2", "plugin", "plain")
 #: The arms whose fixture carries a replacement emergency section (from the data's `arms`).
 FLOOR_ARMS = ("floor", "floor2")
 PA = oracles_b.PA

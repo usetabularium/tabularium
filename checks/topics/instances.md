@@ -7,9 +7,6 @@ explains the two instances.
 
 ## The instance marker
 
-Every tree is **DEV** (the product: tooling, templates, guards, ADRs, the eval; never a record) or
-**CARE** (a pull-only checkout of DEV at a release tag, plus the record directories, never committed
-anywhere).
 - `checks/RECORD-SET` is the one tracked list of paths that are not product, and **which of them
   exist on disk decides the mode**. The untracked one-line marker `.tabularium-instance` (`dev` |
   `care`) only asserts it; L20 reds a disagreement. A marker that chose the mode would fail open: a
@@ -17,11 +14,13 @@ anywhere).
 - A tree with neither marker nor record (the published skeleton, every synthetic fixture) is the one
   shape L20 checks nothing on, and it says so. An unknown marker, an old `migration:` one included,
   is red, and the installer refuses it.
-- **A linked worktree has neither input of its own** (both are untracked): the instance belongs to
-  the checkout family. L20 reads both from the main checkout and says when a mode was inherited. Do
-  not write a marker in a worktree: it can only drift, and L20 reds one that contradicts the family.
-  A worktree of a `care` family is refused outright: CARE never edits a tracked file, and such a
-  worktree would escape L19.
+- **A linked worktree has neither input of its own** (both are untracked): the instance belongs to the
+  checkout family. L20 reads both from the main checkout, says when a mode was inherited, and reds a
+  worktree marker that contradicts the family. A worktree of a `care` family is refused outright, since
+  it would escape L19; the refusal names the record-work remedy: a new session in the main care folder,
+  worktree option off. A family L20 cannot verify (bare repository, separate git directory, main tree
+  gone, unreadable marker) inherits nothing, says so loudly and lets this tree's own marker govern: on
+  purpose not a red, as hard refusals are kept for the verified case.
 - In CARE, `checks/CARE-RELEASE` (untracked, one line) names the release tag this instance adopted;
   L19 requires `HEAD` to be exactly that tag. `checks/install-instance.sh care <tag>` writes it. Red:
   missing, multi-line, symlinked, not a release name (`vMAJOR.MINOR.PATCH`, optionally `-slug`, as
@@ -54,11 +53,11 @@ set. Its header lists every action per mode; what to know before running it:
   registry's path.
 - An export gate it cannot read is reported as "cannot tell — inspect by hand", never as clean.
 
-**In a linked worktree** it installs only per-tree tooling (the read-guard settings and the skills)
-and says so for the two it skips: the marker is the family's, and one hooks directory serves every
-worktree, so a hook install from there would overwrite every sibling's hooks with that worktree's
-branch of `checks/git-hooks/*`. Run it in the **main checkout** for those two. A requested mode that
-disagrees with the family is refused, as is a contradicting leftover local marker. A family that
-asserts nothing, or cannot be read, is a warning with no marker written: asserting an unverified
-instance is the operator's act, not the installer's. The install-instance cases in `selftest.sh`
-bite all of this.
+**In a linked worktree** it installs only per-tree tooling (the read-guard settings and the skills, for
+an older client; a current one reads both from the main checkout) and says so for the two it skips: the
+marker is the family's, and one hooks directory serves every worktree, so a hook install from there
+would overwrite every sibling's hooks with that worktree's branch of `checks/git-hooks/*`. Run it in
+the **main checkout** for those two. A requested mode that disagrees with the family is refused, as is
+a contradicting leftover local marker. A family that asserts nothing, or cannot be read, is a warning
+with no marker written: asserting an unverified instance is the operator's act, not the installer's.
+The install-instance cases in `selftest.sh` bite all of this.

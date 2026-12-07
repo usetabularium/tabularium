@@ -8,4 +8,4 @@
 # __init__.py at all (PEP-420 namespace package) — the published skeleton, which ships this
 # directory but not tools/__init__.py, therefore also passes. The marker is kept because a
 # regular package behaves more predictably across discovery tooling than a namespace package,
-# and to carry this note. See topics/pipeline.md → Self-test and ADR-0029 point 8.
+# and to carry this note. See topics/pipeline.md → Self-test.

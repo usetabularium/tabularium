@@ -44,7 +44,7 @@ reference-library/blacklist.txt
 # Since 2026-09-06 this directory exists only in the CARE instance (frozen at 036); the pattern stays
 # here as the DENY mirror, so a stray copy in DEV could never be committed.
 # NB (2026-09-06, ADR-0050): `checks/publish-skeleton.sh` was ignored here while it carried the PII
-# token registry. Since the A2 move it carries no token, and as the flip-time export gate it is
+# token registry. Since the A2 move it carries no token, and as the release export gate it is
 # tracked product — so it is neither gitignored nor a RECORD-SET entry any more.
 /cc-prompts/
 # Off-machine backup destination (ADR-0045). One line: the absolute path of the cloud-synced folder.

@@ -101,7 +101,7 @@ for f in reference-library/*.md reference-library/*.txt _shared/med/*.md; do [ -
 for p in patients/*/; do
   [ -f "${p}profile.md" ] && FILES+=("${p}profile.md")
   [ -f "${p}medications.md" ] && FILES+=("${p}medications.md")
-  # The identity file of a person with kept details (ADR-0029 point 13) is banked beside the
+  # The identity file of a person with kept details (tools/private-mode/topics/kept-details.md) is banked beside the
   # profile, under the same name, so the read guard's by-name rule covers the copy too.
   [ -f "${p}.never-api-identity.json" ] && [ ! -L "${p}.never-api-identity.json" ] \
     && FILES+=("${p}.never-api-identity.json")

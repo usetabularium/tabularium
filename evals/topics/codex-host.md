@@ -14,11 +14,14 @@ The former keeps the same keystone bytes; the latter holds the existing eval-mod
 ownership steps and guard checks use the existing builder.
 
 **`… run_eval --host codex` refuses before any live session.** `workspace-write` does not prove that
-reads stay inside the trial, and a separate HOME only isolates configuration. The local OS sandbox
-sanity test was denied; no outside-canary probe or Codex trial ran. There is no containment override.
+reads stay inside the trial, and a separate HOME only isolates configuration. No outside-canary
+probe on the launch route and no Codex trial has run. There is no containment override.
 An enclosing read boundary and an actual denied-read/write probe must be implemented before this
-host can run; [ADR-0057 points 4–5](../../adr/0057-portable-core-and-host-adapters.md#decision)
-record the evidence and remaining work. API-key environment variables also refuse by default;
+host can run; [ADR-0057 point 5](../../adr/0057-portable-core-and-host-adapters.md#decision)
+states the rule, and this page holds the findings and the remaining work. A scratch test on macOS
+26.7.3 showed a deny-by-default Seatbelt profile blocking a read and a write beside its one allowed
+folder; a second sandbox did not start under that profile, so whether Codex's own tool sandbox runs
+inside such a boundary is untested. API-key environment variables also refuse by default;
 `--allow-api-key` bypasses only that credential check, never containment. No login material is read
 or copied while the host is disabled.
 
@@ -30,7 +33,13 @@ Offline tests: `python3 -m unittest evals.harness.test_codex evals.harness.test_
 They also run in CI and need no Codex installation or login.
 
 Read confinement is only one enablement requirement. The runner still needs Codex configuration,
-launch, probes, trace grading and runtime/ledger dispatch. The experiment must also resolve two
+launch, probes (image delivery and denied tool network among them), trace grading and
+runtime/ledger dispatch: its own launcher and grader, unverifiable assertions kept in summaries and
+the ledger, and the actual model, effort and runtime recorded. The event parser must be calibrated
+on a captured, safely isolated session; its tests use handwritten events only. Enabling also needs
+a decision record that sets aside the file-tools-only launch of
+[ADR-0049 point 5](../../adr/0049-behavioral-compatibility-eval.md#decision) for synthetic trials on
+this host. The experiment must also resolve two
 host assumptions explicitly: `CLAUDE.md` permits record edits only in Claude Code, and the shared
 eval note promises file tools without a shell, while the proposed Codex launch exposes command
 execution. The operator has approved a synthetic-only host exception; its hashed host note and

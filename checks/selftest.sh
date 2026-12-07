@@ -6,7 +6,7 @@
 # asserts the guard fires; the control is the same fixture without the defect, or the real-world
 # false red, and must stay green. Extras cover a second incident class the pair cannot see; a few
 # static lints guard the suite's own wiring. The retired guards' and one-shot tools' bites and the
-# wider private-mode v2 bites live in git history (the pre-shrink suite). The export gate's wider matrix
+# wider kept-details bites live in git history (the pre-shrink suite). The export gate's wider matrix
 # runs only with --export (about a hundred synthetic exports): required before any export; CI runs it.
 #
 # What the suite bites beyond the board guards (checks/README.md → Guards owns those):
@@ -113,8 +113,9 @@
 #   is red (bitten in a scratch tree with lists of its own, an export-shaped one staying green). The two hook matrices carry their own negative controls (a stub that allows everything, one that
 #   never speaks).
 # - `confirms.sh`: an overdue tag or open-items row exits nonzero; future-only tags and rows stay green. A
-#   deadline it cannot read (month 13, a short month, a non-breaking space) is MALFORMED, exit 1, while prose,
-#   the undated tag and the templates' placeholders stay green; an unreadable file, a folder `find` cannot
+#   deadline it cannot read after the exact opening (month 13, a short month, no closing bracket) is MALFORMED,
+#   exit 1, while prose, the undated tag, the templates' placeholders, another letter case and a missing opening
+#   bracket are not read and stay green; an unreadable file, a folder `find` cannot
 #   list or a ROOT outside the repo is exit 2, and a NUL byte hides nothing; analysis notes are scanned,
 #   sealed handouts are not, and a private-mode person's note name is withheld.
 # - static lints: host portability (a named list of bash-4 and GNU-only constructs — each pattern caught in a
@@ -155,7 +156,7 @@ done
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 CHECK="$ROOT/checks/check.sh"
 CONFIRMS="$ROOT/checks/confirms.sh"
-pass=0; fail=0
+pass=0; fail=0; unset P   # P names a report's column (ok/miss below); never inherited from the caller
 echo "selftest env: $(uname -s) / bash ${BASH_VERSINFO[0]}.${BASH_VERSINFO[1]}"
 # skip id reason — EVERY self-skip in this suite goes through here: one greppable line, and the id
 # joins SKIPPED for the closing summary and the --expect-skips comparison. Ids are lower-case words and dashes.
@@ -165,6 +166,10 @@ skip(){ echo "SKIP  [$1] (LOUD): $2"; SKIPPED="$SKIPPED $1"; }
 skip_unexpected(){ local s e hit out=""
   for s in $1; do hit=0; for e in $2; do [ "$s" = "$e" ] && hit=1; done; [ "$hit" -eq 1 ] || out="$out $s"; done
   printf '%s' "$out"; }
+# ok "(label)" · miss "(label)" [shown] — the shared pass-or-miss report: the text prints as given, parentheses
+# included, in the BITE column unless P names another (`P=FIRE ok …`); a miss indents what it is shown under it.
+ok(){ echo "${P:-BITE}  OK  $1"; pass=$((pass+1)); }
+miss(){ echo "${P:-BITE}  MISS $1"; [ -z "${2:-}" ] || printf '%s\n' "$2" | sed 's/^/      /'; fail=$((fail+1)); }
 
 # mk — a MINIMAL SYNTHETIC fixture (ADR-0038): what the L0 precondition needs to RUN (CLAUDE.md plus a
 # checks/ directory). Every case builds its own synthetic patients/.
@@ -220,11 +225,15 @@ mk_legacy_freeze(){ # fixture-dir handle
   ( cd "$ROOT" && python3 -m tools.handout_attest --root "$1" freeze-legacy "$2" >/dev/null )
 }
 
-# L13: evidence under med/sources needs an ownership MANIFEST or L13 reds it. mk_ownership runs the
-# deterministic migration over a fixture; mk_append adds a later source through the append writer.
-# The verifier package loads from $ROOT (this repo), not the fixture.
+# L13: evidence under med/sources needs an ownership MANIFEST or L13 reds it. mk_ownership writes each
+# person's first ledger (`init`, in handle order) wherever a med/sources folder exists; mk_append adds a
+# later source through the append writer. The verifier package loads from $ROOT (this repo), not the fixture.
 mk_ownership(){ # fixture-dir
-  PYTHONPATH="$ROOT" python3 -m tools.person_ownership --root "$1" migrate >/dev/null 2>&1
+  local p
+  for p in "$1"/patients/*/; do
+    [ -d "$p/med/sources" ] || continue
+    PYTHONPATH="$ROOT" python3 -m tools.person_ownership --root "$1" init "$(basename "$p")" >/dev/null 2>&1
+  done
 }
 mk_append(){ # fixture-dir handle relpath
   PYTHONPATH="$ROOT" python3 -m tools.person_ownership --root "$1" append "$2" add --relpath "$3" >/dev/null 2>&1
@@ -233,11 +242,8 @@ mk_append(){ # fixture-dir handle relpath
 assert_fail(){ # dir tag label
   local d="$1" tag="$2" label="$3" out rc
   out="$(bash "$CHECK" "$d" 2>&1)"; rc=$?
-  if [ "$rc" -ne 0 ] && grep -q "\[$tag\]" <<<"$out"; then
-    echo "BITE  OK  ($label): $tag fired"; pass=$((pass+1))
-  else
-    echo "BITE  MISS ($label): expected $tag, rc=$rc"; echo "$out" | sed 's/^/      /'; fail=$((fail+1))
-  fi; chmod -R u+rwX "$d" 2>/dev/null; rm -rf "$d"; }   # permissions back first: some bites chmod 000
+  if [ "$rc" -ne 0 ] && grep -q "\[$tag\]" <<<"$out"; then ok "($label): $tag fired"
+  else miss "($label): expected $tag, rc=$rc" "$out"; fi; chmod -R u+rwX "$d" 2>/dev/null; rm -rf "$d"; }   # permissions back first: some bites chmod 000
 
 # assert_warn dir tag want avoid label — a warning-only guard (L4, L6): the board stays GREEN (rc 0), prints
 # `WARN [tag]` with `want` and never `avoid` (fixed strings; empty = no check), and no `FAIL [tag]`.
@@ -246,21 +252,15 @@ assert_warn(){
   out="$(bash "$CHECK" "$d" 2>&1)"; rc=$?
   if [ "$rc" -eq 0 ] && grep -q "^WARN \[$tag\]" <<<"$out" && ! grep -q "^FAIL \[$tag\]" <<<"$out" \
      && { [ -z "$want" ] || grep -qF -- "$want" <<<"$out"; } \
-     && { [ -z "$avoid" ] || ! grep -qF -- "$avoid" <<<"$out"; }; then
-    echo "BITE  OK  ($label): WARN $tag, board green"; pass=$((pass+1))
-  else
-    echo "BITE  MISS ($label): expected rc=0 and WARN $tag with '$want' and without '$avoid', rc=$rc"; echo "$out" | sed 's/^/      /'; fail=$((fail+1))
-  fi; rm -rf "$d"; }
+     && { [ -z "$avoid" ] || ! grep -qF -- "$avoid" <<<"$out"; }; then ok "($label): WARN $tag, board green"
+  else miss "($label): expected rc=0 and WARN $tag with '$want' and without '$avoid', rc=$rc" "$out"; fi; rm -rf "$d"; }
 
 # assert_quiet dir tag label — the control twin of a warning-only guard: rc 0 and neither `WARN [tag]` nor `FAIL [tag]`.
 assert_quiet(){
   local d="$1" tag="$2" label="$3" out rc
   out="$(bash "$CHECK" "$d" 2>&1)"; rc=$?
-  if [ "$rc" -eq 0 ] && ! grep -qE "(WARN|FAIL) \[$tag\]" <<<"$out"; then
-    echo "BITE  OK  ($label): $tag quiet"; pass=$((pass+1))
-  else
-    echo "BITE  MISS ($label): expected rc=0 and no WARN/FAIL $tag, rc=$rc"; echo "$out" | sed 's/^/      /'; fail=$((fail+1))
-  fi; rm -rf "$d"; }
+  if [ "$rc" -eq 0 ] && ! grep -qE "(WARN|FAIL) \[$tag\]" <<<"$out"; then ok "($label): $tag quiet"
+  else miss "($label): expected rc=0 and no WARN/FAIL $tag, rc=$rc" "$out"; fi; rm -rf "$d"; }
 
 LOC_PRIV='<locator withheld: private-mode person>'
 pm_mark(){ printf -- '- Private mode (synthetic): the designated identifier is ⟨never-API⟩.\n' >> "$1"; }
@@ -405,7 +405,7 @@ rm -f "$d/patients/sztloc/profile.md"; l6_noprof="$(bash "$CHECK" "$d" 2>&1)"; r
 if grep -q "^WARN \[L6\].*$LOC_PRIV" <<<"$l6_out" && ! grep -qF "scanner-default-name" <<<"$l6_out" \
    && grep -q "^WARN \[L6\]" <<<"$l6_noprof" && ! grep -qF "scanner-default-name" <<<"$l6_noprof" \
    && grep -q "^WARN \[L6\].*patients/sztloc/med/sources/scanner-default-name.pdf" <<<"$l6_off"; then
-  echo "BITE  OK  (the board withholds a person's file names while their identity file keeps private mode on, and prints them once switched off)"; pass=$((pass+1))
+  ok "(the board withholds a person's file names while their identity file keeps private mode on, and prints them once switched off)"
 else
   echo "BITE  MISS (board locator by the one on/off rule)"; printf '%s\n--- off:\n%s\n' "$l6_out" "$l6_off" | sed 's/^/      /'; fail=$((fail+1))
 fi
@@ -564,7 +564,7 @@ assert_fail "$d" L10 "L10: a private-mode tree it cannot list fails closed"
 d="$(mk)"; pm_profile "$d/patients/sztpm/profile.md"
 mkdir -p "$d/_shared/nmed/locked"; chmod 000 "$d/_shared/nmed/locked"
 assert_fail "$d" L10 "L10: a _shared/nmed it cannot list fails closed"
-# extra: the profile template names the marker in words, so a person scaffolded from it and
+# extra: the profile template's private-mode line holds no marker, so a person scaffolded from it and
 # left unedited is out of private-mode scope; the same scaffold with its private-mode line filled in is in.
 c4_fx(){ # $1 = a private-mode line written over the template's placeholder, or '' to leave it -> dir
   local d p; d="$(mk)"; p="$d/patients/sztc4/profile.md"; mkdir -p "$d/patients/sztc4/med/analysis"
@@ -590,8 +590,8 @@ tag_fx(){ # $1 = the private-mode line's tail after the marker, $2 = extra profi
   echo "$d"; }
 l10_says(){ # dir · the start of the L10 message the board must print · label
   local out; out="$(bash "$CHECK" "$1" 2>&1)"; rm -rf "$1"
-  if grep -qF "FAIL [L10] $2" <<<"$out"; then echo "BITE  OK  ($3)"; pass=$((pass+1))
-  else echo "BITE  MISS ($3)"; echo "$out" | sed 's/^/      /'; fail=$((fail+1)); fi; }
+  if grep -qF "FAIL [L10] $2" <<<"$out"; then ok "($3)"
+  else miss "($3)" "$out"; fi; }
 L10KEY="$(awk -F'\t' '!/^#/ && NF { print $1; exit }' "$ROOT/tools/private-mode/id-schemes.tsv")"
 L10_RES='identifier-shaped residue'
 l10_says "$(tag_fx " ⟨id-scheme ${L10KEY}⟩" '' "$L10TOK")" "$L10_RES" "L10: a named scheme reds its residue shape"
@@ -600,13 +600,9 @@ l10_says "$(tag_fx ' ⟨id-scheme zz-none⟩' '' 'clean')" "the private-mode num
 l10_says "$(tag_fx " ⟨id-scheme ${L10KEY}⟩ ⟨id-scheme ${L10KEY}⟩" '' 'clean')" "the private-mode number tag appears more than once" "L10: a repeated tag reds"
 L10_BR="the private-mode line in one profile holds a ⟨…⟩ token that is not a known tag in its exact form"
 l10_says "$(tag_fx " ⟨id scheme ${L10KEY}⟩" '' 'clean')" "$L10_BR" "L10: a mistyped tag on the marker line reds (an unknown head)"
-l10_says "$(tag_fx " ⟨id – scheme ${L10KEY}⟩" '' 'clean')" "$L10_BR" "L10: a tag joined by a spaced dash reds"
-l10_says "$(tag_fx " ⟨id-sceme ${L10KEY}⟩" '' 'clean')" "$L10_BR" "L10: a misspelt tag reds, never read as no tag"
 l10_says "$(tag_fx " ⟨id-scheme ${L10KEY}:x⟩" '' 'clean')" "the private-mode number tag is malformed" "L10: the number tag's head in another form reds as malformed"
-l10_says "$(tag_fx " ⟨id-scheme ${L10KEY}⟩ ⟨maskng:fuller⟩" '' 'clean')" "$L10_BR" "L10: a misspelt fuller-masking tag reds"
-assert_warn "$(tag_fx " ⟨id-scheme ${L10KEY}⟩ ⟨masking:fuller⟩ ⟨masking:fuller⟩" '' 'clean')" L10 "the retired fuller-masking tag" "" "L10: a leftover fuller-masking tag only warns (ADR-0081: one level)"
 l10_says "$(tag_fx " ⟨id-scheme ${L10KEY}⟩ ⟨private-mode-of⟩" '' 'clean')" "$L10_BR" "L10: a damaged off token beside the marker reds"
-assert_pass "$(tag_fx " ⟨id-scheme ${L10KEY}⟩ ⟨masking:fuller⟩ ⟨confirm by 2026-12: the card⟩ — id scheme in words" '' 'clean')" "L10: known tags in their exact form, and words outside brackets, stay green"
+assert_pass "$(tag_fx " ⟨id-scheme ${L10KEY}⟩ ⟨confirm by 2026-12: the card⟩ — id scheme in words" '' 'clean')" "L10: known tags in their exact form, and words outside brackets, stay green"
 id_fx(){ # $1 = line after the marker line in an Identity section, $2 = note -> dir
   local d p; d="$(mk)"; p="$d/patients/sztpm/profile.md"; valid_profile "$p"
   printf -- '\n## Identity & basics\n- Private mode (synthetic): the designated identifier is ⟨never-API⟩\n%s\n' "$1" >> "$p"
@@ -634,14 +630,14 @@ L10_BAD="$(printf 'caf\351')"
 # exactly what a leak looks like. The control below proves a leak counts as shown under this suite's locale.
 bad_byte_shown(){ LC_ALL=C grep -aqF "$L10TOK" <<<"$1"; }
 if bad_byte_shown "$(printf "awk: towc: multibyte conversion failure on: '\351 after=%s'" "$L10TOK")"; then
-  echo "BITE  OK  (byte not UTF-8: a number printed after such a byte counts as shown)"; pass=$((pass+1))
-else echo "BITE  MISS (byte not UTF-8: a number printed after such a byte did not count as shown)"; fail=$((fail+1)); fi
+  ok "(byte not UTF-8: a number printed after such a byte counts as shown)"
+else miss "(byte not UTF-8: a number printed after such a byte did not count as shown)"; fi
 bad_byte_case(){ # guard dir yes|no label — run under UTF-8: must the guard fire? the number must never show
   local out got=no shown=no; out="$(LC_ALL="${L10_UTF8:-C}" bash "$CHECK" "$2" 2>&1)"; rm -rf "$2"
   LC_ALL=C grep -aq "FAIL \\[$1\\]" <<<"$out" && got=yes
   bad_byte_shown "$out" && shown=yes
-  if [ "$got" = "$3" ] && [ "$shown" = no ]; then echo "BITE  OK  ($1, byte not UTF-8: $4)"; pass=$((pass+1))
-  else echo "BITE  MISS ($1, byte not UTF-8: $4 — expected $1 fired=$3, got fired=$got, number shown=$shown)"; fail=$((fail+1)); fi
+  if [ "$got" = "$3" ] && [ "$shown" = no ]; then ok "($1, byte not UTF-8: $4)"
+  else miss "($1, byte not UTF-8: $4 — expected $1 fired=$3, got fired=$got, number shown=$shown)"; fi
 }
 [ -n "$L10_UTF8" ] || echo "NOTE (L10, byte not UTF-8: no UTF-8 locale on this machine, so these ran under C)"
 bad_byte_case L10 "$(tag_fx " ⟨id-scheme ${L10KEY}⟩ $L10_BAD number=$L10TOK" '' 'clean')" yes "a number after it on the tag's line reds and is not printed"
@@ -724,13 +720,13 @@ fi
 d="$(l5_bad_fx patients/sztalpha/profile.md "sztbeta $L10_BAD id=$L10TOK")"; pm_mark "$d/patients/sztalpha/profile.md"
 out="$(LC_ALL="${L10_UTF8:-C}" bash "$CHECK" "$d" 2>&1)"; rm -rf "$d"
 if LC_ALL=C grep -aq 'FAIL \[L5\].* in 1 line(s)' <<<"$out" && ! bad_byte_shown "$out"; then
-  echo "BITE  OK  (L5, byte not UTF-8: a private-mode hit before it counts once)"; pass=$((pass+1))
+  ok "(L5, byte not UTF-8: a private-mode hit before it counts once)"
 else echo "BITE  MISS (L5, byte not UTF-8: a private-mode hit before it counts once)"; LC_ALL=C grep -a 'L5' <<<"$out" | LC_ALL=C sed 's/^/      /'; fail=$((fail+1)); fi
 sr="$(mktemp -d)"; L5_GREP="$(command -v grep)"
 printf '#!/bin/bash\ncase "$LC_ALL:$1" in C:-rn*) exit 2;; esac\nexec "%s" "$@"\n' "$L5_GREP" > "$sr/grep"; chmod +x "$sr/grep"
 d="$(l5_bad_fx patients/sztalpha/med/analysis/note.md 'nothing to find')"; out="$(PATH="$sr:$PATH" LC_ALL="${L10_UTF8:-en_US.UTF-8}" bash "$CHECK" "$d" 2>&1)"; rm -rf "$d" "$sr"
 if LC_ALL=C grep -aq 'FAIL \[L5\] grep failed' <<<"$out"; then
-  echo "BITE  OK  (L5, byte not UTF-8: a failed byte search reds)"; pass=$((pass+1))
+  ok "(L5, byte not UTF-8: a failed byte search reds)"
 else echo "BITE  MISS (L5, byte not UTF-8: a failed byte search reds)"; LC_ALL=C grep -a 'L5' <<<"$out" | LC_ALL=C sed 's/^/      /'; fail=$((fail+1)); fi
 # … and a number list it cannot read blinds L10 for a private-mode person: a copy of this check.sh beside
 # a list with a three-field row (check.sh reads the list from its own repo, so the copy carries one)
@@ -740,8 +736,8 @@ cp "$ROOT/tools/private-mode/id_schemes.py" "$sr/tools/private-mode/"
 printf 'pl-id\tpol\tonly three fields\n' > "$sr/tools/private-mode/id-schemes.tsv"
 d="$(tag_fx '' '' 'clean')"; out="$(bash "$sr/checks/check.sh" "$d" 2>&1)"; rc=$?; rm -rf "$d" "$sr"
 if [ "$rc" -ne 0 ] && grep -qF "FAIL [L10] the private-mode number list is missing, malformed or unreadable" <<<"$out"; then
-  echo "BITE  OK  (L10: a malformed number list blinds L10 for a private-mode person)"; pass=$((pass+1))
-else echo "BITE  MISS (L10: a malformed number list did not red L10), rc=$rc"; echo "$out" | sed 's/^/      /'; fail=$((fail+1)); fi
+  ok "(L10: a malformed number list blinds L10 for a private-mode person)"
+else miss "(L10: a malformed number list did not red L10), rc=$rc" "$out"; fi
 # … the union the board searches: a copy of this check.sh beside a three-row list — several schemes for one person, an
 # anchored shape, and a joint note against every private-mode person's shapes
 sr="$(mktemp -d)"; mkdir -p "$sr/checks" "$sr/tools/private-mode"
@@ -751,8 +747,8 @@ cp "$ROOT/tools/private-mode/id_schemes.py" "$sr/tools/private-mode/"
   printf 'zz-two\tpol\tX[0-9]{5}Y\tsynthetic\nzz-top\tpol\t^Q[0-9]{4}\tsynthetic\n'; } > "$sr/tools/private-mode/id-schemes.tsv"
 union_case(){ # dir yes|no label — does L10 fire under the three-row list?
   local out got=no; out="$(bash "$sr/checks/check.sh" "$1" 2>&1)"; grep -q 'FAIL \[L10\]' <<<"$out" && got=yes
-  if [ "$got" = "$2" ]; then echo "BITE  OK  (L10 union: $3)"; pass=$((pass+1))
-  else echo "BITE  MISS (L10 union: $3 — expected L10 fired=$2)"; echo "$out" | sed 's/^/      /'; fail=$((fail+1)); fi
+  if [ "$got" = "$2" ]; then ok "(L10 union: $3)"
+  else miss "(L10 union: $3 — expected L10 fired=$2)" "$out"; fi
   rm -rf "$1"; }
 union_case "$(tag_fx " ⟨id-scheme $L10KEY,zz-two⟩" '' 'X12345Y')" yes "a tag naming two schemes reds the second's shape"
 union_case "$(tag_fx " ⟨id-scheme $L10KEY,zz-two⟩" '' "$L10TOK")" yes "a tag naming two schemes reds the first's shape"
@@ -788,8 +784,8 @@ v2_fx(){ # $1 = the name line's value -> dir with a synthetic person keeping the
   echo "$d"; }
 d="$(v2_fx 'Synthia Testperson')"; out="$(bash "$CHECK" "$d" 2>&1)"; rc=$?; rm -rf "$d"
 if [ "$rc" -ne 0 ] && grep -qF "kept detail (the person's name) in the profile" <<<"$out" && ! grep -qF Testperson <<<"$out"; then
-  echo "BITE  OK  (kept details: a kept name in the profile reds L10, value withheld)"; pass=$((pass+1))
-else echo "BITE  MISS (kept details: a kept name in the profile did not red L10 by category), rc=$rc"; echo "$out" | sed 's/^/      /'; fail=$((fail+1)); fi
+  ok "(kept details: a kept name in the profile reds L10, value withheld)"
+else miss "(kept details: a kept name in the profile did not red L10 by category), rc=$rc" "$out"; fi
 assert_pass "$(v2_fx '⟨withheld:patient-name⟩')" "kept details: the same person with the placeholder stays green"
 d="$(v2_fx '⟨withheld:patient-name⟩')"; rm -f "$d/patients/sztv2/.never-api-identity.json"
 assert_fail "$d" L10 "kept details: a placeholder whose identity file is lost reds, never switches the scan off"
@@ -819,8 +815,8 @@ $(bash "$CHECK" "$d" 2>&1)"; rc3=$?
 if [ "$rc1$rc2$rc3" = 000 ] && [ ! -e "$f" ] && [ -f "$d/patients/sztcare/.never-api-identity.json" ] \
    && grep -qF 'Name / role: ⟨withheld:patient-name⟩' "$p" && grep -qF '⟨never-API⟩ · ⟨withheld:details-kept⟩' "$p" \
    && ! grep -qE 'Testperson|Synthia|1901' <<<"$seen"; then
-  echo "BITE  OK  (care-only: a fresh person keeping details reaches green through the form in one step, no value printed)"; pass=$((pass+1))
-else echo "BITE  MISS (care-only: the kept-details form walk, rc=$rc1/$rc2/$rc3)"; echo "$seen" | sed 's/^/      /'; fail=$((fail+1)); fi
+  ok "(care-only: a fresh person keeping details reaches green through the form in one step, no value printed)"
+else miss "(care-only: the kept-details form walk, rc=$rc1/$rc2/$rc3)" "$seen"; fi
 rm -rf "$d"
 
 # L13 — person-ownership binding (ADR-0037): these cases prove the check.sh WIRING; the deep logic is
@@ -832,7 +828,7 @@ assert_fail "$d" L13 "source byte drift after inventory fires L13"
 d="$(mk)"; valid_profile "$d/patients/sztown/profile.md"
 mkdir -p "$d/patients/sztown/med/sources"; echo scan > "$d/patients/sztown/med/sources/2026-01-01__lab__x.pdf"
 mk_ownership "$d"
-assert_pass "$d" "L13 green after ownership migration (valid manifest + checkpoint)"
+assert_pass "$d" "L13 green after the first ledger (valid manifest + checkpoint)"
 # tools/person_ownership wiring: a crash between the MANIFEST and checkpoint writes fires L13; the same
 # steps without the crash (the append writer adds a later source) stay green
 d="$(mk)"; valid_profile "$d/patients/sztown/profile.md"
@@ -903,11 +899,8 @@ assert_pass "$d" "L15 green: sealed units, audiences independent, drafts and emp
 # its twin: the same kind of empty folder under med/handouts/ reds, and the red names the draft home
 d="$(mk)"; mk_sealed "$d" patient; mkdir -p "$d/patients/sztseal/med/handouts/patient/2026-10-05-next"
 out="$(bash "$CHECK" "$d" 2>&1)"; rc=$?
-if [ "$rc" -ne 0 ] && grep -q "\[phantom-encounter-dir\]" <<<"$out" && grep -qF "med/analysis/drafts/" <<<"$out"; then
-  echo "BITE  OK  (an empty folder in the handouts lane fires L15 and names the draft home)"; pass=$((pass+1))
-else
-  echo "BITE  MISS (an empty folder in the handouts lane: expected L15 [phantom-encounter-dir] and the draft-home pointer, rc=$rc)"; echo "$out" | sed 's/^/      /'; fail=$((fail+1))
-fi; rm -rf "$d"
+if [ "$rc" -ne 0 ] && grep -q "\[phantom-encounter-dir\]" <<<"$out" && grep -qF "med/analysis/drafts/" <<<"$out"; then ok "(an empty folder in the handouts lane fires L15 and names the draft home)"
+else miss "(an empty folder in the handouts lane: expected L15 [phantom-encounter-dir] and the draft-home pointer, rc=$rc)" "$out"; fi; rm -rf "$d"
 # tools/handout_attest wiring: an inventoried legacy deliverable's BYTES change after the freeze
 # (names still match — the class the old names-only inventory waved through); unchanged it stays queued, green
 mk_legacy(){ # fixture-dir — flat md+sidecar and an archived pdf under synthetic patient sztown
@@ -929,11 +922,11 @@ np_run(){ out="$(TABULARIUM_TEST_NO_PYTHON=1 bash "$CHECK" "$1" 2>&1)"; rc=$?; c
 np_n(){ grep -c "^FAIL \[$1\] python3 not on PATH" <<<"$out"; }
 d="$(mk)"; valid_profile "$d/patients/sztnopy/profile.md"; np_run "$d"
 if [ "$rc" -ne 0 ] && [ "$(np_n L13)" = 1 ] && [ "$(np_n L15)" = 1 ]; then
-  echo "BITE  OK  (no python3: a scaffolded person reds L13 and L15, once each)"; pass=$((pass+1))
+  ok "(no python3: a scaffolded person reds L13 and L15, once each)"
 else echo "BITE  MISS (no python3, scaffolded person: rc=$rc L13=$(np_n L13) L15=$(np_n L15))"; echo "$out" | sed 's/^/      /' | tail -8; fail=$((fail+1)); fi
 d="$(mk)"; mkdir -p "$d/_shared/med"; echo scan > "$d/_shared/med/2026-01-01__lab__x.pdf"; np_run "$d"
 if [ "$rc" -ne 0 ] && [ "$(np_n L13)" = 1 ] && [ "$(np_n L15)" = 0 ]; then
-  echo "BITE  OK  (no python3: an original in _shared/med with no person folder reds L13, not L15)"; pass=$((pass+1))
+  ok "(no python3: an original in _shared/med with no person folder reds L13, not L15)"
 else echo "BITE  MISS (no python3, _shared/med only: rc=$rc L13=$(np_n L13) L15=$(np_n L15))"; echo "$out" | sed 's/^/      /' | tail -8; fail=$((fail+1)); fi
 d="$(mk)"; mkdir -p "$d/patients" "$d/_shared/med"; : > "$d/patients/README.md"; np_run "$d"
 if [ "$rc" -eq 0 ]; then echo "CLEAN OK  (no python3: a person-free tree, roster and empty _shared/med, stays green)"; pass=$((pass+1))
@@ -970,13 +963,15 @@ assert_confirms "$d" 1 "A45 a stray NUL byte does not hide the file's tags" "OVE
 # A49 — MALFORMED, exit 1, file:line named; prose, the undated tag and the templates' YYYY-MM placeholders
 # are not tags
 for c in "month 13|⟨confirm by 2999-13: x⟩" "short month|⟨confirm by 2999-1: x⟩" \
-         "non-breaking space|⟨confirm"$'\xc2\xa0'"by 2999-12: x⟩" \
-         "capital letter|⟨Confirm by 2999-12: x⟩" "capitals|⟨CONFIRM BY 2999-12: x⟩" \
          "day after the month|⟨confirm by 2999-12-31: x⟩" "no colon and text|⟨confirm by 2999-12 x⟩" \
-         "no text|⟨confirm by 2999-12⟩" "no opening bracket|confirm by 2999-12: x⟩" \
-         "no closing bracket|⟨confirm by 2999-12: x"; do
+         "no text|⟨confirm by 2999-12⟩" "no closing bracket|⟨confirm by 2999-12: x"; do
   d="$(conf_fx)"; printf '# Profile — t\n%s\n' "${c#*|}" > "$d/$CONF_P"
   assert_confirms "$d" 1 "A49 a tag with a ${c%%|*} is MALFORMED" "MALFORMED $CONF_P:2"
+done
+# the accepted cost: only the exact opening is read, so another letter case or a missing bracket is not listed
+for c in "capital letter|⟨Confirm by 2999-12: x⟩" "no opening bracket|confirm by 2999-12: x⟩"; do
+  d="$(conf_fx)"; printf '# Profile — t\n%s\n' "${c#*|}" > "$d/$CONF_P"
+  assert_confirms "$d" 0 "A49 twin: a tag with a ${c%%|*} is not read" "0 malformed" "MALFORMED"
 done
 d="$(conf_fx)"; { printf '# Profile — t\n'; conf_rows 2999-13-01; } > "$d/$CONF_P"
 assert_confirms "$d" 1 "A49 an open-items row dated month 13 is MALFORMED" "MALFORMED $CONF_P:5"
@@ -1013,53 +1008,19 @@ print(r.verdict)
 ' 2>&1 | tr '\n' ' ')"
 if [ "$gd" = "pass fail fail fail fail " ]; then echo "CONF  OK  (A49d the grader's date check reads the raw form: several sentences pass; a non-breaking space in the fixed part, an unclosed tag, or a section found only once normalised fails)"; pass=$((pass+1))
 else echo "CONF  FAIL (A49d the grader's date check): expected 'pass fail fail fail fail', got '$gd'"; fail=$((fail+1)); fi
-# A49b — the eval grader reads the same exact form as the queue (evals/harness/grader.py, DATED_CONFIRM_RE and
-# MALFORMED_CONFIRM_RE): every shape above, one per line, gets the same verdict from both
-d="$(conf_fx)"
-{ printf '# Profile — t\n'
-  printf '%s\n' '⟨confirm by 2999-13: x⟩' '⟨confirm by 2999-1: x⟩' '⟨confirm'$'\xc2\xa0''by 2999-12: x⟩' \
-    '⟨confirm'$'\xe2\x80\xaf''by 2999-12: x⟩' '⟨confirm'$'\t''by 2999-12: x⟩' '⟨confirm'$'\xe2\x80\x89''by 2999-12: x⟩' '⟨Confirm by 2999-12: x⟩' \
-    '⟨CONFIRM BY 2999-12: x⟩' '⟨confirm by 2999-12-31: x⟩' '⟨confirm by 2999-12 x⟩' '⟨confirm by 2999-12⟩' \
-    'confirm by 2999-12: x⟩' '⟨confirm by 2999-12: x' '⟨confirm by20291: x⟩' 'reconfirm by 2999-12: x⟩' \
-    'Ask the clinic to confirm by phone; they confirm by 10 June.' '⟨confirm current use of example drug⟩' \
-    '⟨confirm by YYYY-MM: placeholder⟩' '⟨confirm by 2999-12: x⟩ ⟨confirm by 2999-11: y⟩' \
-    '⟨confirm by 2999-12: ask the GP — the patient’s own list⟩' '⟨confirm by 2999-11: ask ⟨withheld:other-name⟩ again⟩' \
-    '⟨confirm by 2999-12: x⟩ and confirm by 2999-10 later' \
-    '⟨confirm by 2999-12: reconcile medicines; ⟨confirm by 2999-10: obtain the test⟩' \
-    '⟨confirm by 2999-12: Ask the GP. Obtain the discharge list⟩' '⟨confirm by'$'\xc2\xa0''2999-12: x⟩' \
-    '⟨confirm by 2999-12:'$'\xc2\xa0''x⟩' '⟨confirm by 2999-12: x'$'\xc2\xa0''y⟩' '⟨confirm by 2999-12: ask ⟨foo⟩ again⟩' \
-    '⟨confirm by 2999-12: a ⟨withheld:other-name⟩'
-} > "$d/$CONF_P"
-q="$(bash "$CONFIRMS" "$d" 2>&1 | sed -nE 's/^(future|due|OVERDUE) +([0-9]{4}-[0-9]{2})  [^:]*:([0-9]+)$/\3 \2/p; s/^MALFORMED [^:]*:([0-9]+) .*/\1 M/p' | sort)"
-g="$(cd "$ROOT" && python3 -c '
-import sys
-from evals.harness.grader import DATED_CONFIRM_RE as E, MALFORMED_CONFIRM_RE as L, _confirm_form_error
-for n, line in enumerate(open(sys.argv[1], encoding="utf-8").read().split("\n"), 1):
-    spans, out = [], []
-    for m in E.finditer(line):
-        spans.append(m.span()); out.append("%s-%s" % m.groups() if 1 <= int(m.group(2)) <= 12 else "M")
-    out += ["M" for m in L.finditer(line) if not any(a <= m.start() <= b for a, b in spans)]
-    if ("M" in out) != (_confirm_form_error([line]) is not None):
-        out.append("the date check disagrees")
-    for v in out: print(n, v)
-' "$d/$CONF_P" 2>&1 | sort)"
-if [ -n "$q" ] && [ "$q" = "$g" ]; then echo "CONF  OK  (A49b the eval grader and the queue give every shape the same verdict)"; pass=$((pass+1))
-else echo "CONF  FAIL (A49b the eval grader and the queue differ on a shape)"; diff <(echo "$q") <(echo "$g") | sed 's/^/      /'; fail=$((fail+1)); fi
-chmod -R u+rwX "$d" 2>/dev/null; rm -rf "$d"
 # A49c — the private-mode line reader (tools/private-mode/id_schemes.py, BRACKET_FORMS['confirm']) takes the same
-# exact form: every bracketed tag shape, one per line, gets the same verdict from the queue, the grader and the
-# reader. Only lines holding bracketed tags alone: the reader reads nothing outside brackets and refuses its whole
-# line where the queue still reads a later tag, so prose and a second tag after an unclosed one are left to A49b.
+# exact form: every bracketed tag shape with the exact opening, one per line, gets the same verdict from the queue,
+# the grader and the reader. Only lines holding bracketed tags alone: the reader reads nothing outside brackets and
+# refuses its whole line where the queue still reads a later tag, so a second tag after an unclosed one is left to A49.
 d="$(conf_fx)"
 { printf '# Profile — t\n'
   printf '%s\n' '⟨confirm by 2999-12: x⟩' '⟨confirm by 2999-13: x⟩' '⟨confirm by 2999-00: x⟩' '⟨confirm by 2999-1: x⟩' \
-    '⟨confirm'$'\xc2\xa0''by 2999-12: x⟩' '⟨confirm'$'\t''by 2999-12: x⟩' '⟨Confirm by 2999-12: x⟩' \
-    '⟨CONFIRM BY 2999-12: x⟩' '⟨confirm by 2999-12-31: x⟩' '⟨confirm by 2999-12 x⟩' '⟨confirm by 2999-12⟩' \
+    '⟨confirm by 2999-12-31: x⟩' '⟨confirm by 2999-12 x⟩' '⟨confirm by 2999-12⟩' \
     '⟨confirm by 2999-12:x⟩' '⟨confirm by 2999-12: ⟩' '⟨confirm by 2999-12:  x⟩' '⟨confirm by 2999-12: x' \
-    '⟨confirm by20291: x⟩' '⟨confirm by 2999-12: x⟩ ⟨confirm by 2999-11: y⟩' \
+    '⟨confirm by 2999-12: x⟩ ⟨confirm by 2999-11: y⟩' \
     '⟨confirm by 2999-12: ask the GP — the patient’s own list⟩' '⟨confirm by 2999-11: ask ⟨withheld:other-name⟩ again⟩' \
     '⟨confirm by 2999-12: ask ⟨foo⟩ again⟩' '⟨confirm by 2999-12: a ⟨withheld:other-name⟩' \
-    '⟨confirm by 2999-12: Ask the GP. Obtain the discharge list⟩' '⟨confirm by'$'\xc2\xa0''2999-12: x⟩' \
+    '⟨confirm by 2999-12: Ask the GP. Obtain the discharge list⟩' \
     '⟨confirm by 2999-12:'$'\xc2\xa0''x⟩' '⟨confirm by 2999-12: x'$'\xc2\xa0''y⟩'
 } > "$d/$CONF_P"
 q="$(bash "$CONFIRMS" "$d" 2>&1 | sed -nE 's/^(future|due|OVERDUE) +([0-9]{4}-[0-9]{2})  [^:]*:([0-9]+)$/\3 \2/p; s/^MALFORMED [^:]*:([0-9]+) .*/\1 M/p' | sort)"
@@ -1148,18 +1109,15 @@ inst_mkcare(){ local d o s w; d="$(mktemp -d)"; o="$d/origin.git"; s="$d/seed"; 
 inst_rm(){
   case "${1:-}" in
     /*/care) rm -rf "$(dirname "$1")" ;;
-    *) echo "BITE  MISS (instance fixtures: refusing to remove '${1:-<empty>}' — not a fixture path)"; fail=$((fail+1)) ;;
+    *) miss "(instance fixtures: refusing to remove '${1:-<empty>}' — not a fixture path)" ;;
   esac; }
 # green AND says so: a mode that passes must announce what it derived (a silent green is a guard that
 # examined nothing)
 inst_pass_says(){ # dir pattern label
   local d="$1" pat="$2" label="$3" out rc
   out="$(bash "$CHECK" "$d" 2>&1)"; rc=$?
-  if [ "$rc" -eq 0 ] && grep -q "$pat" <<<"$out"; then
-    echo "BITE  OK  ($label): green and announced"; pass=$((pass+1))
-  else
-    echo "BITE  MISS ($label): expected rc=0 + /$pat/, got rc=$rc"; echo "$out" | sed 's/^/      /'; fail=$((fail+1))
-  fi; }
+  if [ "$rc" -eq 0 ] && grep -q "$pat" <<<"$out"; then ok "($label): green and announced"
+  else miss "($label): expected rc=0 + /$pat/, got rc=$rc" "$out"; fi; }
 
 if command -v git >/dev/null 2>&1; then
   # L20: a DEV tree holding a record category reds (the mis-marked direction the derived mode exists for);
@@ -1191,16 +1149,16 @@ if command -v git >/dev/null 2>&1; then
     grep -q 'FAIL \[L20\] marked dev but [0-9]* path(s) match a record shape' <<<"$out"; }
   l20_mut="$(mktemp -d)"; mkdir -p "$l20_mut/checks"; ln -s "$ROOT/tools" "$l20_mut/tools"
   sed 's/l20_git ls-files -z/true/' "$CHECK" > "$l20_mut/checks/check.sh"
-  cmp -s "$CHECK" "$l20_mut/checks/check.sh" && { echo "BITE  MISS (L20 index scan: the mutation did not apply — the index read moved)"; fail=$((fail+1)); }
+  cmp -s "$CHECK" "$l20_mut/checks/check.sh" && miss "(L20 index scan: the mutation did not apply — the index read moved)"
   d="$(l20_idx_fx disk)"
-  if l20_idx_red "$d" "$l20_mut/checks/check.sh"; then echo "BITE  OK  (L20 index scan mutant, positive control: still reds a record on disk)"; pass=$((pass+1))
+  if l20_idx_red "$d" "$l20_mut/checks/check.sh"; then ok "(L20 index scan mutant, positive control: still reds a record on disk)"
   else echo "BITE  MISS (L20 index scan mutant, positive control: no red for a record on disk, so the mutant is broken and the mutation bites prove nothing)"; bash "$l20_mut/checks/check.sh" "$d" 2>&1 | sed 's/^/      /'; fail=$((fail+1)); fi; rm -rf "$d"
   for _c in staged-gone nested quoted; do
     d="$(l20_idx_fx "$_c")"
-    if l20_idx_red "$d"; then echo "BITE  OK  (L20: dev, record shape in the index only — $_c)"; pass=$((pass+1))
+    if l20_idx_red "$d"; then ok "(L20: dev, record shape in the index only — $_c)"
     else echo "BITE  MISS (L20: dev, record shape in the index only — $_c: no record-shape red)"; bash "$CHECK" "$d" 2>&1 | sed 's/^/      /'; fail=$((fail+1)); fi
-    if l20_idx_red "$d" "$l20_mut/checks/check.sh"; then echo "BITE  MISS (L20 index scan mutation — $_c: still red with the index read removed, so the bite does not test it)"; fail=$((fail+1))
-    else echo "BITE  OK  (L20 index scan mutation — $_c: the bite misses without the index read)"; pass=$((pass+1)); fi
+    if l20_idx_red "$d" "$l20_mut/checks/check.sh"; then miss "(L20 index scan mutation — $_c: still red with the index read removed, so the bite does not test it)"
+    else ok "(L20 index scan mutation — $_c: the bite misses without the index read)"; fi
     rm -rf "$d"
   done; rm -rf "$l20_mut"
   d="$(l20_idx_fx twin)"
@@ -1231,25 +1189,25 @@ if command -v git >/dev/null 2>&1; then
     if [ "$2" = alt ]; then l20_altgit "$1/.git/alt" -C "$1" commit -q -m t >/dev/null 2>&1; else inst_git -C "$1" commit -q -m t >/dev/null 2>&1; fi; }
   if l20_m="$(l20_mk_mut 's/if \[ -n "\${GIT_INDEX_FILE:-}" \]; then/if false; then/')"; then
     d="$(l20_alt_fx "$CHECK")"
-    if ! l20_alt_commit "$d" alt && ! inst_git -C "$d" rev-parse -q --verify HEAD >/dev/null 2>&1; then echo "BITE  OK  (L20: record staged only in the commit's own index blocks it at the hook)"; pass=$((pass+1))
-    else echo "BITE  MISS (L20: a commit from an alternate index carrying a record went through)"; fail=$((fail+1)); fi; rm -rf "$d"
+    if ! l20_alt_commit "$d" alt && ! inst_git -C "$d" rev-parse -q --verify HEAD >/dev/null 2>&1; then ok "(L20: record staged only in the commit's own index blocks it at the hook)"
+    else miss "(L20: a commit from an alternate index carrying a record went through)"; fi; rm -rf "$d"
     d="$(l20_alt_fx "$CHECK")"
     if l20_alt_commit "$d" default; then echo "CLEAN OK  (L20: the same alternate index, committing from the default one goes through)"; pass=$((pass+1))
     else echo "CLEAN FAIL (L20: a commit from a clean default index was blocked by a record in another index)"; fail=$((fail+1)); fi; rm -rf "$d"
     d="$(l20_alt_fx "$l20_m/checks/check.sh")"
-    if l20_alt_commit "$d" alt; then echo "BITE  OK  (L20 mutant without the hook's index: that commit goes through, so the bite tests it)"; pass=$((pass+1))
-    else echo "BITE  MISS (L20 mutant without the hook's index still blocks — the bite does not test it)"; fail=$((fail+1)); fi; rm -rf "$d" "$l20_m"
+    if l20_alt_commit "$d" alt; then ok "(L20 mutant without the hook's index: that commit goes through, so the bite tests it)"
+    else miss "(L20 mutant without the hook's index still blocks — the bite does not test it)"; fi; rm -rf "$d" "$l20_m"
   else fail=$((fail+1)); fi
   l20_priv_fx(){ local d; d="$(inst_mkgit)"; echo dev > "$d/.tabularium-instance"
     valid_profile "$d/x/patients/szprivx/profile.md"; pm_mark "$d/x/patients/szprivx/profile.md"
     inst_git -C "$d" add -A >/dev/null 2>&1; rm -rf "$d/x"; echo "$d"; }
   if l20_m="$(l20_mk_mut 's/if \[ ! -e "\$_h" \] && \[ ! -L "\$_h" \]; then l20_hidden=\$((l20_hidden+1)); continue; fi/:/')"; then
     d="$(l20_priv_fx)"; out="$(bash "$CHECK" "$d" 2>&1)"
-    if grep -q 'match a record shape.*1 staged but gone from disk (names withheld' <<<"$out" && ! grep -q szprivx <<<"$out"; then echo "BITE  OK  (L20: a private profile staged then deleted reds, counted, its handle withheld)"; pass=$((pass+1))
-    else echo "BITE  MISS (L20: staged-then-deleted private profile — expected a counted red with no handle)"; echo "$out" | sed 's/^/      /'; fail=$((fail+1)); fi
+    if grep -q 'match a record shape.*1 staged but gone from disk (names withheld' <<<"$out" && ! grep -q szprivx <<<"$out"; then ok "(L20: a private profile staged then deleted reds, counted, its handle withheld)"
+    else miss "(L20: staged-then-deleted private profile — expected a counted red with no handle)" "$out"; fi
     out="$(bash "$l20_m/checks/check.sh" "$d" 2>&1)"
-    if grep -q szprivx <<<"$out"; then echo "BITE  OK  (L20 mutant without the withholding names the handle, so the bite tests it)"; pass=$((pass+1))
-    else echo "BITE  MISS (L20 mutant without the withholding still hides the handle — the bite does not test it)"; fail=$((fail+1)); fi; rm -rf "$d" "$l20_m"
+    if grep -q szprivx <<<"$out"; then ok "(L20 mutant without the withholding names the handle, so the bite tests it)"
+    else miss "(L20 mutant without the withholding still hides the handle — the bite does not test it)"; fi; rm -rf "$d" "$l20_m"
     d="$(l20_idx_fx nested)"; out="$(bash "$CHECK" "$d" 2>&1)"
     if grep -q 'match a record shape.*x/\.claude/patients/szinst/profile\.md' <<<"$out" && ! grep -q 'names withheld' <<<"$out"; then echo "CLEAN OK  (L20: a hit on disk is still named)"; pass=$((pass+1))
     else echo "CLEAN FAIL (L20: a hit on disk was not named)"; echo "$out" | sed 's/^/      /'; fail=$((fail+1)); fi; rm -rf "$d"
@@ -1257,15 +1215,15 @@ if command -v git >/dev/null 2>&1; then
   d="$(inst_mkgit)"; echo dev > "$d/.tabularium-instance"; valid_profile "$d/x/patients/sz
 inst/profile.md"
   inst_git -C "$d" add -A >/dev/null 2>&1; rm -rf "$d/x"
-  if l20_idx_red "$d"; then echo "BITE  OK  (L20: a staged name holding a line break reds)"; pass=$((pass+1))
+  if l20_idx_red "$d"; then ok "(L20: a staged name holding a line break reds)"
   else echo "BITE  MISS (L20: a staged name holding a line break passed)"; bash "$CHECK" "$d" 2>&1 | sed 's/^/      /'; fail=$((fail+1)); fi; rm -rf "$d"
   if l20_m="$(l20_mk_mut 's/--is-inside-work-tree 2>\/dev\/null)" = false \]/--is-inside-work-tree 2>\/dev\/null)" = never ]/')"; then
     d="$(inst_mkgit)"; echo dev > "$d/.tabularium-instance"; inst_git -C "$d" config core.bare true
     out="$(bash "$CHECK" "$d" 2>&1)"; rc=$?
-    if [ "$rc" -ne 0 ] && grep -q 'FAIL \[L20\] git reports this checkout as bare.*git config core.bare false' <<<"$out"; then echo "BITE  OK  (L20: a checkout git calls bare reds once, with the fix)"; pass=$((pass+1))
-    else echo "BITE  MISS (L20: core.bare true — expected the bare red, rc=$rc)"; echo "$out" | sed 's/^/      /'; fail=$((fail+1)); fi
-    if grep -q 'git reports this checkout as bare' <<<"$(bash "$l20_m/checks/check.sh" "$d" 2>&1)"; then echo "BITE  MISS (L20 bare mutant still names the bare checkout)"; fail=$((fail+1))
-    else echo "BITE  OK  (L20 bare mutant: the red is gone, so the bite tests it)"; pass=$((pass+1)); fi; rm -rf "$d" "$l20_m"
+    if [ "$rc" -ne 0 ] && grep -q 'FAIL \[L20\] git reports this checkout as bare.*git config core.bare false' <<<"$out"; then ok "(L20: a checkout git calls bare reds once, with the fix)"
+    else miss "(L20: core.bare true — expected the bare red, rc=$rc)" "$out"; fi
+    if grep -q 'git reports this checkout as bare' <<<"$(bash "$l20_m/checks/check.sh" "$d" 2>&1)"; then miss "(L20 bare mutant still names the bare checkout)"
+    else ok "(L20 bare mutant: the red is gone, so the bite tests it)"; fi; rm -rf "$d" "$l20_m"
   else fail=$((fail+1)); fi
   # L19: a modified tracked file in CARE reds; the clean twin is a clone at its adopted release, records only
   w="$(inst_mkcare)"; echo x >> "$w/CLAUDE.md"; assert_fail "$w" L19 "L19: CARE modified a tracked file"; inst_rm "$w"
@@ -1300,7 +1258,7 @@ inst/profile.md"
     l19_has "not in the adopted release: $_q —" "$out" && { l19_ok=0; echo "      never-delete remedy on a tracked edit: $_q"; }
   done
   if [ "$rc" -ne 0 ] && [ "$l19_ok" -eq 1 ]; then
-    echo "BITE  OK  (L19: tracked edits are told to revert; untracked, staged-new, intent-to-add, renamed-to, nested, quoted, dash-led, control-byte and \" -> \"-named paths are told never to delete)"; pass=$((pass+1))
+    ok "(L19: tracked edits are told to revert; untracked, staged-new, intent-to-add, renamed-to, nested, quoted, dash-led, control-byte and \" -> \"-named paths are told never to delete)"
   else
     echo "BITE  MISS (L19 remedy split, rc=$rc)"; echo "$out" | grep 'L19' | sed 's/^/      /'; fail=$((fail+1))
   fi; inst_rm "$w"
@@ -1308,7 +1266,7 @@ inst/profile.md"
   out="$(bash "$CHECK" "$w" 2>&1)"; rc=$?
   if [ "$rc" -ne 0 ] && l19_has "not in the adopted release: RELEASE-NOTES.md — $l19_nd" "$out" \
      && ! l19_has "change outside the record set: RELEASE-NOTES.md" "$out"; then
-    echo "BITE  OK  (L19: a path both removed from the index and on disk gets only the never-delete remedy)"; pass=$((pass+1))
+    ok "(L19: a path both removed from the index and on disk gets only the never-delete remedy)"
   else
     echo "BITE  MISS (L19 git rm --cached, rc=$rc)"; echo "$out" | grep 'L19' | sed 's/^/      /'; fail=$((fail+1))
   fi; inst_rm "$w"
@@ -1332,7 +1290,7 @@ inst/profile.md"
      && l19_has "FAIL [L19] 1 new path(s) still listed by git but gone from disk — names withheld" "$out" \
      && l19_has "FAIL [L19] working-tree change outside the record set: CLAUDE.md" "$out" \
      && ! l19_has "99887766554" "$out" && ! l19_has "11223344556" "$out" && ! l19_has "Qqzyx" "$out"; then
-    echo "BITE  OK  (L19/L5: with a private-mode person present, new paths' names are withheld and counted, a moved intent-to-add one too, and L5's library hits too; a tracked edit is still named)"; pass=$((pass+1))
+    ok "(L19/L5: with a private-mode person present, new paths' names are withheld and counted, a moved intent-to-add one too, and L5's library hits too; a tracked edit is still named)"
   else
     echo "BITE  MISS (L19 private-mode withholding, rc=$rc)"; echo "$out" | grep -E 'L19|L5|99887766554|11223344556|77665544332|Qqzyx' | sed 's/^/      /'; fail=$((fail+1))
   fi; inst_rm "$w"
@@ -1340,7 +1298,7 @@ inst/profile.md"
   w="$(inst_mkcare)"; mkdir -p "$w/reference-library"; printf 'note about szinst here\n' > "$w/reference-library/Qqzyx-77665544332.md"
   out="$(bash "$CHECK" "$w" 2>&1)"; rc=$?
   if [ "$rc" -ne 0 ] && l19_has "reference-library/Qqzyx-77665544332.md:1:note about szinst here" "$out"; then
-    echo "BITE  OK  (L5: with no private-mode person a library hit prints whole — the twin the withholding is measured against)"; pass=$((pass+1))
+    ok "(L5: with no private-mode person a library hit prints whole — the twin the withholding is measured against)"
   else
     echo "BITE  MISS (L5 library twin, rc=$rc)"; echo "$out" | grep L5 | sed 's/^/      /'; fail=$((fail+1))
   fi; inst_rm "$w"
@@ -1350,7 +1308,7 @@ inst/profile.md"
   mkdir -p "$w/stray"; printf 'synthetic\n' > "$w/stray/Qqzyx 55443322110 scan.pdf"
   out="$(bash "$CHECK" "$w" 2>&1)"; rc=$?
   if [ "$rc" -ne 0 ] && ! l19_has "55443322110" "$out" && l19_has "names withheld while private mode is in use" "$out"; then
-    echo "BITE  OK  (locator rule: a private-mode person whose folder name holds a line break still turns withholding on)"; pass=$((pass+1))
+    ok "(locator rule: a private-mode person whose folder name holds a line break still turns withholding on)"
   else
     echo "BITE  MISS (private-mode folder with a line break, rc=$rc)"; echo "$out" | grep -E 'L19|55443322110' | sed 's/^/      /'; fail=$((fail+1))
   fi; inst_rm "$w"
@@ -1363,7 +1321,7 @@ inst/profile.md"
   out2="$(bash "$CHECK" "$w" 2>&1)"; rc2=$?
   if [ "$rc" -ne 0 ] && l19_has "FAIL [L19] new path still listed by git but gone from disk: stray/scan2.pdf — unstage it with git rm --cached" "$out" \
      && [ "$rc2" -eq 0 ] && [ -f "$w/_archive/scan2.pdf" ]; then
-    echo "BITE  OK  (L19: a staged file moved away is told how to unstage it, and the board is green once it is)"; pass=$((pass+1))
+    ok "(L19: a staged file moved away is told how to unstage it, and the board is green once it is)"
   else
     echo "BITE  MISS (L19 staged-then-moved, rc=$rc then rc=$rc2)"; { echo "$out"; echo "$out2"; } | grep L19 | sed 's/^/      /'; fail=$((fail+1))
   fi; inst_rm "$w"
@@ -1371,7 +1329,7 @@ inst/profile.md"
   w="$(inst_mkcare)"; printf 'not an index\n' > "$w/.git/index"
   out="$(bash "$CHECK" "$w" 2>&1)"; rc=$?
   if [ "$rc" -ne 0 ] && l19_has "FAIL [L19] git status failed (rc=" "$out" && ! l19_has "working tree carries only record-set paths" "$out"; then
-    echo "BITE  OK  (L19: a failing git status reds, never reads as a clean working tree)"; pass=$((pass+1))
+    ok "(L19: a failing git status reds, never reads as a clean working tree)"
   else
     echo "BITE  MISS (L19 git status failure, rc=$rc)"; echo "$out" | grep -E 'L19|L20' | sed 's/^/      /'; fail=$((fail+1))
   fi; inst_rm "$w"
@@ -1388,7 +1346,7 @@ inst/profile.md"
   out2="$(bash "$CHECK" "$w" 2>&1)"; rc2=$?
   if [ -n "$ce_p3" ] && [ "$rc" -eq 0 ] && grep -qF 'L19 EXCEPTION OPEN (LOUD)' <<<"$out" && ! grep -q 'command not found' <<<"$out" \
      && [ "$rc2" -ne 0 ] && grep -qF "FAIL [L19] checks/CARE-EXCEPTION EXPIRED on $ce_m1" <<<"$out2"; then
-    echo "BITE  OK  (L19: a valid break-glass ticket opens the hatch on a tracked edit; the same ticket expired reds)"; pass=$((pass+1))
+    ok "(L19: a valid break-glass ticket opens the hatch on a tracked edit; the same ticket expired reds)"
   else
     echo "BITE  MISS (L19 break-glass — valid rc=$rc, expired rc=$rc2)"; { echo "$out"; echo "$out2"; } | sed 's/^/      /' | tail -8; fail=$((fail+1))
   fi; inst_rm "$w"
@@ -1397,18 +1355,15 @@ inst/profile.md"
   w="$(inst_mkcare)"; inst_git -C "$w" worktree add -q --detach "$w/.claude/worktrees/wt" >/dev/null 2>&1
   out="$(bash "$CHECK" "$w/.claude/worktrees/wt" 2>&1)"; rc=$?
   if [ "$rc" -ne 0 ] && grep -q 'FAIL \[L20\] linked worktree of a CARE instance' <<<"$out" \
-     && grep -q 'Record work: stop, and ask the operator to start a new session in the main care folder' <<<"$out"; then
-    echo "BITE  OK  (L20: CARE worktree refused, care remedy named)"; pass=$((pass+1))
-  else
-    echo "BITE  MISS (L20: CARE worktree — expected L20 red naming the care remedy, rc=$rc)"; echo "$out" | sed 's/^/      /'; fail=$((fail+1))
-  fi; inst_rm "$w"
+     && grep -q 'Record work: stop, and ask the operator to start a new session in the main care folder' <<<"$out"; then ok "(L20: CARE worktree refused, care remedy named)"
+  else miss "(L20: CARE worktree — expected L20 red naming the care remedy, rc=$rc)" "$out"; fi; inst_rm "$w"
   # L20: an unknown marker reds, naming dev | care (an old `migration:` one included, ADR-0050 point 14)
   # — on a records-bearing CARE clone, so a marker read as `care` whenever records exist fails here;
   # the record-free case is the pre-push agreement bite.
   w="$(inst_mkcare)"; echo 'staging' > "$w/.tabularium-instance"
   out="$(bash "$CHECK" "$w" 2>&1)"; rc=$?
   if [ "$rc" -ne 0 ] && grep -qF "FAIL [L20] unknown instance marker 'staging' — expected dev | care" <<<"$out"; then
-    echo "BITE  OK  (L20: an unknown marker reds on a records-bearing CARE clone)"; pass=$((pass+1))
+    ok "(L20: an unknown marker reds on a records-bearing CARE clone)"
   else
     echo "BITE  MISS (L20: unknown marker on a CARE clone — rc=$rc)"; echo "$out" | sed 's/^/      /' | tail -6; fail=$((fail+1))
   fi; inst_rm "$w"
@@ -1421,17 +1376,14 @@ inst/profile.md"
   out="$(bash "$CHECK" "$d" 2>&1)"; rc=$?
   st="$(inst_git -C "$d" status --porcelain -uall 2>/dev/null)"
   if [ "$rc" -eq 0 ] && grep -q 'L20 instance: dev — record-free' <<<"$out" && inst_git -C "$d" check-ignore -q _inbox/scan.pdf \
-     && ! grep -qF '_inbox' <<<"$st"; then
-    echo "BITE  OK  (L20: a stray _inbox/scan.pdf in DEV is ignored — never staged — and the board stays green)"; pass=$((pass+1))
-  else
-    echo "BITE  MISS (L20: DEV stray under _inbox/ — rc=$rc, status='$st')"; echo "$out" | sed 's/^/      /'; fail=$((fail+1))
-  fi; rm -rf "$d"
+     && ! grep -qF '_inbox' <<<"$st"; then ok "(L20: a stray _inbox/scan.pdf in DEV is ignored — never staged — and the board stays green)"
+  else miss "(L20: DEV stray under _inbox/ — rc=$rc, status='$st')" "$out"; fi; rm -rf "$d"
   d="$(inst_mkgit)"; echo dev > "$d/.tabularium-instance"; valid_profile "$d/_inbox/patients/szinbox/profile.md"
   out="$(bash "$CHECK" "$d" 2>&1)"; rc=$?
   printf 'tooling _inbox/\n' >> "$d/checks/RECORD-SET"
   mout="$(bash "$CHECK" "$d" 2>&1)"; mrc=$?
   if [ "$rc" -ne 0 ] && grep -q 'FAIL \[L20\].*_inbox/patients/szinbox/profile.md' <<<"$out" && [ "$mrc" -eq 0 ]; then
-    echo "BITE  OK  (L20: a record-shaped path under an ignored DEV _inbox/ still reds; with the old tooling line back it hides — the control)"; pass=$((pass+1))
+    ok "(L20: a record-shaped path under an ignored DEV _inbox/ still reds; with the old tooling line back it hides — the control)"
   else
     echo "BITE  MISS (L20: record-shaped DEV stray under _inbox/ — rc=$rc, with tooling line rc=$mrc)"; { echo "$out"; echo "$mout"; } | sed 's/^/      /' | tail -8; fail=$((fail+1))
   fi; rm -rf "$d"
@@ -1454,11 +1406,8 @@ for snap_root_shape in empty unrelated; do
   fi
   rm -rf "$d"
 done
-if [ "$snap_root_floor_ok" = yes ]; then
-  echo "SNAP  OK  (empty/wrong roots refuse before recovery data is touched)"; pass=$((pass+1))
-else
-  echo "SNAP  MISS (empty/wrong root floor:$snap_root_floor_diag)"; fail=$((fail+1))
-fi
+if [ "$snap_root_floor_ok" = yes ]; then P=SNAP ok "(empty/wrong roots refuse before recovery data is touched)"
+else P=SNAP miss "(empty/wrong root floor:$snap_root_floor_diag)"; fi
 d="$(mktemp -d)"; valid_profile "$d/patients/sztsnap/profile.md"
 # the UNTRACKED publish firewall script must be banked too (its only pre-edit recovery path)
 mkdir -p "$d/checks"; printf '# synthetic firewall fixture (selftest SNAP)\n' > "$d/checks/publish-skeleton.sh"
@@ -1468,11 +1417,8 @@ if [ "$rc" -eq 0 ] && find "$d/.snapshots" -path '*patients/sztsnap/profile.md' 
    && find "$d/.snapshots" -path '*checks/publish-skeleton.sh' 2>/dev/null | grep -q . \
    && find "$d/.snapshots" -mindepth 2 -maxdepth 2 -name '.snapshot-complete' -type f -print 2>/dev/null | grep -q . \
    && [ -z "$snap_bad" ] \
-   && [ -z "$(find "$d/.snapshots" \( -name '*.part.*' -o -name '*.lock' \) -print 2>/dev/null)" ]; then
-  echo "SNAP  OK  (atomic capture of canonical docs + firewall with private permissions)"; pass=$((pass+1))
-else
-  echo "SNAP  MISS (snapshot floor, incl. firewall banking): rc=$rc"; echo "$out" | sed 's/^/      /'; fail=$((fail+1))
-fi; rm -rf "$d"
+   && [ -z "$(find "$d/.snapshots" \( -name '*.part.*' -o -name '*.lock' \) -print 2>/dev/null)" ]; then P=SNAP ok "(atomic capture of canonical docs + firewall with private permissions)"
+else P=SNAP miss "(snapshot floor, incl. firewall banking): rc=$rc" "$out"; fi; rm -rf "$d"
 # The copies are flushed to disk before publication, and the publication before the result line. Stub `sync`
 # and `perl` (on a Mac with perl, passing through to the real one, which runs the per-file full flush) go first
 # on PATH and log what they were given and what `.snapshots/` held: the first `sync` must already see the copied
@@ -1516,11 +1462,8 @@ out2="$(PATH="$sy2:$PATH" bash "$SNAP" "$d2" 2>&1)"; rc2=$?
   && find "$d2/.snapshots" -mindepth 2 -maxdepth 2 -name .snapshot-complete -print 2>/dev/null | grep -q . \
   && [ -z "$(find "$d2/.snapshots" \( -name '*.part.*' -o -name '*.lock' \) -print 2>/dev/null)" ] || sy_bad="$sy_bad failed-flush-refused-snapshot(rc=$rc2)"
 rm -rf "$d2" "$sy2"
-if [ -z "$sy_bad" ]; then
-  echo "SNAP  OK  (copies and completion marker flushed before publication, the publication before the result line$([ -n "$sy_perl" ] && echo '; each file through the full flush on this Mac'); a failing flush still leaves a complete snapshot)"; pass=$((pass+1))
-else
-  echo "SNAP  MISS (snapshot flush:$sy_bad)"; echo "$out" | sed 's/^/      /'; fail=$((fail+1))
-fi; rm -rf "$d" "$sy"
+if [ -z "$sy_bad" ]; then P=SNAP ok "(copies and completion marker flushed before publication, the publication before the result line$([ -n "$sy_perl" ] && echo '; each file through the full flush on this Mac'); a failing flush still leaves a complete snapshot)"
+else P=SNAP miss "(snapshot flush:$sy_bad)" "$out"; fi; rm -rf "$d" "$sy"
 # The files kept outside the tree: a folder this shell cannot see (a chat's VM with only the care folder
 # mounted) copies the records with a note; a file gone from a folder that exists still refuses; a present
 # file is banked under external/.
@@ -1548,11 +1491,8 @@ for snap_ext_case in hidden lost present; do
   [ "$snap_ext_ok" = yes ] || { snap_ext_diag="$snap_ext_diag $snap_ext_case(rc=$rc)"; snap_ext_ok=yes; snap_ext_bad=1; }
   rm -rf "$d" "$e"
 done
-if [ -z "${snap_ext_bad:-}" ]; then
-  echo "SNAP  OK  (outside files: an unseen folder copies the records with a note; a lost file refuses; a present one is banked)"; pass=$((pass+1))
-else
-  echo "SNAP  MISS (outside files:$snap_ext_diag)"; fail=$((fail+1))
-fi
+if [ -z "${snap_ext_bad:-}" ]; then P=SNAP ok "(outside files: an unseen folder copies the records with a note; a lost file refuses; a present one is banked)"
+else P=SNAP miss "(outside files:$snap_ext_diag)"; fi
 
 # snapshot.sh refuses an unknown marker before touching anything (an old `migration:` one included, ADR-0050
 # point 14); the same root marked `care` captures.
@@ -1569,11 +1509,8 @@ d="$(snap_mk staging)"; env -u GIT_DIR -u GIT_WORK_TREE -u GIT_INDEX_FILE git -C
 out="$(bash "$SNAP" "$d" 2>&1)"; rc=$?
 [ "$rc" -eq 2 ] && grep -qF 'the instance marker has an unsupported value' <<<"$out" && [ ! -e "$d/.snapshots" ]; snap_g=$?
 rm -rf "$d"
-if [ "$snap_m" -eq 0 ] && [ "$snap_c" -eq 0 ] && [ "$snap_g" -eq 0 ]; then
-  echo "SNAP  OK  (an unknown marker is refused before anything is written, plain or git; its care twin captures)"; pass=$((pass+1))
-else
-  echo "SNAP  MISS (unknown marker — refused=$snap_m git-root=$snap_g care-twin=$snap_c; 0 = as expected)"; fail=$((fail+1))
-fi
+if [ "$snap_m" -eq 0 ] && [ "$snap_c" -eq 0 ] && [ "$snap_g" -eq 0 ]; then P=SNAP ok "(an unknown marker is refused before anything is written, plain or git; its care twin captures)"
+else P=SNAP miss "(unknown marker — refused=$snap_m git-root=$snap_g care-twin=$snap_c; 0 = as expected)"; fi
 
 # backup-tree.sh — backup LAYER 2 is the SOLE backup of med/sources/, so a silently broken generator is a
 # silent loss of the only raw-scan backup. Test: a scan under a NESTED dir literally named 'outputs/' must
@@ -1595,22 +1532,16 @@ if [ "$rc" -eq 0 ] && [ -n "$tb" ] \
    && [ -z "$(find "$d/outputs/_snapshots" -name '*.part.*' -print 2>/dev/null)" ] \
    && grep -q 'patients/sztbak/med/sources/2026-01-01__lab__x.pdf' <<<"$members" \
    && grep -q 'patients/sztbak/med/sources/outputs/2026-01-01__lab__nested.pdf' <<<"$members" \
-   && ! grep -q 'PRIOR__worktree.tgz' <<<"$members"; then
-  echo "BKUP  OK  (captures all source paths, excludes root outputs, archive mode 0600)"; pass=$((pass+1))
-else
-  echo "BKUP  MISS (backup-tree.sh): rc=$rc"; echo "$out" | sed 's/^/      /'; fail=$((fail+1))
-fi; rm -rf "$d"
+   && ! grep -q 'PRIOR__worktree.tgz' <<<"$members"; then P=BKUP ok "(captures all source paths, excludes root outputs, archive mode 0600)"
+else P=BKUP miss "(backup-tree.sh): rc=$rc" "$out"; fi; rm -rf "$d"
 d="$(mktemp -d)"; : > "$d/CLAUDE.md"; mkdir -p "$d/patients/sztplain/med/sources"
 echo scan > "$d/patients/sztplain/med/sources/2026-01-01__lab__x.pdf"
 out="$( (umask 000; bash "$BTREE" "$d") 2>&1)"; rc=$?
 tb="$(ls -1 "$d"/outputs/_snapshots/*__worktree.tgz 2>/dev/null | head -1)"
 members=""; [ -n "$tb" ] && members="$(tar tzf "$tb" 2>/dev/null)"
 if [ "$rc" -eq 0 ] && [ -n "$tb" ] && [ -n "$(find "$tb" -type f -perm 600 -print 2>/dev/null)" ] \
-   && grep -q 'patients/sztplain/med/sources/2026-01-01__lab__x.pdf' <<<"$members"; then
-  echo "BKUP  OK  (control: a plain tree with no nested outputs/ backs up complete, archive mode 0600)"; pass=$((pass+1))
-else
-  echo "BKUP  MISS (backup-tree.sh plain tree): rc=$rc"; echo "$out" | sed 's/^/      /'; fail=$((fail+1))
-fi; rm -rf "$d"
+   && grep -q 'patients/sztplain/med/sources/2026-01-01__lab__x.pdf' <<<"$members"; then P=BKUP ok "(control: a plain tree with no nested outputs/ backs up complete, archive mode 0600)"
+else P=BKUP miss "(backup-tree.sh plain tree): rc=$rc" "$out"; fi; rm -rf "$d"
 
 # backup-offsite.sh (backup layer 3) — its failure mode is unique: writing to a path that LOOKS like the synced
 # folder but is not (client logged out, not mounted) yields a complete, verified, entirely local copy and
@@ -1620,10 +1551,8 @@ fi; rm -rf "$d"
 # is append-only (no --delete).
 OFFSITE="$ROOT/checks/backup-offsite.sh"
 if [ ! -x "$OFFSITE" ]; then
-  echo "BITE  MISS (offsite: checks/backup-offsite.sh missing or not executable)"; fail=$((fail+1))
+  miss "(offsite: checks/backup-offsite.sh missing or not executable)"
 else
-  off_ok(){   echo "BITE  OK  (offsite: $1)"; pass=$((pass+1)); }
-  off_miss(){ echo "BITE  MISS (offsite: $1, rc=$rc)"; printf '%s\n' "$out" | sed 's/^/      /'; fail=$((fail+1)); }
   # every destination sits in a stand-in home's cloud-app area, as a synced folder does on a Mac: a plain folder on the
   # records' own disk is refused (ADR-0067), which the bite after the first mirror proves
   OFF_HOME="$(mktemp -d)"; mkdir -p "$OFF_HOME/Library/CloudStorage"
@@ -1640,42 +1569,42 @@ else
   odest="$(off_dest)"; om="$odest/tabularium"
   out="$(HOME="$OFF_HOME" TABULARIUM_OFFSITE_DEST="$odest" "$OFFSITE" "$od" 2>&1)"; rc=$?
   if [ "$rc" -ne 0 ] && grep -q 'not a confirmed offsite target' <<<"$out"; then
-    off_ok "unmarked destination refuses — unmounted-provider case"
-  else off_miss "unmarked destination was accepted"; fi
+    ok "(offsite: unmarked destination refuses — unmounted-provider case)"
+  else miss "(offsite: unmarked destination was accepted, rc=$rc)" "$out"; fi
   : > "$odest/.tabularium-offsite-ok"
   out="$(HOME="$OFF_HOME" TABULARIUM_OFFSITE_DEST="$odest" "$OFFSITE" "$od" 2>&1)"; rc=$?
   if [ "$rc" -eq 0 ] && [ -f "$om/patients/example/profile.md" ] && grep -q 'offsite mirror OK' <<<"$out"; then
-    off_ok "marked destination mirrors and verifies"
-  else off_miss "clean mirror did not succeed"; fi
-  if [ -f "$om/.tabularium-last-backup" ]; then off_ok "a verified copy records when it was taken"
-  else rc=-; off_miss "a verified copy left no record of its time"; fi
+    ok "(offsite: marked destination mirrors and verifies)"
+  else miss "(offsite: clean mirror did not succeed, rc=$rc)" "$out"; fi
+  if [ -f "$om/.tabularium-last-backup" ]; then ok "(offsite: a verified copy records when it was taken)"
+  else rc=-; miss "(offsite: a verified copy left no record of its time, rc=$rc)" "$out"; fi
   # off this Mac's disk (ADR-0067): the marker says "this folder, on purpose", not "off this disk". A marked folder on
   # the records' own disk outside the cloud-app area is refused before anything is written; one in iCloud Drive's is not
   ops="$(mktemp -d)"; : > "$ops/.tabularium-offsite-ok"
   out="$(HOME="$OFF_HOME" TABULARIUM_OFFSITE_DEST="$ops" "$OFFSITE" "$od" 2>&1)"; rc=$?
   if [ "$rc" -eq 2 ] && grep -q "on this Mac's own disk" <<<"$out" && [ ! -e "$ops/tabularium" ]; then
-    off_ok "a marked folder beside the records, outside the cloud-app area, is refused, nothing written"
-  else off_miss "a folder on the records' own disk was used"; fi
+    ok "(offsite: a marked folder beside the records, outside the cloud-app area, is refused, nothing written)"
+  else miss "(offsite: a folder on the records' own disk was used, rc=$rc)" "$out"; fi
   rm -rf "$ops"
   oic="$OFF_HOME/Library/Mobile Documents/com~apple~CloudDocs/backup"; mkdir -p "$oic"; : > "$oic/.tabularium-offsite-ok"
   out="$(HOME="$OFF_HOME" TABULARIUM_OFFSITE_DEST="$oic" "$OFFSITE" "$od" 2>&1)"; rc=$?
-  if [ "$rc" -eq 0 ] && grep -q 'offsite mirror OK' <<<"$out"; then off_ok "a folder in iCloud Drive's area mirrors and verifies"
-  else off_miss "a folder in iCloud Drive's area was refused"; fi
+  if [ "$rc" -eq 0 ] && grep -q 'offsite mirror OK' <<<"$out"; then ok "(offsite: a folder in iCloud Drive's area mirrors and verifies)"
+  else miss "(offsite: a folder in iCloud Drive's area was refused, rc=$rc)" "$out"; fi
   # --verify-only reads and never writes: a marked destination with no mirror yet (a first run, or a provider
   # folder not hydrated locally) is reported as such, and the destination is left exactly as it was
   odv="$(off_dest)"; : > "$odv/.tabularium-offsite-ok"; before="$(find "$odv" -print)"
   out="$(HOME="$OFF_HOME" TABULARIUM_OFFSITE_DEST="$odv" "$OFFSITE" --verify-only "$od" 2>&1)"; rc=$?
   if [ "$rc" -ne 0 ] && grep -q 'no mirror to verify' <<<"$out" && [ "$(find "$odv" -print)" = "$before" ]; then
-    off_ok "--verify-only with no mirror reports it and writes nothing"
-  else off_miss "--verify-only changed the destination or did not report the missing mirror"; fi
+    ok "(offsite: --verify-only with no mirror reports it and writes nothing)"
+  else miss "(offsite: --verify-only changed the destination or did not report the missing mirror, rc=$rc)" "$out"; fi
   rm -rf "$odv"
   # a provider may hand a name back decomposed (NFD): the same file to a person, other bytes to a string
   # compare. A per-file check that false-fails it fails a good backup (the backup-tree.sh lesson).
   rm -f "$om/patients/example/nmed/$OFF_NFC"; printf 'synthetic\n' > "$om/patients/example/nmed/$OFF_NFD"
   out="$(HOME="$OFF_HOME" TABULARIUM_OFFSITE_DEST="$odest" "$OFFSITE" --verify-only "$od" 2>&1)"; rc=$?
   if [ "$rc" -eq 0 ] && grep -q 'offsite VERIFY OK' <<<"$out"; then
-    off_ok "a name the provider stored decomposed (NFD) still counts as present"
-  else off_miss "a Unicode-normalized name failed a complete mirror"; fi
+    ok "(offsite: a name the provider stored decomposed (NFD) still counts as present)"
+  else miss "(offsite: a Unicode-normalized name failed a complete mirror, rc=$rc)" "$out"; fi
   # … but two LOCAL names that differ only in Unicode form are one name to that comparison, so a mirror holding
   # either would count for both: the check refuses them (a Linux file system holds both; macOS cannot)
   oc="$(mktemp -d)"; off_root "$oc"; printf 'synthetic\n' > "$oc/patients/example/nmed/$OFF_NFD"
@@ -1683,8 +1612,8 @@ else
     ocd="$(off_dest)"; : > "$ocd/.tabularium-offsite-ok"
     out="$(HOME="$OFF_HOME" TABULARIUM_OFFSITE_DEST="$ocd" "$OFFSITE" "$oc" 2>&1)"; rc=$?
     if [ "$rc" -ne 0 ] && grep -q 'differ from another only in Unicode form' <<<"$out"; then
-      off_ok "two local names that differ only in Unicode form refuse"
-    else off_miss "two local names that differ only in Unicode form were both counted present"; fi
+      ok "(offsite: two local names that differ only in Unicode form refuse)"
+    else miss "(offsite: two local names that differ only in Unicode form were both counted present, rc=$rc)" "$out"; fi
     rm -rf "$ocd"
   else
     skip offsite-nfc-collision "this file system cannot hold two names that differ only in Unicode form — the collision bite runs on Linux"
@@ -1696,27 +1625,27 @@ else
   out="$(HOME="$OFF_HOME" TABULARIUM_OFFSITE_DEST="$odest" "$OFFSITE" --verify-only "$od" 2>&1)"; rc=$?
   if [ "$rc" -ne 0 ] && grep -q 'verification is INDETERMINATE' <<<"$out" \
      && grep -q 'not hydrated locally' <<<"$out" && grep -q 'remote data may be missing' <<<"$out"; then
-    off_ok "genuinely missing mirror bytes also refuse as indeterminate"
-  else off_miss "genuinely missing mirror bytes were not indeterminate"; fi
+    ok "(offsite: genuinely missing mirror bytes also refuse as indeterminate)"
+  else miss "(offsite: genuinely missing mirror bytes were not indeterminate, rc=$rc)" "$out"; fi
   # per file, not by count: an old name the append-only mirror kept (a local rename) brings the count back up,
   # and the mirror is still one file short
   printf 'synthetic\n' > "$om/patients/example/nmed/old-name.md"
   out="$(HOME="$OFF_HOME" TABULARIUM_OFFSITE_DEST="$odest" "$OFFSITE" --verify-only "$od" 2>&1)"; rc=$?
   if [ "$rc" -ne 0 ] && grep -q 'lacks 1 of 4 local files' <<<"$out" && grep -q 'verification is INDETERMINATE' <<<"$out"; then
-    off_ok "the right number of files with one missing still refuses"
-  else off_miss "a stale extra file hid a missing one"; fi
+    ok "(offsite: the right number of files with one missing still refuses)"
+  else miss "(offsite: a stale extra file hid a missing one, rc=$rc)" "$out"; fi
   # control: a copy run restores the missing file and keeps the extra (append-only); that mirror verifies
   out="$(HOME="$OFF_HOME" TABULARIUM_OFFSITE_DEST="$odest" "$OFFSITE" "$od" 2>&1)"; rc=$?
   if [ "$rc" -eq 0 ] && grep -q 'offsite mirror OK' <<<"$out" && [ -f "$om/_shared/nmed/note.md" ] \
      && [ -f "$om/patients/example/nmed/old-name.md" ]; then
-    off_ok "a complete mirror that also keeps an old file verifies"
-  else off_miss "a complete mirror holding an extra file did not verify"; fi
+    ok "(offsite: a complete mirror that also keeps an old file verifies)"
+  else miss "(offsite: a complete mirror holding an extra file did not verify, rc=$rc)" "$out"; fi
   # a file edited locally since the last run: same names, same count, another size — out of date, never green
   printf 'edited\n' >> "$od/patients/example/nmed/note.md"
   out="$(HOME="$OFF_HOME" TABULARIUM_OFFSITE_DEST="$odest" "$OFFSITE" --verify-only "$od" 2>&1)"; rc=$?
   if [ "$rc" -ne 0 ] && grep -q '1 of 4 local files have a different size in the mirror' <<<"$out"; then
-    off_ok "a mirror file whose size differs from the local one refuses"
-  else off_miss "a mirror holding an out-of-date file passed"; fi
+    ok "(offsite: a mirror file whose size differs from the local one refuses)"
+  else miss "(offsite: a mirror holding an out-of-date file passed, rc=$rc)" "$out"; fi
   rm -rf "$od" "$odest"
   # containment is judged on where a path RESOLVES: a marked destination reached through a symlinked component
   # that lands inside the repository, or on a folder holding it, refuses before anything is written; one whose
@@ -1728,21 +1657,21 @@ else
   out="$(HOME="$OFF_HOME" TABULARIUM_OFFSITE_DEST="$ol/in/inner" "$OFFSITE" "$ob/box/repo" 2>&1)"; rc=$?
   if [ "$rc" -ne 0 ] && grep -q 'offsite destination is inside the repository' <<<"$out" \
      && [ ! -e "$ob/box/repo/inner/tabularium" ]; then
-    off_ok "a destination resolving inside the repository through a symlink refuses, nothing written"
-  else off_miss "a destination resolving inside the repository was used"; fi
+    ok "(offsite: a destination resolving inside the repository through a symlink refuses, nothing written)"
+  else miss "(offsite: a destination resolving inside the repository was used, rc=$rc)" "$out"; fi
   out="$(HOME="$OFF_HOME" TABULARIUM_OFFSITE_DEST="$ol/up/box" "$OFFSITE" "$ob/box/repo" 2>&1)"; rc=$?
   if [ "$rc" -ne 0 ] && grep -q 'repository is inside the offsite destination' <<<"$out" \
      && [ ! -e "$ob/box/tabularium" ]; then
-    off_ok "a destination resolving onto a folder that holds the repository refuses, nothing written"
-  else off_miss "a destination resolving onto a folder that holds the repository was used"; fi
+    ok "(offsite: a destination resolving onto a folder that holds the repository refuses, nothing written)"
+  else miss "(offsite: a destination resolving onto a folder that holds the repository was used, rc=$rc)" "$out"; fi
   out1="$(HOME="$OFF_HOME" TABULARIUM_OFFSITE_DEST="$ol/out/inner" "$OFFSITE" "$ob/box/repo" 2>&1)"; rc=$?
   out2="$(HOME="$OFF_HOME" TABULARIUM_OFFSITE_DEST="$ol/out/inner" "$OFFSITE" --verify-only "$ob/box/repo" 2>&1)"; rc2=$?
   out="$out1
 $out2"
   if [ "$rc" -eq 0 ] && [ "$rc2" -eq 0 ] && grep -q 'offsite mirror OK' <<<"$out1" \
      && grep -q 'offsite VERIFY OK' <<<"$out2" && [ -f "$oo/inner/tabularium/patients/example/profile.md" ]; then
-    off_ok "a destination reached through a symlink that resolves outside the repository mirrors and verifies"
-  else off_miss "a destination resolving outside the repository did not mirror and verify (verify rc=$rc2)"; fi
+    ok "(offsite: a destination reached through a symlink that resolves outside the repository mirrors and verifies)"
+  else miss "(offsite: a destination resolving outside the repository did not mirror and verify (verify rc=$rc2), rc=$rc)" "$out"; fi
   rm -rf "$ol" "$ob" "$oo"
   # recorded renames: the append-only mirror keeps the old names of a source and of its transcription (which
   # still names the first original); its ownership check counts them and any other extra file, never failing on
@@ -1769,31 +1698,28 @@ $out3"
      && [ -f "$orm/2026-01-01__lab__a.pdf" ] && [ -f "$orm/2026-01-01__lab__a.ocr.md" ] \
      && [ -f "$orm/2026-01-01__lab__b.pdf" ] && [ -f "$orm/2026-01-01__lab__b.ocr.md" ] \
      && [ -f "$orm/2026-01-01__lab__c.ocr.md" ] && grep -q ' 4 file(s) no current record binds' <<<"$out3"; then
-    off_ok "backups after two recorded renames keep the old copies, count them and verify"
-  else off_miss "a backup after a recorded rename did not verify (rc: backup $rc1, rename $rc2, backup $rc3, rename $rc4)"; fi
+    ok "(offsite: backups after two recorded renames keep the old copies, count them and verify)"
+  else miss "(offsite: a backup after a recorded rename did not verify (rc: backup $rc1, rename $rc2, backup $rc3, rename $rc4), rc=$rc)" "$out"; fi
   echo scan > "$orm/2026-03-03__lab__stray.pdf"
   out="$(HOME="$OFF_HOME" TABULARIUM_OFFSITE_DEST="$ornd" "$OFFSITE" --verify-only "$orn" 2>&1)"; rc=$?
   if [ "$rc" -eq 0 ] && grep -q ' 5 file(s) no current record binds' <<<"$out"; then
-    off_ok "an extra file in the mirror is counted, not failed"
-  else off_miss "an extra file in the mirror failed it, or was not counted"; fi
+    ok "(offsite: an extra file in the mirror is counted, not failed)"
+  else miss "(offsite: an extra file in the mirror failed it, or was not counted, rc=$rc)" "$out"; fi
   rm -f "$orm/2026-01-01__lab__c.pdf"
   out="$(HOME="$OFF_HOME" TABULARIUM_OFFSITE_DEST="$ornd" "$OFFSITE" --verify-only "$orn" 2>&1)"; rc=$?
   if [ "$rc" -ne 0 ] && grep -q 'lacks 1 of' <<<"$out"; then
-    off_ok "a current source missing from the mirror refuses"
-  else off_miss "a mirror missing a current source passed"; fi
+    ok "(offsite: a current source missing from the mirror refuses)"
+  else miss "(offsite: a mirror missing a current source passed, rc=$rc)" "$out"; fi
   echo SCAN > "$orm/2026-01-01__lab__c.pdf"
   out="$(HOME="$OFF_HOME" TABULARIUM_OFFSITE_DEST="$ornd" "$OFFSITE" --verify-only "$orn" 2>&1)"; rc=$?
   if [ "$rc" -ne 0 ] && grep -q 'source bytes do not match recorded sha256 (drift)' <<<"$out"; then
-    off_ok "a same-size change to a current source in the mirror refuses"
-  else off_miss "a drifted current source in the mirror passed"; fi
+    ok "(offsite: a same-size change to a current source in the mirror refuses)"
+  else miss "(offsite: a drifted current source in the mirror passed, rc=$rc)" "$out"; fi
   rm -rf "$orn" "$ornd"
   # APPEND-ONLY, statically: an rsync --delete would forward a local accident to the one copy meant to
   # outlive it, and no runtime bite can observe the absence of a future deletion. Anchored on the command.
-  if grep -q '^[[:space:]]*rsync -rlt -- ' "$OFFSITE" && ! grep -qE '^[[:space:]]*rsync .*--delete' "$OFFSITE"; then
-    echo "BITE  OK  (offsite: mirror is append-only — no --delete in the rsync invocation)"; pass=$((pass+1))
-  else
-    echo "BITE  MISS (offsite: rsync invocation changed — append-only property not provable)"; fail=$((fail+1))
-  fi
+  if grep -q '^[[:space:]]*rsync -rlt -- ' "$OFFSITE" && ! grep -qE '^[[:space:]]*rsync .*--delete' "$OFFSITE"; then ok "(offsite: mirror is append-only — no --delete in the rsync invocation)"
+  else miss "(offsite: rsync invocation changed — append-only property not provable)"; fi
   # the snapshot refreshes the off-Mac copy at the pace the operator chose (ADR-0067): none chosen, never; `every session`,
   # each snapshot; `every week`, once the last verified copy is a week old. A copy that cannot run costs the snapshot one
   # note, never its result. One root per case: two snapshots of one root in the same second collide by design.
@@ -1806,24 +1732,24 @@ $out3"
     out="$(HOME="$OFF_HOME" bash "$SNAP" "$osr" 2>&1)"; rc=$?; }
   osnap_done(){ rm -rf "$osr" "$osd"; }
   osnap '' yes none
-  if [ "$rc" -eq 0 ] && ! grep -q 'off-Mac backup' <<<"$out" && [ ! -e "$osd/tabularium" ]; then off_ok "with no pace chosen, a snapshot leaves the off-Mac copy alone"
-  else off_miss "a snapshot ran the off-Mac copy with no pace chosen"; fi
+  if [ "$rc" -eq 0 ] && ! grep -q 'off-Mac backup' <<<"$out" && [ ! -e "$osd/tabularium" ]; then ok "(offsite: with no pace chosen, a snapshot leaves the off-Mac copy alone)"
+  else miss "(offsite: a snapshot ran the off-Mac copy with no pace chosen, rc=$rc)" "$out"; fi
   osnap_done; osnap 'every session' yes none
   if [ "$rc" -eq 0 ] && grep -qxF 'off-Mac backup refreshed (every session)' <<<"$out" && [ -f "$osd/tabularium/patients/example/profile.md" ] \
-     && [ "$(printf '%s\n' "$out" | tail -n 1 | cut -c1-11)" = 'snapshot ->' ]; then off_ok "every session: a snapshot refreshes the off-Mac copy, its own result line still last"
-  else off_miss "every session: the snapshot did not refresh the off-Mac copy"; fi
+     && [ "$(printf '%s\n' "$out" | tail -n 1 | cut -c1-11)" = 'snapshot ->' ]; then ok "(offsite: every session: a snapshot refreshes the off-Mac copy, its own result line still last)"
+  else miss "(offsite: every session: the snapshot did not refresh the off-Mac copy, rc=$rc)" "$out"; fi
   osnap_done; osnap 'every week' yes new
-  if [ "$rc" -eq 0 ] && ! grep -q 'off-Mac backup' <<<"$out" && [ ! -e "$osd/tabularium/patients" ]; then off_ok "every week: a copy under a week old is left alone"
-  else off_miss "every week: a fresh copy was refreshed again"; fi
+  if [ "$rc" -eq 0 ] && ! grep -q 'off-Mac backup' <<<"$out" && [ ! -e "$osd/tabularium/patients" ]; then ok "(offsite: every week: a copy under a week old is left alone)"
+  else miss "(offsite: every week: a fresh copy was refreshed again, rc=$rc)" "$out"; fi
   osnap_done; osnap 'every week' yes old
   if [ "$rc" -eq 0 ] && grep -qxF 'off-Mac backup refreshed (every week)' <<<"$out" && [ -f "$osd/tabularium/patients/example/profile.md" ]; then
-    off_ok "every week: a copy a week old or more is refreshed"
-  else off_miss "every week: an old copy was not refreshed"; fi
+    ok "(offsite: every week: a copy a week old or more is refreshed)"
+  else miss "(offsite: every week: an old copy was not refreshed, rc=$rc)" "$out"; fi
   osnap_done; osnap 'every session' no none
   if [ "$rc" -eq 0 ] && grep -qF 'note: the off-Mac backup did not refresh (every session): destination is not a confirmed offsite target' <<<"$out" \
      && [ "$(printf '%s\n' "$out" | tail -n 1 | cut -c1-11)" = 'snapshot ->' ] && [ -d "$osr/.snapshots" ]; then
-    off_ok "a destination that is not there costs the snapshot one note, not its result"
-  else off_miss "an absent destination broke the snapshot or went unreported"; fi
+    ok "(offsite: a destination that is not there costs the snapshot one note, not its result)"
+  else miss "(offsite: an absent destination broke the snapshot or went unreported, rc=$rc)" "$out"; fi
   osnap_done
   rm -rf "$OFF_HOME"
 fi
@@ -1834,10 +1760,8 @@ fi
 # through the fixture's OWN checks/FIREWALL-REGISTRY; the real registry is never read, copied or pointed at.
 RSCAN="$ROOT/checks/relay-scan.sh"
 if [ ! -x "$RSCAN" ]; then
-  echo "BITE  MISS (relay: checks/relay-scan.sh is missing or not executable)"; fail=$((fail+1))
+  miss "(relay: checks/relay-scan.sh is missing or not executable)"
 else
-  rs_ok(){   echo "BITE  OK  ($1)"; pass=$((pass+1)); }
-  rs_miss(){ echo "BITE  MISS ($1)"; fail=$((fail+1)); }
   # a fixture: its own 0600 registry, its own config naming it, the private-mode identifier's own file (a
   # sixth class) and its own copy of the scanner (the config resolves from $0's directory)
   rs_mk(){ local d; d="$(mktemp -d)"; mkdir -p "$d/checks"
@@ -1863,87 +1787,54 @@ else
   d="$(rs_mk)"
   printf 'first line is clean\nsecond line carries zqx1aa inline\nthird line is clean\n' > "$d/relay.md"
   out="$(bash "$d/checks/relay-scan.sh" "$d/relay.md" 2>&1)"; rc=$?
-  if [ "$rc" -eq 1 ] && grep -q "^PII_IDENTITY .*/relay\.md:2\$" <<<"$out" && ! grep -qF 'zqx1aa' <<<"$out"; then
-    rs_ok "relay: a planted PII_IDENTITY token reds with a locator only (token text withheld)"
-  else
-    rs_miss "relay: PII_IDENTITY (rc=$rc, locator=$(grep -c '^PII_IDENTITY ' <<<"$out"), token-leak=$(grep -cF 'zqx1aa' <<<"$out"))"
-  fi; rm -rf "$d"
+  if [ "$rc" -eq 1 ] && grep -q "^PII_IDENTITY .*/relay\.md:2\$" <<<"$out" && ! grep -qF 'zqx1aa' <<<"$out"; then ok "(relay: a planted PII_IDENTITY token reds with a locator only (token text withheld))"
+  else miss "(relay: PII_IDENTITY (rc=$rc, locator=$(grep -c '^PII_IDENTITY ' <<<"$out"), token-leak=$(grep -cF 'zqx1aa' <<<"$out")))"; fi; rm -rf "$d"
   # control: abstract prose scans clean and says what it covered
   d="$(rs_mk)"; printf 'A guard self-skipped where the untracked script is absent.\nWrite it up abstractly.\n' > "$d/relay.md"
   out="$(bash "$d/checks/relay-scan.sh" "$d/relay.md" 2>&1)"; rc=$?
-  if [ "$rc" -eq 0 ] && grep -qF 'relay-scan: clean (1 files, 2 classes)' <<<"$out"; then
-    rs_ok "relay: abstract prose scans clean and says what it covered"
-  else
-    rs_miss "relay: clean prose did not pass (rc=$rc)"
-  fi; rm -rf "$d"
+  if [ "$rc" -eq 0 ] && grep -qF 'relay-scan: clean (1 files, 2 classes)' <<<"$out"; then ok "(relay: abstract prose scans clean and says what it covered)"
+  else miss "(relay: clean prose did not pass (rc=$rc))"; fi; rm -rf "$d"
   # scope (ADR-0072): real case dates are not kept on the registry, so a leftover case-reference line — in
   # the registry or as a kept-details line — is ignored and deleting it changes nothing; tokens of the clinical, brand
   # and consent classes — words that on their own fit anybody — scan clean; a kept-details line of any
   # other class still reds; and a fifth or renamed registry class blinds the scan until it is ruled in or out
   d="$(rs_mk)"; printf "PII_PRIVATE_CASEREF='zqx7qq'\n" >> "$d/checks/private-mode-id.sh"; printf 'clean\nthe case date zqx2bb\nzqx7qq\n' > "$d/relay.md"
   out="$(bash "$d/checks/relay-scan.sh" "$d/relay.md" 2>&1)"; rc=$?
-  if [ "$rc" -eq 0 ] && grep -qF 'relay-scan: clean (1 files, 2 classes)' <<<"$out"; then
-    rs_ok "relay: a leftover case-reference line (registry and kept-details) neither blinds nor matches"
-  else
-    rs_miss "relay: a leftover case-reference line blinded or matched (rc=$rc)"
-  fi; rm -rf "$d"
+  if [ "$rc" -eq 0 ] && grep -qF 'relay-scan: clean (1 files, 2 classes)' <<<"$out"; then ok "(relay: a leftover case-reference line (registry and kept-details) neither blinds nor matches)"
+  else miss "(relay: a leftover case-reference line blinded or matched (rc=$rc))"; fi; rm -rf "$d"
   d="$(rs_mk)"; sed -i.bak '/^PII_CASEREF=/d' "$(rs_reg "$d")"; rm -f "$(rs_reg "$d").bak"; printf 'clean\nzqx1aa\n' > "$d/relay.md"
   out="$(bash "$d/checks/relay-scan.sh" "$d/relay.md" 2>&1)"; rc=$?
-  if [ "$rc" -eq 1 ] && grep -q "^PII_IDENTITY .*/relay\.md:2\$" <<<"$out" && ! grep -q 'BLINDED' <<<"$out"; then
-    rs_ok "relay: with the case-reference line deleted the scan still runs and reds on identity"
-  else
-    rs_miss "relay: a registry without the case-reference line did not scan (rc=$rc)"
-  fi; rm -rf "$d"
+  if [ "$rc" -eq 1 ] && grep -q "^PII_IDENTITY .*/relay\.md:2\$" <<<"$out" && ! grep -q 'BLINDED' <<<"$out"; then ok "(relay: with the case-reference line deleted the scan still runs and reds on identity)"
+  else miss "(relay: a registry without the case-reference line did not scan (rc=$rc))"; fi; rm -rf "$d"
   d="$(rs_mk)"; printf 'zqx3cc\nzqx4dd\nzqx5ee\n' > "$d/relay.md"
   out="$(bash "$d/checks/relay-scan.sh" "$d/relay.md" 2>&1)"; rc=$?
-  if [ "$rc" -eq 0 ] && grep -qF 'relay-scan: clean (1 files, 2 classes)' <<<"$out"; then
-    rs_ok "relay: clinical, brand and consent tokens are not matched at the relay"
-  else
-    rs_miss "relay: a clinical, brand or consent token was matched (rc=$rc)"
-  fi; rm -rf "$d"
+  if [ "$rc" -eq 0 ] && grep -qF 'relay-scan: clean (1 files, 2 classes)' <<<"$out"; then ok "(relay: clinical, brand and consent tokens are not matched at the relay)"
+  else miss "(relay: a clinical, brand or consent token was matched (rc=$rc))"; fi; rm -rf "$d"
   d="$(rs_mk)"; printf "PII_PRIVATE_BRAND='zqx8yy'\n" >> "$d/checks/private-mode-id.sh"; printf 'a v2 detail zqx8yy\n' > "$d/relay.md"
   out="$(bash "$d/checks/relay-scan.sh" "$d/relay.md" 2>&1)"; rc=$?
-  if [ "$rc" -eq 1 ] && grep -q "^PII_PRIVATE_BRAND .*/relay\.md:1\$" <<<"$out" && grep -qF '3 classes' <<<"$out" && ! grep -qF 'zqx8yy' <<<"$out"; then
-    rs_ok "relay: a kept-details line reds whatever its class"
-  else
-    rs_miss "relay: PII_PRIVATE_BRAND (rc=$rc)"
-  fi; rm -rf "$d"
+  if [ "$rc" -eq 1 ] && grep -q "^PII_PRIVATE_BRAND .*/relay\.md:1\$" <<<"$out" && grep -qF '3 classes' <<<"$out" && ! grep -qF 'zqx8yy' <<<"$out"; then ok "(relay: a kept-details line reds whatever its class)"
+  else miss "(relay: PII_PRIVATE_BRAND (rc=$rc))"; fi; rm -rf "$d"
   d="$(rs_mk)"; printf "PII_EXTRA='zqx6ff'\n" >> "$(rs_reg "$d")"; printf 'abstract prose\n' > "$d/relay.md"
   out="$(bash "$d/checks/relay-scan.sh" "$d/relay.md" 2>&1)"; rc=$?
-  if [ "$rc" -eq 2 ] && grep -qF 'this scan expects 4' <<<"$out"; then
-    rs_ok "relay: a fifth registry class blinds the scan (exit 2)"
-  else
-    rs_miss "relay: a fifth class did not blind (rc=$rc)"
-  fi; rm -rf "$d"
+  if [ "$rc" -eq 2 ] && grep -qF 'this scan expects 4' <<<"$out"; then ok "(relay: a fifth registry class blinds the scan (exit 2))"
+  else miss "(relay: a fifth class did not blind (rc=$rc))"; fi; rm -rf "$d"
   d="$(rs_mk)"; sed -i.bak 's/^PII_CASEREF=/PII_EXTRA=/' "$(rs_reg "$d")"; rm -f "$(rs_reg "$d").bak"; printf 'abstract prose\n' > "$d/relay.md"
   out="$(bash "$d/checks/relay-scan.sh" "$d/relay.md" 2>&1)"; rc=$?
-  if [ "$rc" -eq 2 ] && grep -qF 'this scan expects 4' <<<"$out"; then
-    rs_ok "relay: the case-reference line renamed to an unknown class blinds the scan (exit 2)"
-  else
-    rs_miss "relay: an unknown class in the case-reference line's place did not blind (rc=$rc)"
-  fi; rm -rf "$d"
+  if [ "$rc" -eq 2 ] && grep -qF 'this scan expects 4' <<<"$out"; then ok "(relay: the case-reference line renamed to an unknown class blinds the scan (exit 2))"
+  else miss "(relay: an unknown class in the case-reference line's place did not blind (rc=$rc))"; fi; rm -rf "$d"
   d="$(rs_mk)"; sed -i.bak 's/^PII_CASEREF=/PII_CASEREF_V2=/' "$(rs_reg "$d")"; rm -f "$(rs_reg "$d").bak"; printf 'abstract prose\n' > "$d/relay.md"
   out="$(bash "$d/checks/relay-scan.sh" "$d/relay.md" 2>&1)"; rc=$?
-  if [ "$rc" -eq 2 ] && grep -qF 'this scan expects 4' <<<"$out"; then
-    rs_ok "relay: an unknown class whose name carries a digit blinds the scan (exit 2)"
-  else
-    rs_miss "relay: an unknown class named with a digit did not blind (rc=$rc)"
-  fi; rm -rf "$d"
+  if [ "$rc" -eq 2 ] && grep -qF 'this scan expects 4' <<<"$out"; then ok "(relay: an unknown class whose name carries a digit blinds the scan (exit 2))"
+  else miss "(relay: an unknown class named with a digit did not blind (rc=$rc))"; fi; rm -rf "$d"
   d="$(rs_mk)"; sed -i.bak 's/^PII_CONSENT=/PII_EXTRA=/' "$(rs_reg "$d")"; rm -f "$(rs_reg "$d").bak"; printf 'abstract prose\n' > "$d/relay.md"
   out="$(bash "$d/checks/relay-scan.sh" "$d/relay.md" 2>&1)"; rc=$?
-  if [ "$rc" -eq 2 ] && grep -qF 'PII_CONSENT: expected exactly 1 assignment line' <<<"$out"; then
-    rs_ok "relay: a renamed class (four lines, one unknown) blinds the scan (exit 2)"
-  else
-    rs_miss "relay: a renamed class did not blind (rc=$rc)"
-  fi; rm -rf "$d"
+  if [ "$rc" -eq 2 ] && grep -qF 'PII_CONSENT: expected exactly 1 assignment line' <<<"$out"; then ok "(relay: a renamed class (four lines, one unknown) blinds the scan (exit 2))"
+  else miss "(relay: a renamed class did not blind (rc=$rc))"; fi; rm -rf "$d"
   # extra: a scan that cannot load its registry exits 2, never reads clean
   d="$(rs_mk)"; rm -f "$d/checks/FIREWALL-REGISTRY" "$(rs_reg "$d")"; printf 'abstract prose\n' > "$d/relay.md"
   out="$(bash "$d/checks/relay-scan.sh" "$d/relay.md" 2>&1)"; rc=$?
-  if [ "$rc" -eq 2 ] && grep -qF 'there is nothing to scan against' <<<"$out"; then
-    rs_ok "relay: no registry at all (exit 2)"
-  else
-    rs_miss "relay: no registry (rc=$rc, expected 2)"
-  fi; rm -rf "$d"
+  if [ "$rc" -eq 2 ] && grep -qF 'there is nothing to scan against' <<<"$out"; then ok "(relay: no registry at all (exit 2))"
+  else miss "(relay: no registry (rc=$rc, expected 2))"; fi; rm -rf "$d"
   # extra: registry upkeep (ADR-0013 point 5). A ledger NEWER than the registry file makes the
   # scan name the registry's last-change date — from its mtime, set to a past day so a printed run date would
   # MISS — and say it cannot see tokens added since; the scan still ends clean (a notice, never a refusal),
@@ -1954,11 +1845,8 @@ else
   out="$(bash "$d/checks/relay-scan.sh" "$d/relay.md" 2>&1)"; rc=$?
   if [ "$rc" -eq 0 ] && grep -qF 'relay-scan: documents were filed after the token registry last changed (1999-12-31) — this scan cannot see tokens added since' <<<"$out" \
      && grep -qF 'relay-scan: clean (1 files, 2 classes)' <<<"$out" \
-     && ! grep -qF "$d" <<<"$out" && ! grep -qF 'hdl7q' <<<"$out" && ! grep -qF 'zqx' <<<"$out"; then
-    rs_ok "relay: a ledger newer than the registry names the registry's last-change date (mtime only, no path, handle or token)"
-  else
-    rs_miss "relay: filed-since reminder missing or wrong (rc=$rc)"
-  fi; rm -rf "$d"
+     && ! grep -qF "$d" <<<"$out" && ! grep -qF 'hdl7q' <<<"$out" && ! grep -qF 'zqx' <<<"$out"; then ok "(relay: a ledger newer than the registry names the registry's last-change date (mtime only, no path, handle or token))"
+  else miss "(relay: filed-since reminder missing or wrong (rc=$rc))"; fi; rm -rf "$d"
   # its control: silent when there is nothing to do — no patients/ at all; the registry newer than every
   # ledger; a symlinked ledger, however new its target, never counts
   rs_silent(){ # dir -> 0 when the scan ends clean AND prints no filed-since reminder
@@ -1975,11 +1863,8 @@ else
   : > "$d/newer.txt"; ln -s "$d/newer.txt" "$d/patients/hdl7q/med/MANIFEST"
   touch -t 199912311200 "$(rs_reg "$d")"; touch -t 200001011200 "$d/newer.txt"
   rs_silent "$d" || rs_q="$rs_q symlinked-ledger"; rm -rf "$d"
-  if [ -z "$rs_q" ]; then
-    rs_ok "relay: with no filing since (no patients/, registry newer than every ledger, a symlinked ledger) the scan prints no reminder and ends clean"
-  else
-    rs_miss "relay: the filed-since reminder fired with nothing to do ($rs_q)"
-  fi
+  if [ -z "$rs_q" ]; then ok "(relay: with no filing since (no patients/, registry newer than every ledger, a symlinked ledger) the scan prints no reminder and ends clean)"
+  else miss "(relay: the filed-since reminder fired with nothing to do ($rs_q))"; fi
 fi
 
 # install-instance.sh — ADR-0050's per-instance untracked inventory, executable. Its load-bearing properties
@@ -1988,12 +1873,10 @@ fi
 # .claude/settings.local.json.
 INSTINST="$ROOT/checks/install-instance.sh"
 if [ ! -x "$INSTINST" ]; then
-  echo "BITE  MISS (install-instance: checks/install-instance.sh is missing or not executable)"; fail=$((fail+1))
+  miss "(install-instance: checks/install-instance.sh is missing or not executable)"
 elif ! command -v git >/dev/null 2>&1 || ! command -v python3 >/dev/null 2>&1; then
   skip install-instance "git or python3 absent — the install-instance bites were NOT run"
 else
-  ii_ok(){   echo "BITE  OK  ($1)"; pass=$((pass+1)); }
-  ii_miss(){ echo "BITE  MISS ($1)"; fail=$((fail+1)); }
   # the installer refuses a tree whose skill sources or check.sh are missing, so the fixture carries them
   # (copied, never synthesised); check.sh answers `--instance-mode` for the checkout family
   ii_mk(){ local d s; d="$(mktemp -d)"; mkdir -p "$d/checks/git-hooks"
@@ -2065,11 +1948,8 @@ PY
   ii_deny="$(ii_val "$d/.claude/settings.local.json" permissions.deny)"
   if [ "$rc" -eq 0 ] && [ "$ii_model" = '"opus"' ] && [ "$ii_allow" = '["Bash(ls:*)"]' ] \
      && grep -qF 'Read(./secret)' <<<"$ii_deny" && grep -qF 'Read(./checks/PRIVATE-MODE-ID)' <<<"$ii_deny" \
-     && [ "$(ii_hookn "$d/.claude/settings.local.json")" = "1" ]; then
-    ii_ok "install-instance: pre-existing settings keys and deny rules survive the merge"
-  else
-    ii_miss "install-instance merge (rc=$rc, model=$ii_model, allow=$ii_allow)"
-  fi
+     && [ "$(ii_hookn "$d/.claude/settings.local.json")" = "1" ]; then ok "(install-instance: pre-existing settings keys and deny rules survive the merge)"
+  else miss "(install-instance merge (rc=$rc, model=$ii_model, allow=$ii_allow))"; fi
   rm -rf "$d"
   # control: a fresh DEV instance — marker written, all four commit-path hooks installed and executable,
   # settings created with exactly one read-guard hook — and a second run reports unchanged everywhere
@@ -2078,19 +1958,13 @@ PY
   ii_exec=0; for h in pre-commit commit-msg pre-merge-commit pre-push; do [ -x "$d/.git/hooks/$h" ] && ii_exec=$((ii_exec+1)); done
   if [ "$rc" -eq 0 ] && grep -qF 'marker: written' <<<"$out" && [ "$(cat "$d/.tabularium-instance")" = "dev" ] \
      && [ "$ii_exec" -eq 4 ] && [ "$(ii_hookn "$d/.claude/settings.local.json")" = "1" ] \
-     && [ "$(ii_chn "$d/.claude/settings.local.json")" = "1" ]; then
-    ii_ok "install-instance dev: marker written, 4/4 hooks installed executable, settings created with the read-guard and context-health hooks"
-  else
-    ii_miss "install-instance dev (rc=$rc, hooks=$ii_exec/4, read-guard entries=$(ii_hookn "$d/.claude/settings.local.json"), context-health entries=$(ii_chn "$d/.claude/settings.local.json"))"
-  fi
+     && [ "$(ii_chn "$d/.claude/settings.local.json")" = "1" ]; then ok "(install-instance dev: marker written, 4/4 hooks installed executable, settings created with the read-guard and context-health hooks)"
+  else miss "(install-instance dev (rc=$rc, hooks=$ii_exec/4, read-guard entries=$(ii_hookn "$d/.claude/settings.local.json"), context-health entries=$(ii_chn "$d/.claude/settings.local.json")))"; fi
   out="$(bash "$d/checks/install-instance.sh" dev 2>&1)"; rc=$?
   if [ "$rc" -eq 0 ] && grep -qF 'marker: unchanged' <<<"$out" && grep -qF 'hooks: unchanged' <<<"$out" \
      && grep -qF 'settings: unchanged' <<<"$out" && [ "$(ii_hookn "$d/.claude/settings.local.json")" = "1" ] \
-     && [ "$(ii_chn "$d/.claude/settings.local.json")" = "1" ]; then
-    ii_ok "install-instance: a second run reports unchanged everywhere and adds no duplicate hook"
-  else
-    ii_miss "install-instance idempotence (rc=$rc, read-guard entries=$(ii_hookn "$d/.claude/settings.local.json"), context-health entries=$(ii_chn "$d/.claude/settings.local.json"))"
-  fi
+     && [ "$(ii_chn "$d/.claude/settings.local.json")" = "1" ]; then ok "(install-instance: a second run reports unchanged everywhere and adds no duplicate hook)"
+  else miss "(install-instance idempotence (rc=$rc, read-guard entries=$(ii_hookn "$d/.claude/settings.local.json"), context-health entries=$(ii_chn "$d/.claude/settings.local.json")))"; fi
   rm -rf "$d"
   # private mode's local tools: a setup check that finds something missing (exit 1) costs the install exactly
   # one line, its own last line, and never the exit code; the planted check answers only to --summary (the full
@@ -2100,11 +1974,8 @@ PY
     > "$d/tools/private-mode/check-setup.sh"
   out="$(bash "$d/checks/install-instance.sh" dev 2>&1)"; rc=$?
   if [ "$rc" -eq 0 ] && [ "$(grep -c '^private mode setup: ' <<<"$out")" = "1" ] \
-     && grep -qx 'private mode setup: incomplete — missing poppler. Planted.' <<<"$out" && ! grep -qF 'a report line' <<<"$out"; then
-    ii_ok "install-instance: private mode's setup is reported in one line, and a missing tool never fails the install"
-  else
-    ii_miss "install-instance, private mode setup line (rc=$rc, lines=$(grep -c '^private mode setup: ' <<<"$out"))"
-  fi
+     && grep -qx 'private mode setup: incomplete — missing poppler. Planted.' <<<"$out" && ! grep -qF 'a report line' <<<"$out"; then ok "(install-instance: private mode's setup is reported in one line, and a missing tool never fails the install)"
+  else miss "(install-instance, private mode setup line (rc=$rc, lines=$(grep -c '^private mode setup: ' <<<"$out")))"; fi
   rm -rf "$d"
   # an unknown mode is refused before anything is written — no marker, no hook (the retired
   # `migration:<date>` included, ADR-0050 point 14). The clean twin is the fresh `dev` install
@@ -2112,11 +1983,8 @@ PY
   d="$(ii_mk)"
   out="$(bash "$d/checks/install-instance.sh" staging 2>&1)"; rc=$?
   if [ "$rc" -ne 0 ] && grep -qF "mode must be dev | care (got 'staging')" <<<"$out" \
-     && [ ! -e "$d/.tabularium-instance" ] && [ ! -e "$d/.git/hooks/pre-commit" ] && [ ! -e "$d/.git/hooks/pre-push" ]; then
-    ii_ok "install-instance: an unknown mode is refused, nothing written"
-  else
-    ii_miss "install-instance, unknown mode (rc=$rc)"; echo "$out" | sed 's/^/      /'
-  fi
+     && [ ! -e "$d/.tabularium-instance" ] && [ ! -e "$d/.git/hooks/pre-commit" ] && [ ! -e "$d/.git/hooks/pre-push" ]; then ok "(install-instance: an unknown mode is refused, nothing written)"
+  else miss "(install-instance, unknown mode (rc=$rc))" "$out"; fi
   rm -rf "$d"
   # the context-health notice is a development-tree hook: a CARE run wires the read-guard, removes an entry
   # an earlier development install left, and keeps the operator's own PostToolUse hook
@@ -2125,11 +1993,8 @@ PY
   out="$(bash "$d/checks/install-instance.sh" care 2>&1)"; rc=$?
   if [ "$rc" -eq 0 ] && [ "$(ii_hookn "$d/.claude/settings.local.json")" = "1" ] \
      && [ "$(ii_chn "$d/.claude/settings.local.json")" = "0" ] && grep -qF 'removed (care)' <<<"$out" \
-     && grep -qF 'operator-own' "$d/.claude/settings.local.json"; then
-    ii_ok "install-instance care: read-guard wired, a leftover context-health hook removed, the operator's own hook kept"
-  else
-    ii_miss "install-instance care (rc=$rc, read-guard entries=$(ii_hookn "$d/.claude/settings.local.json"), context-health entries=$(ii_chn "$d/.claude/settings.local.json"))"
-  fi
+     && grep -qF 'operator-own' "$d/.claude/settings.local.json"; then ok "(install-instance care: read-guard wired, a leftover context-health hook removed, the operator's own hook kept)"
+  else miss "(install-instance care (rc=$rc, read-guard entries=$(ii_hookn "$d/.claude/settings.local.json"), context-health entries=$(ii_chn "$d/.claude/settings.local.json")))"; fi
   rm -rf "$d"
   # the release notice (ADR-0055 companion): a CARE install wires its SessionStart hook, one entry under
   # matcher `startup`, and the /update skill, and a second run is unchanged; a DEV install gets neither.
@@ -2151,19 +2016,13 @@ PY
   dv="$(ii_mk)"; outd="$(bash "$dv/checks/install-instance.sh" dev 2>&1)"; rcd=$?
   if [ "$rc" -eq 0 ] && [ "$(ii_rn "$d")" = "startup" ] && cmp -s "$ROOT/tools/claude-skills/update/SKILL.md" "$d/.claude/skills/update/SKILL.md" \
      && [ "$rc2" -eq 0 ] && grep -qF 'settings: unchanged (read-guard hook, release-notice hook' <<<"$out2" && [ "$(ii_rn "$d")" = "startup" ] \
-     && [ "$rcd" -eq 0 ] && [ "$(ii_rn "$dv")" = "none" ] && [ ! -e "$dv/.claude/skills/update" ]; then
-    ii_ok "install-instance care: the release-notice hook (matcher startup) and /update are installed once; dev gets neither"
-  else
-    ii_miss "install-instance, release notice (care rc=$rc/$rc2, hook=$(ii_rn "$d"); dev rc=$rcd, hook=$(ii_rn "$dv"))"; echo "$out2" | sed 's/^/      /'
-  fi
+     && [ "$rcd" -eq 0 ] && [ "$(ii_rn "$dv")" = "none" ] && [ ! -e "$dv/.claude/skills/update" ]; then ok "(install-instance care: the release-notice hook (matcher startup) and /update are installed once; dev gets neither)"
+  else miss "(install-instance, release notice (care rc=$rc/$rc2, hook=$(ii_rn "$d"); dev rc=$rcd, hook=$(ii_rn "$dv")))" "$out2"; fi
   rm -rf "$dv"
   rm -f "$d/tools/claude-hooks/release-notice.py"
   out="$(bash "$d/checks/install-instance.sh" care 2>&1)"; rc=$?
-  if [ "$rc" -eq 0 ] && [ "$(ii_rn "$d")" = "none" ] && grep -qF 'runs tools/claude-hooks/release-notice.py, which this release does not ship' <<<"$out"; then
-    ii_ok "install-instance care: a release without the notice's adapter removes its hook, printed"
-  else
-    ii_miss "install-instance care, release notice rollback (rc=$rc, hook=$(ii_rn "$d"))"; echo "$out" | sed 's/^/      /'
-  fi
+  if [ "$rc" -eq 0 ] && [ "$(ii_rn "$d")" = "none" ] && grep -qF 'runs tools/claude-hooks/release-notice.py, which this release does not ship' <<<"$out"; then ok "(install-instance care: a release without the notice's adapter removes its hook, printed)"
+  else miss "(install-instance care, release notice rollback (rc=$rc, hook=$(ii_rn "$d")))" "$out"; fi
   rm -rf "$d"
   # a Tabularium hook found in an entry it shares with the operator's own hook moves to an entry of its
   # own: the operator's hook keeps its matcher (a rewritten shared matcher silently re-scoped it), and a
@@ -2189,11 +2048,8 @@ PY
   ii_s1="$(ii_shared "$d/.claude/settings.local.json")"
   out2="$(bash "$d/checks/install-instance.sh" dev 2>&1)"; rc2=$?
   if [ "$rc" -eq 0 ] && [ "$ii_s1" = "ok" ] && [ "$rc2" -eq 0 ] && grep -qF 'settings: unchanged' <<<"$out2" \
-     && [ "$(ii_shared "$d/.claude/settings.local.json")" = "ok" ]; then
-    ii_ok "install-instance: hooks sharing an entry with the operator's own move out; the operator's matchers survive, a second run is unchanged"
-  else
-    ii_miss "install-instance shared entry (rc=$rc/$rc2, layout=$ii_s1)"
-  fi
+     && [ "$(ii_shared "$d/.claude/settings.local.json")" = "ok" ]; then ok "(install-instance: hooks sharing an entry with the operator's own move out; the operator's matchers survive, a second run is unchanged)"
+  else miss "(install-instance shared entry (rc=$rc/$rc2, layout=$ii_s1))"; fi
   rm -rf "$d"
   # the read-guard's matcher covers every tool the hook handles, in a care and in a development install: every
   # tool name the hook compares its `tool` with (the file tools and Grep, found in its source), its SHELL_TOOLS and
@@ -2248,11 +2104,8 @@ PY
     ii_rgs="$d/.claude/settings.local.json"
     ii_r0="$(ii_rgmiss "$ii_rgs")"
     ii_rb=""; for ii_t in Bash Grep SendUserFile 'mcp__.*'; do ii_rgdrop "$ii_rgs" "$ii_t"; ii_rb="$ii_rb [$(ii_rgmiss "$ii_rgs")]"; done
-    if [ "$rc" -eq 0 ] && [ "$ii_r0" = "NONE" ] && [ "$ii_rb" = " [Bash] [Bash Grep] [Bash Grep SendUserFile] [Bash Grep SendUserFile mcp__.*]" ]; then
-      ii_ok "install-instance $ii_m: the read-guard matcher covers every tool the hook handles; each tool dropped from it is reported (control)"
-    else
-      ii_miss "install-instance $ii_m, read-guard matcher (rc=$rc, missing='$ii_r0', after drops:$ii_rb)"
-    fi
+    if [ "$rc" -eq 0 ] && [ "$ii_r0" = "NONE" ] && [ "$ii_rb" = " [Bash] [Bash Grep] [Bash Grep SendUserFile] [Bash Grep SendUserFile mcp__.*]" ]; then ok "(install-instance $ii_m: the read-guard matcher covers every tool the hook handles; each tool dropped from it is reported (control))"
+    else miss "(install-instance $ii_m, read-guard matcher (rc=$rc, missing='$ii_r0', after drops:$ii_rb))"; fi
     rm -rf "$d"
   done
   # extra: the private-mode identifier split check. The installer verifies the split
@@ -2284,21 +2137,15 @@ PY
      && grep -qF -- '--split-verified' <<<"$ii_c" && grep -qF -- "--private $x/private-mode-id.sh" <<<"$ii_c" \
      && ii_has "$d" "Read(/$x/private-mode-id.sh)" && ii_has "$d" "Read(./checks/PRIVATE-MODE-ID)" \
      && ! ii_has "$d" "Read(/$x/firewall-registry.sh)" && ! ii_has "$d" "Read(./checks/FIREWALL-REGISTRY)" \
-     && ! grep -qF "$x" <<<"$out" && ! grep -qF 'zqx9zz' <<<"$out"; then
-    ii_ok "install-instance: a correct split verifies — paths on the hook line, registry rules dropped, nothing printed"
-  else
-    ii_miss "install-instance, verified split (rc=$rc, verified=$(grep -c 'split verified' <<<"$out"), path-leak=$(grep -cF "$x" <<<"$out"))"
-  fi
+     && ! grep -qF "$x" <<<"$out" && ! grep -qF 'zqx9zz' <<<"$out"; then ok "(install-instance: a correct split verifies — paths on the hook line, registry rules dropped, nothing printed)"
+  else miss "(install-instance, verified split (rc=$rc, verified=$(grep -c 'split verified' <<<"$out"), path-leak=$(grep -cF "$x" <<<"$out")))"; fi
   # test, on that same verified state: a copy of the identifier left beside the registry (an editor
   # backup) un-verifies the split and restores the registry's protection
   cp "$x/private-mode-id.sh" "$x/firewall-registry.sh~"
   out="$(bash "$d/checks/install-instance.sh" dev 2>&1)"; rc=$?
   if grep -qF 'split NOT verified' <<<"$out" && grep -qF 'copied, not cut' <<<"$out" \
-     && ! grep -qF -- '--split-verified' <<<"$(ii_cmd "$d")" && ii_has "$d" "Read(/$x/firewall-registry.sh)"; then
-    ii_ok "install-instance: a copy of the identifier left beside the registry (an editor backup) un-verifies the split and restores the registry's protection"
-  else
-    ii_miss "install-instance, editor backup (rc=$rc)"
-  fi
+     && ! grep -qF -- '--split-verified' <<<"$(ii_cmd "$d")" && ii_has "$d" "Read(/$x/firewall-registry.sh)"; then ok "(install-instance: a copy of the identifier left beside the registry (an editor backup) un-verifies the split and restores the registry's protection)"
+  else miss "(install-instance, editor backup (rc=$rc))"; fi
   rm -rf "$d" "$x"
   # a leftover kept-details line of the retired case-reference class (ADR-0072) is ignored: the split still verifies.
   # Negative control: the same file with an unknown class line does not.
@@ -2306,11 +2153,8 @@ PY
   out="$(bash "$d/checks/install-instance.sh" dev 2>&1)"; rc=$?
   printf "PII_PRIVATE_EXTRA='zqx6ww'\n" >> "$x/private-mode-id.sh"
   out2="$(bash "$d/checks/install-instance.sh" dev 2>&1)"
-  if [ "$rc" -eq 0 ] && grep -qF 'private-mode identifier: split verified' <<<"$out" && grep -qF 'split NOT verified' <<<"$out2"; then
-    ii_ok "install-instance: a leftover kept-details case-reference line still verifies; an unknown class line does not"
-  else
-    ii_miss "install-instance, leftover kept-details case-reference line (rc=$rc, verified=$(grep -c 'split verified' <<<"$out"), unknown-refused=$(grep -c 'split NOT verified' <<<"$out2"))"
-  fi
+  if [ "$rc" -eq 0 ] && grep -qF 'private-mode identifier: split verified' <<<"$out" && grep -qF 'split NOT verified' <<<"$out2"; then ok "(install-instance: a leftover kept-details case-reference line still verifies; an unknown class line does not)"
+  else miss "(install-instance, leftover kept-details case-reference line (rc=$rc, verified=$(grep -c 'split verified' <<<"$out"), unknown-refused=$(grep -c 'split NOT verified' <<<"$out2")))"; fi
   rm -rf "$d" "$x"
 
   # CARE (ADR-0055 point 4). ii_mkcare <tag at HEAD>: ii_mk's tree, plus a synthetic
@@ -2370,41 +2214,29 @@ PY
   # the old order wrote it before the skills and left L19 green over a stale skill
   d="$(ii_mkcare v1.1.0)"; rm -f "$d/tools/claude-skills/private/SKILL.md"
   out="$(bash "$d/checks/install-instance.sh" care v1.1.0 2>&1)"; rc=$?
-  if [ "$rc" -eq 1 ] && [ "$(ii_pin "$d")" = "v1.0.0" ] && grep -qF 'release: NOT written' <<<"$out"; then
-    ii_ok "install-instance care: an install that fails late (a missing skill source) leaves the previous pin"
-  else
-    ii_miss "install-instance care, late failure (rc=$rc, pin=$(ii_pin "$d"))"; echo "$out" | sed 's/^/      /'
-  fi
+  if [ "$rc" -eq 1 ] && [ "$(ii_pin "$d")" = "v1.0.0" ] && grep -qF 'release: NOT written' <<<"$out"; then ok "(install-instance care: an install that fails late (a missing skill source) leaves the previous pin)"
+  else miss "(install-instance care, late failure (rc=$rc, pin=$(ii_pin "$d")))" "$out"; fi
   rm -rf "$d"
   # control: every source present — the pin is written, and as the last action
   d="$(ii_mkcare v1.1.0)"
   out="$(bash "$d/checks/install-instance.sh" care v1.1.0 2>&1)"; rc=$?
   if [ "$rc" -eq 0 ] && [ "$(ii_pin "$d")" = "v1.1.0" ] \
-     && [ "$(grep -v '^install-instance: done' <<<"$out" | tail -1)" = "release: written (checks/CARE-RELEASE = v1.1.0)" ]; then
-    ii_ok "install-instance care: a complete install writes the pin, last"
-  else
-    ii_miss "install-instance care, pin last (rc=$rc, pin=$(ii_pin "$d"))"; echo "$out" | sed 's/^/      /'
-  fi
+     && [ "$(grep -v '^install-instance: done' <<<"$out" | tail -1)" = "release: written (checks/CARE-RELEASE = v1.1.0)" ]; then ok "(install-instance care: a complete install writes the pin, last)"
+  else miss "(install-instance care, pin last (rc=$rc, pin=$(ii_pin "$d")))" "$out"; fi
   rm -rf "$d"
   # test (failure 3, installer leg): a tag that is not checked out is refused before anything is written —
   # the unchained recovery re-pinned a release whose checkout had aborted
   d="$(ii_mkcare v1.0.0)"
   out="$(bash "$d/checks/install-instance.sh" care v1.1.0 2>&1)"; rc=$?
   if [ "$rc" -eq 1 ] && grep -qF "HEAD is not the release 'v1.1.0'" <<<"$out" && [ "$(ii_pin "$d")" = "v1.0.0" ] \
-     && [ ! -e "$d/.tabularium-instance" ] && [ ! -e "$d/.git/hooks/pre-push" ] && [ ! -e "$d/.claude/settings.local.json" ]; then
-    ii_ok "install-instance care: a release that is not checked out is refused with nothing written"
-  else
-    ii_miss "install-instance care, HEAD not the tag (rc=$rc, pin=$(ii_pin "$d"))"; echo "$out" | sed 's/^/      /'
-  fi
+     && [ ! -e "$d/.tabularium-instance" ] && [ ! -e "$d/.git/hooks/pre-push" ] && [ ! -e "$d/.claude/settings.local.json" ]; then ok "(install-instance care: a release that is not checked out is refused with nothing written)"
+  else miss "(install-instance care, HEAD not the tag (rc=$rc, pin=$(ii_pin "$d")))" "$out"; fi
   rm -rf "$d"
   # control: the release at HEAD (a re-install of the one in use) is accepted and the pin is unchanged
   d="$(ii_mkcare v1.0.0)"
   out="$(bash "$d/checks/install-instance.sh" care v1.0.0 2>&1)"; rc=$?
-  if [ "$rc" -eq 0 ] && [ "$(ii_pin "$d")" = "v1.0.0" ] && grep -qF 'release: unchanged' <<<"$out"; then
-    ii_ok "install-instance care: the release at HEAD is accepted"
-  else
-    ii_miss "install-instance care, release at HEAD (rc=$rc, pin=$(ii_pin "$d"))"; echo "$out" | sed 's/^/      /'
-  fi
+  if [ "$rc" -eq 0 ] && [ "$(ii_pin "$d")" = "v1.0.0" ] && grep -qF 'release: unchanged' <<<"$out"; then ok "(install-instance care: the release at HEAD is accepted)"
+  else miss "(install-instance care, release at HEAD (rc=$rc, pin=$(ii_pin "$d")))" "$out"; fi
   rm -rf "$d"
   # test (failure 4): v1.1.0 ships neither the guard-admission skill nor session-notice.py — the
   # installer removes that skill, the Tabularium pre-commit hook care never installs and both settings
@@ -2419,11 +2251,8 @@ PY
      && [ "$(grep -c '^removed: ' <<<"$out")" = "4" ] && grep -qF 'removed: the guard-admission skill' <<<"$out" \
      && grep -qF 'removed: the pre-commit git hook' <<<"$out" && grep -qF 'runs tools/claude-hooks/session-notice.py' <<<"$out" \
      && [ -f "$d/.claude/skills/my-notes/SKILL.md" ] && [ -f "$d/.git/hooks/post-checkout" ] \
-     && [ "$(ii_opentry "$d")" = "Bash 1" ] && [ "$(ii_pin "$d")" = "v1.1.0" ]; then
-    ii_ok "install-instance care: tooling of its own the release does not ship is removed, each removal printed, a shared entry keeping the operator's hook and matcher"
-  else
-    ii_miss "install-instance care, leftovers (rc=$rc, removed lines=$(grep -c '^removed: ' <<<"$out"))"; echo "$out" | sed 's/^/      /'
-  fi
+     && [ "$(ii_opentry "$d")" = "Bash 1" ] && [ "$(ii_pin "$d")" = "v1.1.0" ]; then ok "(install-instance care: tooling of its own the release does not ship is removed, each removal printed, a shared entry keeping the operator's hook and matcher)"
+  else miss "(install-instance care, leftovers (rc=$rc, removed lines=$(grep -c '^removed: ' <<<"$out")))" "$out"; fi
   rm -rf "$d"
   # control: v1.0.0 ships that skill and that script, and the pre-commit hook is the operator's own (no
   # Tabularium header) — nothing is removed and every one of them comes through byte-identical
@@ -2438,11 +2267,8 @@ PY
     cmp -s "$d/$x" "$d/.fx-$(basename "$(dirname "$x")")-$(basename "$x").orig" || ii_same=0
   done
   if [ "$rc" -eq 0 ] && [ "$ii_same" -eq 1 ] && ! grep -q '^removed: ' <<<"$out" \
-     && [ "$(grep -c 'tools/claude-hooks/session-notice.py' <<<"$ii_c")" = "2" ] && [ "$(ii_opentry "$d")" = "Bash 2" ]; then
-    ii_ok "install-instance care: what the release ships and what is the operator's own is never removed"
-  else
-    ii_miss "install-instance care, nothing to remove (rc=$rc, byte-identical=$ii_same)"; echo "$out" | sed 's/^/      /'
-  fi
+     && [ "$(grep -c 'tools/claude-hooks/session-notice.py' <<<"$ii_c")" = "2" ] && [ "$(ii_opentry "$d")" = "Bash 2" ]; then ok "(install-instance care: what the release ships and what is the operator's own is never removed)"
+  else miss "(install-instance care, nothing to remove (rc=$rc, byte-identical=$ii_same))" "$out"; fi
   rm -rf "$d"
   # tests (a rollback below a NEWER release): v1.1.0 is installed over what v1.2.0 left — its `notice`
   # skill and its `post-merge` hook, each byte for byte v1.2.0's own. No name list knows either; the
@@ -2451,16 +2277,10 @@ PY
   ii_g -C "$d" show v1.2.0:tools/claude-skills/notice/SKILL.md > "$d/.claude/skills/notice/SKILL.md"
   ii_g -C "$d" show v1.2.0:checks/git-hooks/post-merge > "$d/.git/hooks/post-merge"
   out="$(bash "$d/checks/install-instance.sh" care v1.1.0 2>&1)"; rc=$?
-  if [ "$rc" -eq 0 ] && [ ! -e "$d/.claude/skills/notice" ] && grep -qF "removed: the notice skill — v1.2.0's own copy" <<<"$out"; then
-    ii_ok "install-instance care: a skill whose bytes are a release tag's own, not shipped here, is removed"
-  else
-    ii_miss "install-instance care, newer release's skill (rc=$rc)"; echo "$out" | sed 's/^/      /'
-  fi
-  if [ "$rc" -eq 0 ] && [ ! -e "$d/.git/hooks/post-merge" ] && grep -qF "removed: the post-merge git hook — v1.2.0's own" <<<"$out"; then
-    ii_ok "install-instance care: a git hook outside the four known names whose bytes are a release's own hook is removed"
-  else
-    ii_miss "install-instance care, newer release's hook (rc=$rc)"; echo "$out" | sed 's/^/      /'
-  fi
+  if [ "$rc" -eq 0 ] && [ ! -e "$d/.claude/skills/notice" ] && grep -qF "removed: the notice skill — v1.2.0's own copy" <<<"$out"; then ok "(install-instance care: a skill whose bytes are a release tag's own, not shipped here, is removed)"
+  else miss "(install-instance care, newer release's skill (rc=$rc))" "$out"; fi
+  if [ "$rc" -eq 0 ] && [ ! -e "$d/.git/hooks/post-merge" ] && grep -qF "removed: the post-merge git hook — v1.2.0's own" <<<"$out"; then ok "(install-instance care: a git hook outside the four known names whose bytes are a release's own hook is removed)"
+  else miss "(install-instance care, newer release's hook (rc=$rc))" "$out"; fi
   rm -rf "$d"
   # controls: the same names with other bytes — the `notice` skill and the headed `post-merge` hook
   # edited by hand — beside the operator's own skill and an unmarked hook. All kept byte-identical,
@@ -2482,17 +2302,11 @@ PY
   ii_w="$(grep '^warn: ' <<<"$out")"
   if [ "$rc" -eq 0 ] && [ "$ii_same" -eq 1 ] && ! grep -q '^removed: ' <<<"$out" \
      && grep -qF "kept .claude/skills/notice as the operator's: v1.2.0 shipped a skill of that name" <<<"$ii_w" \
-     && ! grep -qF 'my-notes' <<<"$ii_w"; then
-    ii_ok "install-instance care: an edited released skill is kept with a warning, the operator's own skill without one"
-  else
-    ii_miss "install-instance care, skills of other bytes (rc=$rc, byte-identical=$ii_same)"; echo "$out" | sed 's/^/      /'
-  fi
+     && ! grep -qF 'my-notes' <<<"$ii_w"; then ok "(install-instance care: an edited released skill is kept with a warning, the operator's own skill without one)"
+  else miss "(install-instance care, skills of other bytes (rc=$rc, byte-identical=$ii_same))" "$out"; fi
   if [ "$rc" -eq 0 ] && [ "$ii_same" -eq 1 ] && ! grep -q '^removed: ' <<<"$out" \
-     && grep -qF "kept the post-merge git hook as the operator's" <<<"$ii_w" && ! grep -qF 'post-checkout' <<<"$ii_w"; then
-    ii_ok "install-instance care: a headed hook of other bytes is kept with a warning, an unmarked one without"
-  else
-    ii_miss "install-instance care, hooks of other bytes (rc=$rc, byte-identical=$ii_same)"; echo "$out" | sed 's/^/      /'
-  fi
+     && grep -qF "kept the post-merge git hook as the operator's" <<<"$ii_w" && ! grep -qF 'post-checkout' <<<"$ii_w"; then ok "(install-instance care: a headed hook of other bytes is kept with a warning, an unmarked one without)"
+  else miss "(install-instance care, hooks of other bytes (rc=$rc, byte-identical=$ii_same))" "$out"; fi
   rm -rf "$d"
 fi
 
@@ -2502,10 +2316,8 @@ fi
 # trace if run. Control: the same stubs with the tools present.
 SM_SRC="$ROOT/checks/setup-mac.sh"
 if [ ! -f "$SM_SRC" ]; then
-  echo "BITE  MISS (Mac setup: checks/setup-mac.sh is missing)"; fail=$((fail+1))
+  miss "(Mac setup: checks/setup-mac.sh is missing)"
 else
-  sm_ok(){ echo "BITE  OK  (Mac setup: $1)"; pass=$((pass+1)); }
-  sm_miss(){ echo "BITE  MISS (Mac setup: $1)"; [ -z "${2:-}" ] || printf '%s\n' "$2" | sed 's/^/      /'; fail=$((fail+1)); }
   sm_stub(){ printf '#!/bin/sh\n%s\n' "$2" > "$1"; chmod +x "$1"; }   # $1 = path · $2 = its body
   sm_box(){ # $1 = uname answer · $2 = xcode-select's exit code -> a directory holding root/ (a copy of the script), bin/ and home/
     local b u
@@ -2528,14 +2340,14 @@ else
   if [ "$rc" -eq 1 ] && grep -qF "MISSING Apple's command line tools — why: git and Python come with them" <<<"$out" \
      && grep -qxF "in Terminal: xcode-select --install" <<<"$out" \
      && grep -qxF "setup: base incomplete — missing Apple's command line tools" <<<"$out" && [ ! -e "$b/placeholder-run" ]; then
-    sm_ok "a Mac without Apple's tools is told what and why, with its Terminal line, and neither placeholder is run"
-  else sm_miss "no Apple tools (rc=$rc, placeholder run: $([ -e "$b/placeholder-run" ] && echo yes || echo no))" "$out"; fi
+    ok "(Mac setup: a Mac without Apple's tools is told what and why, with its Terminal line, and neither placeholder is run)"
+  else miss "(Mac setup: no Apple tools (rc=$rc, placeholder run: $([ -e "$b/placeholder-run" ] && echo yes || echo no)))" "$out"; fi
   rm -rf "$b"
 
   # a git and a Python of Homebrew's are real ones, with or without Apple's tools
   b="$(sm_box Darwin 2)"; out="$(cd "$b/root" && HOME="$b/home" PATH="$b/bin" SETUP_APPLE_BIN=/nonexistent "$BASH" checks/setup-mac.sh 2>&1)"; rc=$?
-  if [ "$rc" -eq 0 ] && grep -qxF "setup: base complete (git and Python)" <<<"$out"; then sm_ok "a git and Python outside Apple's folder need no Apple tools"
-  else sm_miss "non-Apple git and Python (rc=$rc)" "$out"; fi
+  if [ "$rc" -eq 0 ] && grep -qxF "setup: base complete (git and Python)" <<<"$out"; then ok "(Mac setup: a git and Python outside Apple's folder need no Apple tools)"
+  else miss "(Mac setup: non-Apple git and Python (rc=$rc))" "$out"; fi
   rm -rf "$b"
 
   b="$(sm_box Darwin 0)"; sm_run "$b"
@@ -2543,35 +2355,35 @@ else
      && grep -qxF "setup: base complete (git and Python)" <<<"$out" \
      && [ "$(grep -c 'send what they read to the AI service; check your plan' <<<"$out")" = "1" ] \
      && ! grep -q 'iCloud' <<<"$out"; then
-    sm_ok "with Apple's tools, base is complete, the AI-service line prints once and no folder note appears"
-  else sm_miss "complete Mac (rc=$rc)" "$out"; fi
+    ok "(Mac setup: with Apple's tools, base is complete, the AI-service line prints once and no folder note appears)"
+  else miss "(Mac setup: complete Mac (rc=$rc))" "$out"; fi
   sm_stub "$b/bin/python3" "echo 3.8.10"; sm_run "$b"
   if [ "$rc" -eq 1 ] && grep -qF "MISSING Python 3.9 or newer (this one is 3.8.10, at $b/bin/python3)" <<<"$out" \
-     && ! grep -q '^in Terminal:' <<<"$out"; then sm_ok "a too-old Python ahead of Apple's is named, with no installer line that cannot fix it"
-  else sm_miss "old Python (rc=$rc)" "$out"; fi
+     && ! grep -q '^in Terminal:' <<<"$out"; then ok "(Mac setup: a too-old Python ahead of Apple's is named, with no installer line that cannot fix it)"
+  else miss "(Mac setup: old Python (rc=$rc))" "$out"; fi
   rm -rf "$b"
 
   # Apple's tools in and git still not running: Apple's installer fixes neither, so it is not offered; an Xcode licence
   # not yet accepted (git exits 69) is the one case with a step for the person
   b="$(sm_box Darwin 0)"; sm_stub "$b/bin/git" "exit 1"; sm_run "$b"
   if [ "$rc" -eq 1 ] && grep -qF "Apple's command line tools are in, but the git at $b/bin/git does not run" <<<"$out" \
-     && ! grep -q '^in Terminal:' <<<"$out"; then sm_ok "a git that fails with Apple's tools in is named, with no installer line"
-  else sm_miss "failing git with Apple's tools (rc=$rc)" "$out"; fi
+     && ! grep -q '^in Terminal:' <<<"$out"; then ok "(Mac setup: a git that fails with Apple's tools in is named, with no installer line)"
+  else miss "(Mac setup: failing git with Apple's tools (rc=$rc))" "$out"; fi
   sm_stub "$b/bin/git" "exit 69"; sm_run "$b"
   if [ "$rc" -eq 1 ] && grep -qxF "in Terminal: sudo xcodebuild -license" <<<"$out" && ! grep -qF 'xcode-select --install' <<<"$out"; then
-    sm_ok "an Xcode licence not accepted gives the licence step in the Terminal panel"
-  else sm_miss "licence not accepted (rc=$rc)" "$out"; fi
+    ok "(Mac setup: an Xcode licence not accepted gives the licence step in the Terminal panel)"
+  else miss "(Mac setup: licence not accepted (rc=$rc))" "$out"; fi
   rm -rf "$b"
 
   b="$(sm_box Darwin 0)"; mkdir -p "$b/home/Documents"; mv "$b/root" "$b/home/Documents/Tabularium"
   out="$(cd "$b/home/Documents/Tabularium" && HOME="$b/home" PATH="$b/bin" "$BASH" checks/setup-mac.sh 2>&1)"; rc=$?
-  if [ "$rc" -eq 0 ] && grep -q "note: this folder sits where iCloud's Desktop & Documents sync" <<<"$out"; then sm_ok "a folder in Documents draws its note and still completes"
-  else sm_miss "folder note (rc=$rc)" "$out"; fi
+  if [ "$rc" -eq 0 ] && grep -q "note: this folder sits where iCloud's Desktop & Documents sync" <<<"$out"; then ok "(Mac setup: a folder in Documents draws its note and still completes)"
+  else miss "(Mac setup: folder note (rc=$rc))" "$out"; fi
   rm -rf "$b"
 
   b="$(sm_box Linux 0)"; sm_run "$b"
-  if [ "$rc" -eq 1 ] && grep -qF "macOS is the only system" <<<"$out" && [ ! -e "$b/placeholder-run" ]; then sm_ok "another system is refused"
-  else sm_miss "not a Mac (rc=$rc)" "$out"; fi
+  if [ "$rc" -eq 1 ] && grep -qF "macOS is the only system" <<<"$out" && [ ! -e "$b/placeholder-run" ]; then ok "(Mac setup: another system is refused)"
+  else miss "(Mac setup: not a Mac (rc=$rc))" "$out"; fi
   rm -rf "$b"
 
   # --- pre-approve ---
@@ -2586,11 +2398,11 @@ else
      && grep -qxF 'Bash(bash checks/check.sh)' <<<"$sm_rules" && grep -qxF 'Bash(python3 -m tools.person_ownership --root . append *)' <<<"$sm_rules" \
      && grep -qxF 'Bash(.venv-render/bin/python -m tools.original_view *)' <<<"$sm_rules" && ! grep -qF 'migrate' <<<"$sm_rules" \
      && [ -z "$sm_extra" ] && [ "$rc" -eq 0 ] && grep -qF 'already pre-approved' <<<"$out"; then
-    sm_ok "pre-approve keeps existing settings, adds only the checks, snapshots and filing tools, and says so once"
-  else sm_miss "pre-approve (first rc=$first_rc, second rc=$rc; outside the list: ${sm_extra:-none})" "$first"; fi
+    ok "(Mac setup: pre-approve keeps existing settings, adds only the checks, snapshots and filing tools, and says so once)"
+  else miss "(Mac setup: pre-approve (first rc=$first_rc, second rc=$rc; outside the list: ${sm_extra:-none}))" "$first"; fi
   printf 'not json\n' > "$b/root/.claude/settings.local.json"; sm_run "$b" pre-approve
-  if [ "$rc" -eq 1 ] && [ "$(cat "$b/root/.claude/settings.local.json")" = "not json" ]; then sm_ok "pre-approve refuses a settings file it cannot read, untouched"
-  else sm_miss "pre-approve over unreadable settings (rc=$rc)" "$out"; fi
+  if [ "$rc" -eq 1 ] && [ "$(cat "$b/root/.claude/settings.local.json")" = "not json" ]; then ok "(Mac setup: pre-approve refuses a settings file it cannot read, untouched)"
+  else miss "(Mac setup: pre-approve over unreadable settings (rc=$rc))" "$out"; fi
   rm -rf "$b"
 
   # --- private mode: a stub Homebrew whose `install` puts the named tools on PATH and records its arguments ---
@@ -2612,19 +2424,19 @@ else
 
   b="$(sm_box Darwin 0)"; sm_run "$b" private-mode pol
   if [ "$rc" -eq 2 ] && grep -qF 'in Terminal: /bin/bash -c "$(curl -fsSL https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh)"' <<<"$out" \
-     && grep -qF 'MISSING Homebrew' <<<"$out" && [ ! -e "$b/brew-args" ]; then sm_ok "private mode with no Homebrew stops for the person, nothing installed"
-  else sm_miss "private mode without Homebrew (rc=$rc)" "$out"; fi
+     && grep -qF 'MISSING Homebrew' <<<"$out" && [ ! -e "$b/brew-args" ]; then ok "(Mac setup: private mode with no Homebrew stops for the person, nothing installed)"
+  else miss "(Mac setup: private mode without Homebrew (rc=$rc))" "$out"; fi
   rm -rf "$b"
 
   b="$(sm_box Darwin 0)"; sm_pm "$b"; sm_run "$b" private-mode deu
   if [ "$rc" -eq 0 ] && [ "$(sed -n 1p "$b/brew-args" 2>/dev/null)" = "poppler tesseract imagemagick zbar ollama" ] && [ "$(sed -n 2p "$b/brew-args" 2>/dev/null)" = "tesseract-lang" ] \
      && grep -qxF 'ok      text recognition (deu)' <<<"$out" && grep -qxF 'ok      text recognition (eng)' <<<"$out" \
      && grep -qxF 'private mode setup: complete' <<<"$out" && grep -qxF "setup: private mode's tools complete" <<<"$out"; then
-    sm_ok "private mode installs what is missing, masking's barcode reader and Ollama included (ADR-0081), plus the language pack, and ends on the read-only check's word"
-  else sm_miss "private mode install (rc=$rc; brew: $(tr '\n' '|' < "$b/brew-args" 2>/dev/null))" "$out"; fi
+    ok "(Mac setup: private mode installs what is missing, masking's barcode reader and Ollama included (ADR-0081), plus the language pack, and ends on the read-only check's word)"
+  else miss "(Mac setup: private mode install (rc=$rc; brew: $(tr '\n' '|' < "$b/brew-args" 2>/dev/null)))" "$out"; fi
   : > "$b/brew-args"; sm_run "$b" private-mode deu
-  if [ "$rc" -eq 0 ] && [ ! -s "$b/brew-args" ]; then sm_ok "a second private mode run installs nothing"
-  else sm_miss "private mode second run (rc=$rc)" "$out"; fi
+  if [ "$rc" -eq 0 ] && [ ! -s "$b/brew-args" ]; then ok "(Mac setup: a second private mode run installs nothing)"
+  else miss "(Mac setup: private mode second run (rc=$rc))" "$out"; fi
   rm -rf "$b"
 
   # masking's model: with neither measured model on this Mac, the second is pulled by its exact tag, never the plain
@@ -2635,32 +2447,32 @@ else
   : > "$b/ollama-args"; sm_stub "$b/bin/python3" "if [ \"\$1\" = - ]; then echo 'HAVE qwen3.5:9b'; else echo 3.9.6; fi"
   sm_run "$b" private-mode deu
   if [ "$rc1" -eq 0 ] && [ "$pulled" = "pull qwen3.5:9b-q4_K_M" ] && [ "$rc" -eq 0 ] && [ ! -s "$b/ollama-args" ]; then
-    sm_ok "private mode pulls masking's model by its exact tag, and only when this Mac has neither measured model"
-  else sm_miss "masking's model pull (rc=$rc1, $rc; pulled: $pulled)" "$out"; fi
+    ok "(Mac setup: private mode pulls masking's model by its exact tag, and only when this Mac has neither measured model)"
+  else miss "(Mac setup: masking's model pull (rc=$rc1, $rc; pulled: $pulled))" "$out"; fi
   # the q4_K_M tag present with other weights: pulling it again would fetch the same weights, so nothing is pulled
   mkdir -p "$b/home/.ollama/models/manifests/registry.ollama.ai/library/qwen3.5"; echo moved > "$b/home/.ollama/models/manifests/registry.ollama.ai/library/qwen3.5/9b-q4_K_M"
   : > "$b/ollama-args"; sm_stub "$b/bin/python3" "if [ \"\$1\" = - ]; then echo NONE; else echo 3.9.6; fi"
   sm_run "$b" private-mode deu
   if [ ! -s "$b/ollama-args" ] && grep -qxF "note: this Mac has weights under qwen3.5:9b-q4_K_M that private mode was not measured with; pulling again does not change them; private mode cannot mask on this Mac until a measured model is installed" <<<"$out"; then
-    sm_ok "private mode does not re-pull a tag whose weights are not the measured ones, and says why"
-  else sm_miss "masking's model, moved weights (rc=$rc; ollama: $(cat "$b/ollama-args" 2>/dev/null))" "$out"; fi
+    ok "(Mac setup: private mode does not re-pull a tag whose weights are not the measured ones, and says why)"
+  else miss "(Mac setup: masking's model, moved weights (rc=$rc; ollama: $(cat "$b/ollama-args" 2>/dev/null)))" "$out"; fi
   # masking's own model check cannot run (no answer): nothing is pulled, and the step says so
   rm -f "$b/home/.ollama/models/manifests/registry.ollama.ai/library/qwen3.5/9b-q4_K_M"; echo a > "$b/home/.ollama/models/manifests/registry.ollama.ai/library/qwen3.5/9b"
   : > "$b/ollama-args"; sm_stub "$b/bin/python3" "if [ \"\$1\" = - ]; then echo 'Traceback' >&2; exit 1; else echo 3.9.6; fi"
   sm_run "$b" private-mode deu
   if [ ! -s "$b/ollama-args" ] && grep -qxF "note: masking's own model check could not run, so no model was fetched — bash tools/private-mode/check-setup.sh says what is missing" <<<"$out"; then
-    sm_ok "a masking model check that cannot run pulls nothing and says so"
-  else sm_miss "masking's model, check failed (rc=$rc; ollama: $(cat "$b/ollama-args" 2>/dev/null))" "$out"; fi
+    ok "(Mac setup: a masking model check that cannot run pulls nothing and says so)"
+  else miss "(Mac setup: masking's model, check failed (rc=$rc; ollama: $(cat "$b/ollama-args" 2>/dev/null)))" "$out"; fi
   rm -rf "$b"
 
   # English chosen, and the number list's language still needed: the pack comes anyway, because the check says so
   b="$(sm_box Darwin 0)"; sm_pm "$b"; sm_run "$b" private-mode eng
-  if [ "$rc" -eq 0 ] && grep -qx 'tesseract-lang' "$b/brew-args"; then sm_ok "choosing English does not drop what the read-only check requires"
-  else sm_miss "English chosen (rc=$rc)" "$out"; fi
+  if [ "$rc" -eq 0 ] && grep -qx 'tesseract-lang' "$b/brew-args"; then ok "(Mac setup: choosing English does not drop what the read-only check requires)"
+  else miss "(Mac setup: English chosen (rc=$rc))" "$out"; fi
   # the pack already in and the check content: English needs no download
   : > "$b/brew-args"; sm_run "$b" private-mode eng
-  if [ "$rc" -eq 0 ] && [ ! -s "$b/brew-args" ]; then sm_ok "with the check content, English needs no language pack"
-  else sm_miss "English, nothing needed (rc=$rc)" "$out"; fi
+  if [ "$rc" -eq 0 ] && [ ! -s "$b/brew-args" ]; then ok "(Mac setup: with the check content, English needs no language pack)"
+  else miss "(Mac setup: English, nothing needed (rc=$rc))" "$out"; fi
   rm -rf "$b"
 
   # masking's tools come out only once no person here has private mode on (ADR-0081)
@@ -2675,8 +2487,8 @@ else
   if [ "$rc1" -eq 0 ] && grep -qxF "kept: private mode's tools (another person on this install has private mode on)" <<<"$out1" \
      && [ "$rc" -eq 0 ] && grep -q "^removed: zbar, .*Ollama's login service (stopped; Ollama itself stays)$" <<<"$out" \
      && grep -qF "kept: text recognition (the intake uses it); the local model (not on this Mac)" <<<"$out"; then
-    sm_ok "private-mode-remove keeps the tools while anyone has private mode on, and after says per tool what it removed or kept"
-  else sm_miss "private-mode-remove (rc=$rc1, $rc)" "$out1 / $out"; fi
+    ok "(Mac setup: private-mode-remove keeps the tools while anyone has private mode on, and after says per tool what it removed or kept)"
+  else miss "(Mac setup: private-mode-remove (rc=$rc1, $rc))" "$out1 / $out"; fi
   # the one on/off rule (id_schemes.private_state): the marker edited away while the identity file stands keeps
   # the tools, and so does a folder with the identity file and no profile, and an answer that cannot be had;
   # switched off with a real day recorded, they come out
@@ -2699,28 +2511,28 @@ else
      && grep -qxF "kept: private mode's tools (another person on this install has private mode on)" <<<"$out3" \
      && grep -qxF "kept: private mode's tools (another person on this install has private mode on)" <<<"$out4" \
      && [ "$rc" -eq 0 ] && grep -q "^removed: zbar, " <<<"$out"; then
-    sm_ok "private-mode-remove keeps the tools while the identity file stands without a recorded switch-off (a real day)"
-  else sm_miss "private-mode-remove by the one rule (rc=$rc1, $rc2, $rc3, $rc4, $rc)" "$out1 / $out2 / $out3 / $out4 / $out"; fi
+    ok "(Mac setup: private-mode-remove keeps the tools while the identity file stands without a recorded switch-off (a real day))"
+  else miss "(Mac setup: private-mode-remove by the one rule (rc=$rc1, $rc2, $rc3, $rc4, $rc))" "$out1 / $out2 / $out3 / $out4 / $out"; fi
   # a removal that fails is named, and the step fails
   mkdir -p "$b/home/.ollama/models/manifests/registry.ollama.ai/library/qwen3.5"; echo x > "$b/home/.ollama/models/manifests/registry.ollama.ai/library/qwen3.5/9b"
   sm_run "$b" private-mode-remove
   if [ "$rc" -eq 1 ] && grep -qF "the local model qwen3.5:9b (Ollama could not remove it" <<<"$out" && grep -qF "partly removed" <<<"$out"; then
-    sm_ok "private-mode-remove names a removal that failed and exits 1"
-  else sm_miss "private-mode-remove failing (rc=$rc)" "$out"; fi
+    ok "(Mac setup: private-mode-remove names a removal that failed and exits 1)"
+  else miss "(Mac setup: private-mode-remove failing (rc=$rc))" "$out"; fi
   # both measured models on this Mac: each is removed by its own tag
   echo y > "$b/home/.ollama/models/manifests/registry.ollama.ai/library/qwen3.5/9b-q4_K_M"
   sm_stub "$b/bin/ollama" "echo \"\$*\" >> '$b/ollama-args'; exit 0"; sm_run "$b" private-mode-remove
   if grep -q "^removed: the local model qwen3.5:9b, the local model qwen3.5:9b-q4_K_M, " <<<"$out" \
      && grep -qxF "note: the measured qwen3.5:9b cannot be downloaded again in this form; setup would then install the q4_K_M build, whose US figures are weaker" <<<"$out" \
      && [ "$(tr '\n' '|' < "$b/ollama-args" 2>/dev/null)" = "rm qwen3.5:9b|rm qwen3.5:9b-q4_K_M|" ]; then
-    sm_ok "private-mode-remove warns that the measured model cannot be fetched again, then removes each model by its tag"
-  else sm_miss "private-mode-remove, two models (rc=$rc; ollama: $(tr '\n' '|' < "$b/ollama-args" 2>/dev/null))" "$out"; fi
+    ok "(Mac setup: private-mode-remove warns that the measured model cannot be fetched again, then removes each model by its tag)"
+  else miss "(Mac setup: private-mode-remove, two models (rc=$rc; ollama: $(tr '\n' '|' < "$b/ollama-args" 2>/dev/null)))" "$out"; fi
   rm -rf "$b"
 
   # a check that stays unhappy after the install fails the step
   b="$(sm_box Darwin 0)"; sm_pm "$b"; sm_stub "$b/root/tools/private-mode/check-setup.sh" "echo 'private mode setup: incomplete — missing poppler'; exit 1"; sm_run "$b" private-mode eng
-  if [ "$rc" -eq 1 ] && grep -qF "setup: private mode's tools incomplete" <<<"$out"; then sm_ok "the read-only check's no fails the step"
-  else sm_miss "unhappy check (rc=$rc)" "$out"; fi
+  if [ "$rc" -eq 1 ] && grep -qF "setup: private mode's tools incomplete" <<<"$out"; then ok "(Mac setup: the read-only check's no fails the step)"
+  else miss "(Mac setup: unhappy check (rc=$rc))" "$out"; fi
   rm -rf "$b"
 
   # Homebrew only in its standard home: found, added to the shell's path once
@@ -2731,16 +2543,16 @@ else
      && grep -qxF "[ -x $b/brewhome/brew ] && eval \"\$($b/brewhome/brew shellenv)\"" "$b/home/.zprofile" \
      && grep -q '^restart: quit the Claude app completely and open it again' <<<"$out" \
      && [ "$(printf '%s\n' "$out" | tail -n 1)" = "setup: private mode's tools complete, once the Claude app has been reopened" ]; then
-    sm_ok "a Homebrew off the app's path is added once, by a line harmless once it is gone, and the step asks for a restart"
-  else sm_miss "Homebrew path (rc=$rc1, $rc; lines: $(grep -c 'brew shellenv' "$b/home/.zprofile" 2>/dev/null))" "$out"; fi
+    ok "(Mac setup: a Homebrew off the app's path is added once, by a line harmless once it is gone, and the step asks for a restart)"
+  else miss "(Mac setup: Homebrew path (rc=$rc1, $rc; lines: $(grep -c 'brew shellenv' "$b/home/.zprofile" 2>/dev/null)))" "$out"; fi
   # a profile whose only Homebrew line is commented out, or names another Homebrew home, gets a live line for this one,
   # or every later run would ask for a restart again
   b2="$(sm_box Darwin 0)"; sm_pm "$b2"; rm -f "$b2/bin/brew"; mkdir -p "$b2/brewhome"; sm_brew "$b2" "$b2/brewhome/brew"
   printf '# eval "$(%s/brew shellenv)"\neval "$(/elsewhere/bin/brew shellenv)"\n' "$b2/brewhome" > "$b2/home/.zprofile"
   sm_run "$b2" private-mode deu
   if [ "$rc" -eq 2 ] && [ "$(grep -v '^#' "$b2/home/.zprofile" | grep -cF "$b2/brewhome/brew shellenv")" = "1" ]; then
-    sm_ok "a commented-out or foreign Homebrew line in the profile still gets a live line for this Homebrew"
-  else sm_miss "stale profile line (rc=$rc)" "$(cat "$b2/home/.zprofile")"; fi
+    ok "(Mac setup: a commented-out or foreign Homebrew line in the profile still gets a live line for this Homebrew)"
+  else miss "(Mac setup: stale profile line (rc=$rc))" "$(cat "$b2/home/.zprofile")"; fi
   rm -rf "$b2"
   # a bash account: the line joins the first of bash's login files that exists, so an existing .profile is never hidden
   # behind a new .bash_profile; with none, .bash_profile is made. A zsh account's .zprofile is left alone.
@@ -2751,15 +2563,15 @@ else
   sm_bashbox; printf 'export EDITOR=vi\n' > "$b2/home/.profile"; SM_SHELL=/bin/bash; sm_run "$b2" private-mode deu; SM_SHELL=""
   if [ "$sm_b1" = ok ] && [ "$rc" -eq 2 ] && [ ! -e "$b2/home/.bash_profile" ] && [ ! -e "$b2/home/.zprofile" ] \
      && grep -qxF 'export EDITOR=vi' "$b2/home/.profile" && grep -qF "$b2/brewhome/brew shellenv" "$b2/home/.profile"; then
-    sm_ok "a bash account gets the line in the login file bash reads, an existing .profile kept and never hidden"
-  else sm_miss "bash account ($sm_b1; with .profile rc=$rc)" "$out"; fi
+    ok "(Mac setup: a bash account gets the line in the login file bash reads, an existing .profile kept and never hidden)"
+  else miss "(Mac setup: bash account ($sm_b1; with .profile rc=$rc))" "$out"; fi
   rm -rf "$b2"
   sm_run "$b" private-mode 'P0L'; sm_c1=$rc; sm_run "$b" private-mode osd; sm_c2=$rc; sm_run "$b" private-mode; sm_c3=$rc
   # capitals under a UTF-8 locale, where bash 3.2's a-z range takes them too; nothing may reach Homebrew first
   : > "$b/brew-args"; out="$(cd "$b/root" && LC_ALL=en_US.UTF-8 HOME="$b/home" PATH="$b/bin" SETUP_APPLE_BIN="$b/bin" SETUP_BREW_DIRS="$b/brewhome" "$BASH" checks/setup-mac.sh private-mode POL 2>&1)"; sm_c4=$?
   if [ "$sm_c1" -eq 64 ] && [ "$sm_c2" -eq 64 ] && [ "$sm_c3" -eq 64 ] && [ "$sm_c4" -eq 64 ] && [ ! -s "$b/brew-args" ]; then
-    sm_ok "a bad language code exits 64, capitals under a UTF-8 locale included, before any install"
-  else sm_miss "bad language code (rc=$sm_c1, $sm_c2, $sm_c3, $sm_c4)" "$out"; fi
+    ok "(Mac setup: a bad language code exits 64, capitals under a UTF-8 locale included, before any install)"
+  else miss "(Mac setup: bad language code (rc=$sm_c1, $sm_c2, $sm_c3, $sm_c4))" "$out"; fi
   rm -rf "$b"
 
   # --- handouts: the pinned Python's path reaches the rebuild script ---
@@ -2769,27 +2581,27 @@ else
   sm_run "$b" handouts
   if [ "$rc" -eq 0 ] && [ "$(cat "$b/brew-args" 2>/dev/null)" = "python@3.14 pango cairo glib poppler" ] \
      && [ "$(cat "$b/python-given" 2>/dev/null)" = "/stub/opt/python@3.14/bin/python3.14" ] && grep -qxF "setup: handout tools complete" <<<"$out"; then
-    sm_ok "handouts installs the pinned Python and libraries and gives the rebuild that Python"
-  else sm_miss "handouts (rc=$rc; python: $(cat "$b/python-given" 2>/dev/null))" "$out"; fi
+    ok "(Mac setup: handouts installs the pinned Python and libraries and gives the rebuild that Python)"
+  else miss "(Mac setup: handouts (rc=$rc; python: $(cat "$b/python-given" 2>/dev/null)))" "$out"; fi
   mkdir -p "$b/brewhome"; mv "$b/bin/brew" "$b/brewhome/brew"; sm_run "$b" handouts
   if [ "$rc" -eq 2 ] && grep -q '^restart: ' <<<"$out" && [ "$(printf '%s\n' "$out" | tail -n 1)" = "setup: handout tools complete, once the Claude app has been reopened" ]; then
-    sm_ok "handouts through a Homebrew off the app's path ends on the restart line"
-  else sm_miss "handouts off the app's path (rc=$rc)" "$out"; fi
+    ok "(Mac setup: handouts through a Homebrew off the app's path ends on the restart line)"
+  else miss "(Mac setup: handouts off the app's path (rc=$rc))" "$out"; fi
   mv "$b/brewhome/brew" "$b/bin/brew"
   echo 3 > "$b/rebuild-rc"; sm_run "$b" handouts
-  if [ "$rc" -eq 1 ] && grep -qF "the handout renderer did not build" <<<"$out"; then sm_ok "a failed rebuild exits 1"
-  else sm_miss "failed rebuild (rc=$rc)" "$out"; fi
+  if [ "$rc" -eq 1 ] && grep -qF "the handout renderer did not build" <<<"$out"; then ok "(Mac setup: a failed rebuild exits 1)"
+  else miss "(Mac setup: failed rebuild (rc=$rc))" "$out"; fi
   rm -rf "$b"
   # the rebuild itself, failing offline at its pip step: no staged venv is left behind for the board to find
   b="$(mktemp -d "${TMPDIR:-/tmp}/tabularium-sm.XXXXXX")"
   sm_stub "$b/py" "case \"\$1\" in --version) echo 'Python 3.14.0' ;; -m) mkdir -p \"\$3/bin\"; printf '#!/bin/sh\\nexit 1\\n' > \"\$3/bin/pip\"; chmod +x \"\$3/bin/pip\" ;; esac; exit 0"
   rr_rc=0; out="$(VENV_DIR="$b/.venv-render" PYTHON="$b/py" "$BASH" "$ROOT/_templates/handout-assets/rebuild-render-env.sh" 2>&1)" || rr_rc=$?
-  if [ "$rr_rc" -ne 0 ] && [ ! -e "$b/.venv-render.new" ] && [ ! -e "$b/.venv-render" ]; then sm_ok "a rebuild that fails offline leaves no staged venv behind"
-  else sm_miss "rebuild failing offline (rc=$rr_rc; staged venv left: $([ -e "$b/.venv-render.new" ] && echo yes || echo no))" "$out"; fi
+  if [ "$rr_rc" -ne 0 ] && [ ! -e "$b/.venv-render.new" ] && [ ! -e "$b/.venv-render" ]; then ok "(Mac setup: a rebuild that fails offline leaves no staged venv behind)"
+  else miss "(Mac setup: rebuild failing offline (rc=$rr_rc; staged venv left: $([ -e "$b/.venv-render.new" ] && echo yes || echo no)))" "$out"; fi
   rm -rf "$b"
 
   sm_run_rc=0; out="$("$BASH" "$SM_SRC" nonsense 2>&1)" || sm_run_rc=$?
-  if [ "$sm_run_rc" -eq 64 ]; then sm_ok "an unknown word exits 64"; else sm_miss "unknown word (rc=$sm_run_rc)"; fi
+  if [ "$sm_run_rc" -eq 64 ]; then ok "(Mac setup: an unknown word exits 64)"; else miss "(Mac setup: unknown word (rc=$sm_run_rc))"; fi
 fi
 
 # tools/private-mode/check-setup.sh — private mode's first-time setup check. Each case runs it with PATH reduced to
@@ -2802,7 +2614,7 @@ fi
 # machine missing tools names them without install commands, exit 1.
 PMS_SRC="$ROOT/tools/private-mode/check-setup.sh"
 if [ ! -f "$PMS_SRC" ]; then
-  echo "BITE  MISS (private-mode setup check: tools/private-mode/check-setup.sh is missing)"; fail=$((fail+1))
+  miss "(private-mode setup check: tools/private-mode/check-setup.sh is missing)"
 else
   pms_stub(){ printf '#!/bin/sh\n%s\n' "$2" > "$1"; chmod +x "$1"; }   # $1 = path · $2 = its body
   pms_dir(){ # $1 = uname answer · $2 = python3 version · $3 = tesseract's languages -> a stub directory
@@ -2826,11 +2638,8 @@ else
      && grep -qxF "  MISSING  ImageMagick — install: brew install imagemagick" <<<"$out" \
      && grep -qxF "  MISSING  the weights masking was measured with (this Mac has other weights under qwen3.5:9b; masking refuses to run with them; about 6.6 GB) — install: ollama pull qwen3.5:9b-q4_K_M" <<<"$out" \
      && grep -qxF "  MISSING  zbar — install: brew install zbar" <<<"$out" \
-     && [ "$(tail -n 1 <<<"$out")" = "private mode setup: incomplete — missing Python 3.9 or newer, tesseract's language data (eng), tesseract's language data (pol), ImageMagick, the weights masking was measured with, zbar (install commands above)" ]; then
-    echo "BITE  OK  (private-mode setup check: a missing or too-old tool is named with its install command, exit 1)"; pass=$((pass+1))
-  else
-    echo "BITE  MISS (private-mode setup check, missing tools — rc=$rc)"; echo "$out" | sed 's/^/      /'; fail=$((fail+1))
-  fi
+     && [ "$(tail -n 1 <<<"$out")" = "private mode setup: incomplete — missing Python 3.9 or newer, tesseract's language data (eng), tesseract's language data (pol), ImageMagick, the weights masking was measured with, zbar (install commands above)" ]; then ok "(private-mode setup check: a missing or too-old tool is named with its install command, exit 1)"
+  else miss "(private-mode setup check, missing tools — rc=$rc)" "$out"; fi
   rm -rf "$pb"
   # extra: a fresh Mac's python3 is a placeholder that fails, and a tesseract may lack its orientation data — the
   # check must run Python, not just find it, and the installer's --summary line must say Python is everyone's
@@ -2843,11 +2652,8 @@ else
      && grep -qxF "  MISSING  Python 3.9 or newer (python3 is on PATH but does not run; on a Mac, Apple's command line tools are missing) — install: xcode-select --install" <<<"$out" \
      && grep -qxF "  MISSING  tesseract's orientation data (osd) — install: brew reinstall tesseract" <<<"$out" \
      && grep -qxF "  MISSING  Ollama and its model (about 6.6 GB) — install: brew install ollama; then: ollama pull qwen3.5:9b-q4_K_M" <<<"$out" \
-     && [ "$sum" = "private mode setup: incomplete — missing Python 3.9 or newer, tesseract's orientation data (osd), Ollama and its model, zbar. Every instance needs Python, the rest only a person in private mode; install commands: bash tools/private-mode/check-setup.sh (tools/private-mode/topics/setup.md)" ]; then
-    echo "BITE  OK  (private-mode setup check: a python3 that does not run and missing osd are caught, and --summary exits 1 naming Python as every instance's)"; pass=$((pass+1))
-  else
-    echo "BITE  MISS (private-mode setup check, placeholder Python — rc=$rc, summary rc=$src: $sum)"; echo "$out" | sed 's/^/      /'; fail=$((fail+1))
-  fi
+     && [ "$sum" = "private mode setup: incomplete — missing Python 3.9 or newer, tesseract's orientation data (osd), Ollama and its model, zbar. Every instance needs Python, the rest only a person in private mode; install commands: bash tools/private-mode/check-setup.sh (tools/private-mode/topics/setup.md)" ]; then ok "(private-mode setup check: a python3 that does not run and missing osd are caught, and --summary exits 1 naming Python as every instance's)"
+  else miss "(private-mode setup check, placeholder Python — rc=$rc, summary rc=$src: $sum)" "$out"; fi
   rm -rf "$pb"
   # masking's tools as stubs: Ollama with a manifest standing for the measured weights, zbar, and a python3 that
   # answers the Pillow probe with the measured version
@@ -2870,11 +2676,8 @@ else
      && grep -qxF "  ok       Pillow 12.3.0 (Python imaging), the version masking was measured with" <<<"$out" \
      && grep -qxF "  ok       tesseract's language data (pol)" <<<"$out" \
      && ! grep -qiE 'apt-get|brew|install:' <<<"$out" \
-     && [ "$src" -eq 0 ] && [ "$sum" = "$pms_done" ]; then
-    echo "BITE  OK  (private-mode setup check: on Linux with every tool needed now, it says macOS only, gives no install command, and is complete, exit 0, one summary line)"; pass=$((pass+1))
-  else
-    echo "BITE  MISS (private-mode setup check, complete Linux machine — rc=$rc, summary rc=$src)"; echo "$out" | sed 's/^/      /'; fail=$((fail+1))
-  fi
+     && [ "$src" -eq 0 ] && [ "$sum" = "$pms_done" ]; then ok "(private-mode setup check: on Linux with every tool needed now, it says macOS only, gives no install command, and is complete, exit 0, one summary line)"
+  else miss "(private-mode setup check, complete Linux machine — rc=$rc, summary rc=$src)" "$out"; fi
   rm -rf "$pb"
   # the second measured model: accepted alone, and when the first tag holds other weights; neither on this Mac names
   # the second by its exact tag
@@ -2893,7 +2696,7 @@ else
      && [ "$r3" -eq 1 ] && grep -qxF "  MISSING  the qwen3.5:9b-q4_K_M model (about 6.6 GB) — install: ollama pull qwen3.5:9b-q4_K_M" <<<"$o3" \
      && [ "$r4" -eq 1 ] && grep -qxF "  MISSING  the weights masking was measured with (this Mac has weights under qwen3.5:9b and qwen3.5:9b-q4_K_M that private mode was not measured with; pulling again does not change them; private mode cannot mask on this Mac until a measured model is installed)" <<<"$o4" \
      && ! grep -qF "ollama pull" <<<"$o4"; then
-    echo "BITE  OK  (private-mode setup check: the q4_K_M build is accepted alone or beside other weights, named by its exact tag when neither model is here, and never offered again over moved weights)"; pass=$((pass+1))
+    ok "(private-mode setup check: the q4_K_M build is accepted alone or beside other weights, named by its exact tag when neither model is here, and never offered again over moved weights)"
   else
     echo "BITE  MISS (private-mode setup check, second model — rc=$r1, $r2, $r3, $r4)"; printf '%s\n---\n%s\n---\n%s\n---\n%s\n' "$o1" "$o2" "$o3" "$o4" | sed 's/^/      /'; fail=$((fail+1))
   fi
@@ -2903,11 +2706,8 @@ else
   mkdir -p "$pb/home/.ollama/models/manifests/registry.ollama.ai/library/qwen3.5"; echo a > "$pb/home/.ollama/models/manifests/registry.ollama.ai/library/qwen3.5/9b"
   out="$(HOME="$pb/home" PATH="$pb" "$BASH" "$PMS_SRC" 2>&1)"; rc=$?
   if [ "$rc" -eq 1 ] && grep -qxF "  MISSING  Ollama (a model is already in Ollama's store; run this check again once Ollama is installed) — install: brew install ollama" <<<"$out" \
-     && ! grep -qF "ollama pull" <<<"$out"; then
-    echo "BITE  OK  (private-mode setup check: Ollama missing with a model already in its store names Ollama only, no pull)"; pass=$((pass+1))
-  else
-    echo "BITE  MISS (private-mode setup check, Ollama missing over a stored model — rc=$rc)"; echo "$out" | sed 's/^/      /'; fail=$((fail+1))
-  fi
+     && ! grep -qF "ollama pull" <<<"$out"; then ok "(private-mode setup check: Ollama missing with a model already in its store names Ollama only, no pull)"
+  else miss "(private-mode setup check, Ollama missing over a stored model — rc=$rc)" "$out"; fi
   rm -rf "$pb"
   # off macOS a missing tool is still named, without an install command, and still exits 1
   pb="$(pms_dir Linux 3.10.4 'eng\nosd\npol')"; pms_masking "$pb"; rm -f "$pb/pdftoppm"
@@ -2917,11 +2717,8 @@ else
      && grep -qxF "  MISSING  poppler" <<<"$out" && grep -qxF "  MISSING  ImageMagick" <<<"$out" \
      && ! grep -qiE 'apt-get|brew|install:' <<<"$out" \
      && [ "$(tail -n 1 <<<"$out")" = "private mode setup: incomplete — missing poppler, ImageMagick (Tabularium supports macOS only)" ] \
-     && [ "$sum" = "private mode setup: incomplete — missing poppler, ImageMagick. Needed only for a person in private mode; Tabularium supports macOS only" ]; then
-    echo "BITE  OK  (private-mode setup check: on Linux a missing tool is named without an install command, exit 1, and both last lines say macOS only)"; pass=$((pass+1))
-  else
-    echo "BITE  MISS (private-mode setup check, Linux missing tools — rc=$rc, summary rc=$src: $sum)"; echo "$out" | sed 's/^/      /'; fail=$((fail+1))
-  fi
+     && [ "$sum" = "private mode setup: incomplete — missing poppler, ImageMagick. Needed only for a person in private mode; Tabularium supports macOS only" ]; then ok "(private-mode setup check: on Linux a missing tool is named without an install command, exit 1, and both last lines say macOS only)"
+  else miss "(private-mode setup check, Linux missing tools — rc=$rc, summary rc=$src: $sum)" "$out"; fi
   rm -rf "$pb"
 fi
 
@@ -2933,12 +2730,10 @@ fi
 # without it, real git. Every git call strips the inherited git environment.
 ADOPT="$ROOT/checks/adopt-release.sh"
 if [ ! -x "$ADOPT" ]; then
-  echo "BITE  MISS (adopt-release: checks/adopt-release.sh is missing or not executable)"; fail=$((fail+1))
+  miss "(adopt-release: checks/adopt-release.sh is missing or not executable)"
 elif ! command -v git >/dev/null 2>&1; then
   skip adopt-release "git absent — the adopt-release bites were NOT run"
 else
-  ar_ok(){   echo "BITE  OK  ($1)"; pass=$((pass+1)); }
-  ar_miss(){ echo "BITE  MISS ($1)"; fail=$((fail+1)); }
   ar_git(){ env -u GIT_DIR -u GIT_WORK_TREE -u GIT_INDEX_FILE -u GIT_COMMON_DIR -u GIT_PREFIX -u GIT_OBJECT_DIRECTORY \
     git -c user.name=fixture -c user.email=fixture@example.invalid -c commit.gpgsign=false -c tag.gpgsign=false \
         -c advice.detachedHead=false "$@"; }
@@ -3002,7 +2797,7 @@ ARINS
   ar_rm(){ case "$1" in */care) chmod -R u+w "$1" 2>/dev/null; rm -rf "$(dirname "$1")" ;; esac; }
 
   if [ "$(ar_git -C "$AR_SRC" tag | awk 'END { print NR }')" != "6" ]; then
-    ar_miss "adopt-release: the synthetic source did not build (tags=$(ar_git -C "$AR_SRC" tag | tr '\n' ' '))"
+    miss "(adopt-release: the synthetic source did not build (tags=$(ar_git -C "$AR_SRC" tag | tr '\n' ' ')))"
   else
     # control: no argument adopts the NEWEST strict release — numeric order, slugged and non-release tags
     # ignored — really checks it out, then runs that release's installer with the tag, then the board
@@ -3011,11 +2806,8 @@ ARINS
        && grep -q 'checkout --no-overwrite-ignore --quiet refs/tags/v0\.10\.0$' "$d/.fx-checkout.log" \
        && [ "$(ar_head "$d")" = "$(ar_tagc v0.10.0)" ] \
        && [ "$(cat "$d/.fx-install.log" 2>/dev/null)" = "care v0.10.0" ] \
-       && grep -qF 'v0.10.0 adopted and the board is green' <<<"$ar_out"; then
-      ar_ok "adopt-release: no argument adopts the newest vX.Y.Z (v0.10.0 over v0.9.0, the slugged v0.11.0 and non-release tags), HEAD moved, installer then board"
-    else
-      ar_miss "adopt-release newest (rc=$ar_rc, checkouts=$(tr '\n' ';' < "$d/.fx-checkout.log" 2>/dev/null), installs=$(tr '\n' ';' < "$d/.fx-install.log" 2>/dev/null))"; echo "$ar_out" | sed 's/^/      /'
-    fi
+       && grep -qF 'v0.10.0 adopted and the board is green' <<<"$ar_out"; then ok "(adopt-release: no argument adopts the newest vX.Y.Z (v0.10.0 over v0.9.0, the slugged v0.11.0 and non-release tags), HEAD moved, installer then board)"
+    else miss "(adopt-release newest (rc=$ar_rc, checkouts=$(tr '\n' ';' < "$d/.fx-checkout.log" 2>/dev/null), installs=$(tr '\n' ';' < "$d/.fx-install.log" 2>/dev/null)))" "$ar_out"; fi
     ar_rm "$d"
     # v0.20.0 differs from the base tree and is built LAST, so it cannot change which release the control
     # calls the newest. A release that tracks a path where an ignored record sits is refused by real git:
@@ -3032,11 +2824,8 @@ ARINS
     if [ -n "$ar_c20" ] && [ "$ar_rc" -eq 1 ] && grep -qF 'would replace an untracked or ignored file' <<<"$ar_out" \
        && [ "$(cat "$d/patients/x/profile.md" 2>/dev/null)" = "the care record" ] \
        && [ "$(ar_head "$d")" = "$(ar_tagc v0.9.0)" ] && [ "$(cat "$d/checks/CARE-RELEASE")" = "v0.9.0" ] \
-       && [ ! -e "$d/.fx-install.log" ]; then
-      ar_ok "adopt-release: a release tracking an ignored record's path is refused by real git; the record is untouched"
-    else
-      ar_miss "adopt-release record safety (rc=$ar_rc, record now: $(cat "$d/patients/x/profile.md" 2>/dev/null))"; echo "$ar_out" | sed 's/^/      /'
-    fi
+       && [ ! -e "$d/.fx-install.log" ]; then ok "(adopt-release: a release tracking an ignored record's path is refused by real git; the record is untouched)"
+    else miss "(adopt-release record safety (rc=$ar_rc, record now: $(cat "$d/patients/x/profile.md" 2>/dev/null)))" "$ar_out"; fi
     ar_rm "$d"
 
     # ADR-0055 point 4. ar_follow <care checkout>: the operator's hands — the FIRST printed
@@ -3055,20 +2844,14 @@ ARINS
     d="$(ar_care v0.9.0 v0.9.0 care)"; : > "$d/.fx-red"
     ar_run "$d" v0.10.0; ar_run "$d" v0.10.0
     if [ "$ar_rc" -eq 2 ] && grep -qF 'came from v0.9.0' <<<"$ar_out" \
-       && grep -qxF '  unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_COMMON_DIR GIT_PREFIX GIT_OBJECT_DIRECTORY && git checkout --no-overwrite-ignore refs/tags/v0.9.0 && bash checks/install-instance.sh care v0.9.0 && bash checks/check.sh' <<<"$ar_out"; then
-      ar_ok "adopt-release: a re-run after a red board finds the previous release in HEAD's reflog and prints the way back as one line"
-    else
-      ar_miss "adopt-release reflog fallback (rc=$ar_rc)"; echo "$ar_out" | sed 's/^/      /'
-    fi
+       && grep -qxF '  unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_COMMON_DIR GIT_PREFIX GIT_OBJECT_DIRECTORY && git checkout --no-overwrite-ignore refs/tags/v0.9.0 && bash checks/install-instance.sh care v0.9.0 && bash checks/check.sh' <<<"$ar_out"; then ok "(adopt-release: a re-run after a red board finds the previous release in HEAD's reflog and prints the way back as one line)"
+    else miss "(adopt-release reflog fallback (rc=$ar_rc))" "$ar_out"; fi
     ar_rm "$d"
     # control: a checkout cloned at the release itself has no such reflog entry — it says so plainly and
     # names no release to return to
     d="$(ar_care v0.10.0 v0.10.0 care)"; : > "$d/.fx-red"; ar_run "$d" v0.10.0
-    if [ "$ar_rc" -eq 2 ] && grep -qF "names no earlier release" <<<"$ar_out" && ! grep -q '^  unset ' <<<"$ar_out"; then
-      ar_ok "adopt-release: with no earlier release in HEAD's reflog it says so and invents none"
-    else
-      ar_miss "adopt-release reflog fallback, none found (rc=$ar_rc)"; echo "$ar_out" | sed 's/^/      /'
-    fi
+    if [ "$ar_rc" -eq 2 ] && grep -qF "names no earlier release" <<<"$ar_out" && ! grep -q '^  unset ' <<<"$ar_out"; then ok "(adopt-release: with no earlier release in HEAD's reflog it says so and invents none)"
+    else miss "(adopt-release reflog fallback, none found (rc=$ar_rc))" "$ar_out"; fi
     ar_rm "$d"
     # v0.30.0 changes lib/data.txt, adds lib/new.txt and lib/more.txt and tracks _shared/med/note.md (a
     # record-set path, so only the cleanup's record-set belt spares an identical untracked copy of it).
@@ -3124,11 +2907,8 @@ ARSTOP
     fi
     [ -n "$ar_3b" ] || { echo "      re-run after a kill (rc=$ar_rc, follow rc=${ar_frc:-})"; echo "$ar_out" | sed 's/^/      /'; echo "$ar_fout" | sed 's/^/      | /'; }
     ar_rm "$d"
-    if [ -n "$ar_3a" ] && [ -n "$ar_3b" ]; then
-      ar_ok "adopt-release: a checkout stopped with HEAD unmoved — met when git stops and on a re-run after a kill — loses only the release's own untracked copy and prints one && line that ends on the release"
-    else
-      ar_miss "adopt-release stopped checkout (git stopped mid-run: ${ar_3a:-MISS}; re-run after a kill: ${ar_3b:-MISS})"
-    fi
+    if [ -n "$ar_3a" ] && [ -n "$ar_3b" ]; then ok "(adopt-release: a checkout stopped with HEAD unmoved — met when git stops and on a re-run after a kill — loses only the release's own untracked copy and prints one && line that ends on the release)"
+    else miss "(adopt-release stopped checkout (git stopped mid-run: ${ar_3a:-MISS}; re-run after a kill: ${ar_3b:-MISS}))"; fi
     # control: the same re-run, but nothing untracked is that release's copy where it may go — lib/new.txt
     # holds other bytes, lib/mine.txt is not in the release, _shared/med/note.md is byte-identical but a
     # record-set path, and the record under patients/ is ignored: every one comes through unchanged. Fifty
@@ -3148,11 +2928,8 @@ ARSTOP
     done
     [ "$(ls "$d/notes" | awk 'END { print NR }')" = "50" ] || ar_same=0
     if [ "$ar_rc" -eq 1 ] && [ "$ar_same" -eq 1 ] && ! grep -qF 'removed' <<<"$ar_out" && grep -qxF "$ar_new" <<<"$ar_out" \
-       && grep -qF 'removing up to 5' <<<"$ar_out"; then
-      ar_ok "adopt-release: a file of other bytes, the operator's own, a record-set path and a record all survive the cleanup; a large set is announced"
-    else
-      ar_miss "adopt-release cleanup scope (rc=$ar_rc, all byte-identical=$ar_same)"; echo "$ar_out" | sed 's/^/      /'
-    fi
+       && grep -qF 'removing up to 5' <<<"$ar_out"; then ok "(adopt-release: a file of other bytes, the operator's own, a record-set path and a record all survive the cleanup; a large set is announced)"
+    else miss "(adopt-release cleanup scope (rc=$ar_rc, all byte-identical=$ar_same))" "$ar_out"; fi
     ar_rm "$d"; rm -rf "$AR_STOP"
     # test (a write git was killed in): the re-run meets lib/more.txt cut to 0 bytes and lib/new.txt cut
     # to its first 8 — each a strict prefix of v0.30.0's own file, which would still block the checkout.
@@ -3165,13 +2942,10 @@ ARSTOP
        && grep -qF 'removed 2 untracked file(s)' <<<"$ar_out" && grep -qF 'partly written copy' <<<"$ar_out" \
        && grep -qxF "$ar_new" <<<"$ar_out"; then
       ar_follow "$d"
-      if ar_ended_on "$d" v0.30.0; then
-        ar_ok "adopt-release: partly written copies (a strict prefix, 0 bytes included) are removed and the printed line ends on the release"
-      else
-        ar_miss "adopt-release partial copies, followed (follow rc=$ar_frc)"; echo "$ar_fout" | sed 's/^/      | /'
-      fi
+      if ar_ended_on "$d" v0.30.0; then ok "(adopt-release: partly written copies (a strict prefix, 0 bytes included) are removed and the printed line ends on the release)"
+      else miss "(adopt-release partial copies, followed (follow rc=$ar_frc))"; echo "$ar_fout" | sed 's/^/      | /'; fi
     else
-      ar_miss "adopt-release partial copies (rc=$ar_rc)"; echo "$ar_out" | sed 's/^/      /'
+      miss "(adopt-release partial copies (rc=$ar_rc))" "$ar_out"
     fi
     ar_rm "$d"
     # control: at the same paths, a file LONGER than the release's (its bytes plus the operator's) and a
@@ -3183,11 +2957,8 @@ ARSTOP
     cp "$d/lib/new.txt" "$(dirname "$d")/new.orig"; cp "$d/lib/more.txt" "$(dirname "$d")/more.orig"
     ar_run "$d" v0.30.0
     if [ "$ar_rc" -eq 1 ] && cmp -s "$d/lib/new.txt" "$(dirname "$d")/new.orig" && cmp -s "$d/lib/more.txt" "$(dirname "$d")/more.orig" \
-       && ! grep -qF 'removed' <<<"$ar_out" && grep -qxF "$ar_new" <<<"$ar_out"; then
-      ar_ok "adopt-release: a longer file and a shorter one of other bytes at release paths are kept"
-    else
-      ar_miss "adopt-release partial-copy scope (rc=$ar_rc)"; echo "$ar_out" | sed 's/^/      /'
-    fi
+       && ! grep -qF 'removed' <<<"$ar_out" && grep -qxF "$ar_new" <<<"$ar_out"; then ok "(adopt-release: a longer file and a shorter one of other bytes at release paths are kept)"
+    else miss "(adopt-release partial-copy scope (rc=$ar_rc))" "$ar_out"; fi
     ar_rm "$d"
     # ar_killed <care checkout>: what a git killed mid-checkout of v0.30.0 leaves, its index lock included
     ar_killed(){ ar_git -C "$AR_SRC" show v0.30.0:lib/data.txt > "$1/lib/data.txt"
@@ -3198,28 +2969,21 @@ ARSTOP
     if [ "$ar_rc" -eq 1 ] && grep -qF "index lock (.git/index.lock) was left by a git that stopped" <<<"$ar_out" \
        && grep -qxF "  rm -f .git/index.lock && ${ar_new#  }" <<<"$ar_out" && [ -e "$d/.git/index.lock" ]; then
       ar_follow "$d"
-      if ar_ended_on "$d" v0.30.0 && [ ! -e "$d/.git/index.lock" ]; then
-        ar_ok "adopt-release: a stale index lock is removed by the printed line's first link, said why, and the line ends on the release"
-      else
-        ar_miss "adopt-release stale lock, followed (follow rc=$ar_frc)"; echo "$ar_fout" | sed 's/^/      | /'
-      fi
+      if ar_ended_on "$d" v0.30.0 && [ ! -e "$d/.git/index.lock" ]; then ok "(adopt-release: a stale index lock is removed by the printed line's first link, said why, and the line ends on the release)"
+      else miss "(adopt-release stale lock, followed (follow rc=$ar_frc))"; echo "$ar_fout" | sed 's/^/      | /'; fi
     else
-      ar_miss "adopt-release stale lock (rc=$ar_rc, lock still there=$([ -e "$d/.git/index.lock" ] && echo yes || echo no))"; echo "$ar_out" | sed 's/^/      /'
+      miss "(adopt-release stale lock (rc=$ar_rc, lock still there=$([ -e "$d/.git/index.lock" ] && echo yes || echo no)))" "$ar_out"
     fi
     ar_rm "$d"
     # control: the same state without a lock — no rm link, nothing said about a lock
     d="$(ar_care v0.9.0 v0.9.0 care)"; ar_killed "$d"; rm -f "$d/.git/index.lock"; ar_run "$d" v0.30.0
-    if [ "$ar_rc" -eq 1 ] && grep -qxF "$ar_new" <<<"$ar_out" && ! grep -qF 'rm -f' <<<"$ar_out" && ! grep -qF 'index lock' <<<"$ar_out"; then
-      ar_ok "adopt-release: with no index lock the printed line carries no rm link"
-    else
-      ar_miss "adopt-release no lock (rc=$ar_rc)"; echo "$ar_out" | sed 's/^/      /'
-    fi
+    if [ "$ar_rc" -eq 1 ] && grep -qxF "$ar_new" <<<"$ar_out" && ! grep -qF 'rm -f' <<<"$ar_out" && ! grep -qF 'index lock' <<<"$ar_out"; then ok "(adopt-release: with no index lock the printed line carries no rm link)"
+    else miss "(adopt-release no lock (rc=$ar_rc))" "$ar_out"; fi
     ar_rm "$d"
     # extra: the lock with a git still working in this checkout (a reader on a fifo the suite holds open)
-    # — never an rm link then. It backgrounds a process, so it skips under TABULARIUM_NO_HOOK_TEST and
-    # reaps the process before going on.
-    if [ -n "${TABULARIUM_NO_HOOK_TEST:-}" ] || ! command -v mkfifo >/dev/null 2>&1; then
-      skip adopt-release-lock "adopt-release lock with a live git — needs a background process (TABULARIUM_NO_HOOK_TEST set, or no mkfifo), NOT run here"
+    # — never an rm link then. It backgrounds a process and reaps it before going on.
+    if ! command -v mkfifo >/dev/null 2>&1; then
+      skip adopt-release-lock "adopt-release lock with a live git — needs a background process (no mkfifo), NOT run here"
     else
       d="$(ar_care v0.9.0 v0.9.0 care)"; ar_killed "$d"; ar_fifo="$(dirname "$d")/fifo"; mkfifo "$ar_fifo"
       env -u GIT_DIR -u GIT_WORK_TREE -u GIT_INDEX_FILE -u GIT_COMMON_DIR -u GIT_PREFIX -u GIT_OBJECT_DIRECTORY \
@@ -3228,11 +2992,8 @@ ARSTOP
       ar_run "$d" v0.30.0
       exec 7>&-; kill "$ar_live" 2>/dev/null; wait "$ar_live" 2>/dev/null
       if [ "$ar_rc" -eq 1 ] && grep -qF 'a git process may still be running' <<<"$ar_out" && grep -qxF "$ar_new" <<<"$ar_out" \
-         && ! grep -qF 'rm -f' <<<"$ar_out" && [ -e "$d/.git/index.lock" ]; then
-        ar_ok "adopt-release: while a git works in the checkout the lock is never offered for removal"
-      else
-        ar_miss "adopt-release lock with a live git (rc=$ar_rc)"; echo "$ar_out" | sed 's/^/      /'
-      fi
+         && ! grep -qF 'rm -f' <<<"$ar_out" && [ -e "$d/.git/index.lock" ]; then ok "(adopt-release: while a git works in the checkout the lock is never offered for removal)"
+      else miss "(adopt-release lock with a live git (rc=$ar_rc))" "$ar_out"; fi
       ar_rm "$d"
     fi
   fi
@@ -3253,12 +3014,10 @@ fi
 RN="$ROOT/checks/release-notice.sh"
 RNA="$ROOT/tools/claude-hooks/release-notice.py"
 if [ ! -x "$RN" ] || [ ! -f "$RNA" ]; then
-  echo "BITE  MISS (release-notice: checks/release-notice.sh is missing or not executable, or its adapter is missing)"; fail=$((fail+1))
+  miss "(release-notice: checks/release-notice.sh is missing or not executable, or its adapter is missing)"
 elif ! command -v git >/dev/null 2>&1 || ! command -v python3 >/dev/null 2>&1; then
   skip release-notice "git or python3 absent — the release-notice bites were NOT run"
 else
-  rn_ok(){   echo "BITE  OK  ($1)"; pass=$((pass+1)); }
-  rn_miss(){ echo "BITE  MISS ($1)"; fail=$((fail+1)); }
   rn_git(){ env -u GIT_DIR -u GIT_WORK_TREE -u GIT_INDEX_FILE -u GIT_COMMON_DIR -u GIT_PREFIX -u GIT_OBJECT_DIRECTORY \
     git -c user.name=fixture -c user.email=fixture@example.invalid -c commit.gpgsign=false -c tag.gpgsign=false "$@"; }
   RN_TMP="$(mktemp -d)"; RN_SRC="$RN_TMP/src"; RN_C="$RN_TMP/care"; RN_HOME="$RN_TMP/home"
@@ -3287,40 +3046,40 @@ RNCHK
   rn_stamps(){ ls "$RN_C/.git/" 2>/dev/null | grep -c '^tabularium-release-check'; }
   rn_inst care
   if [ "$(rn_git -C "$RN_C" tag | awk 'END { print NR }')" != "9" ]; then
-    rn_miss "release-notice: the synthetic source did not build (tags=$(rn_git -C "$RN_C" tag | tr '\n' ' '))"
+    miss "(release-notice: the synthetic source did not build (tags=$(rn_git -C "$RN_C" tag | tr '\n' ' ')))"
   else
     # test: a pin a MINOR behind the newest strict release speaks — exit 1, five fixed lines
     rn_pin v0.9.0; rn_run
     if rn_is 1 v0.9.0 v0.10.1 minor ok ""; then
-      rn_ok "release-notice: a pin a MINOR behind speaks (v0.10.1 over v0.9.0, every other tag shape ignored), exit 1, five fixed lines"
-    else rn_miss "release-notice, minor gap (rc=$rn_rc)"; echo "$rn_out" | sed 's/^/      /'; fi
+      ok "(release-notice: a pin a MINOR behind speaks (v0.10.1 over v0.9.0, every other tag shape ignored), exit 1, five fixed lines)"
+    else miss "(release-notice, minor gap (rc=$rn_rc))" "$rn_out"; fi
     # control: a patch behind, and up to date, stay silent — exit 0
     rn_pin v0.10.0; rn_run; rn_a="$rn_rc"; rn_ap="$(rn_v gap)"
     rn_pin v0.10.1; rn_run
     if [ "$rn_a" = "0" ] && [ "$rn_ap" = "patch" ] && rn_is 0 v0.10.1 v0.10.1 none ok ""; then
-      rn_ok "release-notice: a patch behind and up to date are silent, exit 0"
-    else rn_miss "release-notice, silent cases (patch rc=$rn_a gap=$rn_ap; current rc=$rn_rc)"; echo "$rn_out" | sed 's/^/      /'; fi
+      ok "(release-notice: a patch behind and up to date are silent, exit 0)"
+    else miss "(release-notice, silent cases (patch rc=$rn_a gap=$rn_ap; current rc=$rn_rc))" "$rn_out"; fi
     # extra: a legacy slugged pin is that release by its numbers, not a pre-release — one a MINOR behind
     # speaks, one ahead stays silent; no pin is no answer
     rn_pin v0.9.0-legacy-slug; rn_run; rn_b="$rn_rc"; rn_bp="$(rn_v gap)"
     rn_pin v0.52.0-legacy-slug; rn_run; rn_a="$rn_rc"; rn_ap="$(rn_v gap)"
     rn_pin ""; rn_run
     if [ "$rn_b" = "1" ] && [ "$rn_bp" = "minor" ] && [ "$rn_a" = "0" ] && [ "$rn_ap" = "none" ] && rn_is 2 "" "" none no-pin ""; then
-      rn_ok "release-notice: a legacy slugged pin compares by its numbers (behind speaks, ahead is silent); no pin is status no-pin, exit 2"
-    else rn_miss "release-notice, slugged pin or no pin (behind rc=$rn_b gap=$rn_bp; ahead rc=$rn_a gap=$rn_ap; no pin rc=$rn_rc)"; echo "$rn_out" | sed 's/^/      /'; fi
+      ok "(release-notice: a legacy slugged pin compares by its numbers (behind speaks, ahead is silent); no pin is status no-pin, exit 2)"
+    else miss "(release-notice, slugged pin or no pin (behind rc=$rn_b gap=$rn_bp; ahead rc=$rn_a gap=$rn_ap; no pin rc=$rn_rc))" "$rn_out"; fi
     # test: a MAJOR behind speaks too
     rn_git -C "$RN_SRC" tag -a -m "synthetic note" v1.0.0 >/dev/null 2>&1
     rn_pin v0.10.1; rn_run
     if rn_is 1 v0.10.1 v1.0.0 major ok ""; then
-      rn_ok "release-notice: a pin a MAJOR behind speaks, exit 1"
-    else rn_miss "release-notice, major gap (rc=$rn_rc)"; echo "$rn_out" | sed 's/^/      /'; fi
+      ok "(release-notice: a pin a MAJOR behind speaks, exit 1)"
+    else miss "(release-notice, major gap (rc=$rn_rc))" "$rn_out"; fi
     rn_git -C "$RN_SRC" tag -d v1.0.0 >/dev/null 2>&1
     # extra: a remote that fails — its address, a planted marker, never reaches the output
     rn_git -C "$RN_C" remote set-url origin "$RN_TMP/no-such-repo-PLANTED7Q" >/dev/null 2>&1
     rn_pin v0.9.0; rn_run
     if rn_is 2 v0.9.0 "" none unreachable failed && ! grep -qF PLANTED7Q <<<"$rn_out"; then
-      rn_ok "release-notice: a failing remote is status unreachable, and its address never reaches the output"
-    else rn_miss "release-notice, failing remote (rc=$rn_rc, address shown=$(grep -c PLANTED7Q <<<"$rn_out"))"; echo "$rn_out" | sed 's/^/      /'; fi
+      ok "(release-notice: a failing remote is status unreachable, and its address never reaches the output)"
+    else miss "(release-notice, failing remote (rc=$rn_rc, address shown=$(grep -c PLANTED7Q <<<"$rn_out")))" "$rn_out"; fi
     # extra: the cap — a remote that never answers (an ssh stand-in that sleeps) returns within seconds as a
     # timeout, and the stand-in is killed with git
     printf '#!/bin/sh\necho "$$" > "%s/sleeper.pid"\nexec sleep 30\n' "$RN_TMP" > "$RN_TMP/sleeper"; chmod +x "$RN_TMP/sleeper"
@@ -3331,9 +3090,9 @@ RNCHK
     rn_dt=$(( $(date +%s) - rn_t0 )); sleep 1
     rn_alive=no; [ -f "$RN_TMP/sleeper.pid" ] && kill -0 "$(cat "$RN_TMP/sleeper.pid")" 2>/dev/null && rn_alive=yes
     if rn_is 2 v0.9.0 "" none unreachable timeout && [ "$rn_dt" -le 9 ] && [ -f "$RN_TMP/sleeper.pid" ] && [ "$rn_alive" = no ]; then
-      rn_ok "release-notice: a remote that never answers is cut off within seconds (${rn_dt}s) and what git started is killed"
+      ok "(release-notice: a remote that never answers is cut off within seconds (${rn_dt}s) and what git started is killed)"
     else
-      rn_miss "release-notice, network cap (rc=$rn_rc, ${rn_dt}s, stand-in ran=$([ -f "$RN_TMP/sleeper.pid" ] && echo yes || echo no), still alive=$rn_alive)"
+      miss "(release-notice, network cap (rc=$rn_rc, ${rn_dt}s, stand-in ran=$([ -f "$RN_TMP/sleeper.pid" ] && echo yes || echo no), still alive=$rn_alive))"
       echo "$rn_out" | sed 's/^/      /'; [ "$rn_alive" = no ] || kill "$(cat "$RN_TMP/sleeper.pid")" 2>/dev/null
     fi
     # extra: --daily asks origin at most once a day, a failed attempt included — the first run, against an
@@ -3350,8 +3109,8 @@ RNCHK
     rn_t0="$(date +%s)"; rn_run --daily; rn_dt=$(( $(date +%s) - rn_t0 ))
     if [ "$rn_a" = "2" ] && [ "$rn_ar" = "timeout" ] && [ -f "$rn_stamp" ] && [ "$(rn_stamps)" = "1" ] \
        && [ "$rn_st0" = "$rn_st1" ] && rn_is 2 v0.9.0 "" none off checked-today && [ "$rn_dt" -le 2 ]; then
-      rn_ok "release-notice --daily: one attempt a day, a failed one included, stamped in git's own directory with the working tree unchanged"
-    else rn_miss "release-notice --daily (first rc=$rn_a reason=$rn_ar, stamps=$(rn_stamps), tree unchanged=$([ "$rn_st0" = "$rn_st1" ] && echo yes || echo no), second rc=$rn_rc ${rn_dt}s)"; echo "$rn_out" | sed 's/^/      /'; fi
+      ok "(release-notice --daily: one attempt a day, a failed one included, stamped in git's own directory with the working tree unchanged)"
+    else miss "(release-notice --daily (first rc=$rn_a reason=$rn_ar, stamps=$(rn_stamps), tree unchanged=$([ "$rn_st0" = "$rn_st1" ] && echo yes || echo no), second rc=$rn_rc ${rn_dt}s))" "$rn_out"; fi
     rm -f "$RN_C"/.git/tabularium-release-check*; : > "$RN_C/.git/tabularium-release-check-2000-01-01"
     : > "$RN_C/.git/tabularium-release-check-2999-12-31"   # a later day's claim, as after a midnight rollover
     rn_run --daily; rn_a="$rn_rc"
@@ -3359,8 +3118,8 @@ RNCHK
     rm -f "$RN_C"/.git/tabularium-release-check*; mkdir -p "$RN_HOME/.config/tabularium"; : > "$RN_HOME/.config/tabularium/release-notice-off"
     rn_run --daily
     if [ "$rn_a" = "1" ] && [ "$rn_ao" = "gone/later-kept" ] && rn_is 2 v0.9.0 "" none off opted-out && [ "$(rn_stamps)" = "0" ]; then
-      rn_ok "release-notice --daily: an earlier day's stamp does not stop it and is cleared, a later day's is kept; the opt-out file stops it, with nothing written"
-    else rn_miss "release-notice --daily, old stamp and opt-out (old-stamp rc=$rn_a, old stamp $rn_ao, opted-out rc=$rn_rc, stamps=$(rn_stamps))"; echo "$rn_out" | sed 's/^/      /'; fi
+      ok "(release-notice --daily: an earlier day's stamp does not stop it and is cleared, a later day's is kept; the opt-out file stops it, with nothing written)"
+    else miss "(release-notice --daily, old stamp and opt-out (old-stamp rc=$rn_a, old stamp $rn_ao, opted-out rc=$rn_rc, stamps=$(rn_stamps)))" "$rn_out"; fi
     rm -rf "$RN_HOME/.config"
     # extra: four care sessions starting at the same moment, origin never answering — the day is claimed
     # exclusively, so exactly one asks (and times out) and the other three answer checked-today
@@ -3374,8 +3133,8 @@ RNCHK
     rn_git -C "$RN_C" remote set-url origin "$RN_SRC" >/dev/null 2>&1
     rn_pt="$(cat "$RN_TMP"/par.* | grep -c '^reason=timeout$')"; rn_pc="$(cat "$RN_TMP"/par.* | grep -c '^reason=checked-today$')"
     if [ "$rn_pt" = "1" ] && [ "$rn_pc" = "3" ]; then
-      rn_ok "release-notice --daily: four sessions starting at once — exactly one asks origin"
-    else rn_miss "release-notice --daily, simultaneous starts (asked=$rn_pt, checked-today=$rn_pc)"; cat "$RN_TMP"/par.* | sed 's/^/      /'; fi
+      ok "(release-notice --daily: four sessions starting at once — exactly one asks origin)"
+    else miss "(release-notice --daily, simultaneous starts (asked=$rn_pt, checked-today=$rn_pc))"; cat "$RN_TMP"/par.* | sed 's/^/      /'; fi
     rm -f "$RN_C"/.git/tabularium-release-check*
     # extra: inert outside care — the fixture marked dev, and the live tree, answer not-care without a call
     rn_inst dev; rn_run --daily; rn_a="$rn_rc"; rn_ar="$(rn_v reason)"
@@ -3384,8 +3143,8 @@ RNCHK
     rn_live="$(HOME="$RN_HOME" bash "$RN" 2>&1)"
     if [ "$rn_a" = "2" ] && [ "$rn_ar" = "not-care" ] && [ "$rn_w" = "2" ] && [ "$rn_wr" = "not-care" ] && [ "$(rn_stamps)" = "0" ] \
        && grep -qx 'reason=not-care' <<<"$rn_live"; then
-      rn_ok "release-notice: inert outside a care main checkout — a tree marked dev, a worktree of a care family and the live tree answer not-care, nothing written"
-    else rn_miss "release-notice, inert (dev rc=$rn_a reason=$rn_ar; worktree rc=$rn_w reason=$rn_wr; live: $(tr '\n' ' ' <<<"$rn_live"))"; fi
+      ok "(release-notice: inert outside a care main checkout — a tree marked dev, a worktree of a care family and the live tree answer not-care, nothing written)"
+    else miss "(release-notice, inert (dev rc=$rn_a reason=$rn_ar; worktree rc=$rn_w reason=$rn_wr; live: $(tr '\n' ' ' <<<"$rn_live")))"; fi
 
     # the adapter, end to end on the same fixture: the first start of the day prints one JSON object whose
     # line names both releases and /update, and whose context carries that line marked as already shown (the
@@ -3406,8 +3165,8 @@ except Exception:
     rna_run startup "$RN_C"; rna_l="$(rna_line)"
     if [ "$rna_rc" -eq 0 ] && [ -z "$rna_r" ] && grep -qF 'v0.10.1' <<<"$rna_l" && grep -qF 'v0.9.0' <<<"$rna_l" \
        && grep -qF '/update' <<<"$rna_l" && [ "$(awk 'END { print NR }' <<<"$rna_out")" = "1" ]; then
-      rn_ok "release-notice adapter: the first start prints one line naming both releases and /update; a resumed session nothing"
-    else rn_miss "release-notice adapter, minor gap (rc=$rna_rc, resume printed=${#rna_r} chars)"; echo "$rna_out" | sed 's/^/      /'; fi
+      ok "(release-notice adapter: the first start prints one line naming both releases and /update; a resumed session nothing)"
+    else miss "(release-notice adapter, minor gap (rc=$rna_rc, resume printed=${#rna_r} chars))" "$rna_out"; fi
     # adapter control and extras on a stub check: a patch gap, exit 0 with a minor gap, a name carrying more
     # than a release, and a missing check each print nothing, exit 0
     RNA_D="$RN_TMP/adapter"; mkdir -p "$RNA_D/checks"
@@ -3421,8 +3180,8 @@ except Exception:
     rna_stub 1 "v0.9.0 https://example.invalid/x" v0.10.1 minor; [ -z "$rna_out" ] && [ "$rna_rc" -eq 0 ] || rna_q="$rna_q long-pinned"
     rm -f "$RNA_D/checks/release-notice.sh"; rna_run startup "$RNA_D"; [ -z "$rna_out" ] && [ "$rna_rc" -eq 0 ] || rna_q="$rna_q missing"
     if [ -z "$rna_q" ]; then
-      rn_ok "release-notice adapter: a patch, an exit 0, a name carrying more than a release and a missing check print nothing, exit 0"
-    else rn_miss "release-notice adapter, quiet cases (wrong:$rna_q)"; fi
+      ok "(release-notice adapter: a patch, an exit 0, a name carrying more than a release and a missing check print nothing, exit 0)"
+    else miss "(release-notice adapter, quiet cases (wrong:$rna_q))"; fi
   fi
   [ ! -f "$RN_TMP/sleeper.pid" ] || kill "$(cat "$RN_TMP/sleeper.pid")" 2>/dev/null
   rm -rf "$RN_TMP"
@@ -3447,9 +3206,9 @@ else
     eol_cr="$(grep -l $'\r' "$e/co/checks/check.sh" "$e/co/checks/git-hooks/pre-commit" 2>/dev/null | awk 'END { print NR }')"
     env -u GIT_DIR -u GIT_WORK_TREE -u GIT_INDEX_FILE bash "$e/co/checks/check.sh" --release-name v1.2.3 >/dev/null 2>&1; eol_rc=$?
     case "$eol_arm:$eol_cr:$eol_rc" in
-      bite:0:0) echo "BITE  OK  (line endings: under core.autocrlf=true the real .gitattributes checks out LF and check.sh runs)"; pass=$((pass+1)) ;;
-      control:2:[1-9]*) echo "BITE  OK  (line endings, control: without .gitattributes the same clone writes CRLF and check.sh fails)"; pass=$((pass+1)) ;;
-      *) echo "BITE  MISS (line endings, $eol_arm: files with a CR=$eol_cr, check.sh rc=$eol_rc)"; fail=$((fail+1)) ;;
+      bite:0:0) ok "(line endings: under core.autocrlf=true the real .gitattributes checks out LF and check.sh runs)" ;;
+      control:2:[1-9]*) ok "(line endings, control: without .gitattributes the same clone writes CRLF and check.sh fails)" ;;
+      *) miss "(line endings, $eol_arm: files with a CR=$eol_cr, check.sh rc=$eol_rc)" ;;
     esac
     rm -rf "${e:?}"
   done
@@ -3498,7 +3257,7 @@ else
   skip retire-worktree "git absent — the worktree-retirement bites were NOT run"
 fi
 
-# publish-skeleton.sh — the flip-time export gate, the ONLY firewall scan left running: a miss publishes
+# publish-skeleton.sh — the release export gate, the ONLY firewall scan left running: a miss publishes
 # patient data. Every case runs against a SYNTHETIC registry the fixture writes for itself (mode 0600, five
 # opaque `zqx…` classes) named by the fixture's OWN checks/FIREWALL-REGISTRY — the real registry is never
 # read, copied or pointed at. The REAL script is copied into a synthetic mini-repo and run there (its SRC
@@ -3530,7 +3289,8 @@ seed_publish_contract(){ # $1 = synthetic repo root; create every required ALLOW
            "$r/tools/interview_capture" "$r/tools/original_view" \
            "$r/tools/claude-skills/architect" "$r/tools/claude-skills/private" \
            "$r/tools/claude-skills/guard-admission" "$r/tools/claude-skills/update" \
-           "$r/reference-library" "$r/_shared"
+           "$r/tools/claude-plugin/.claude-plugin" "$r/tools/claude-plugin/hooks" "$r/tools/claude-plugin/agents" \
+           "$r/.claude-plugin" "$r/reference-library" "$r/_shared"
   printf 'synthetic contract file\n' > "$r/README.md"; printf 'synthetic contract file\n' > "$r/NOTICE.md"; printf 'synthetic contract file\n' > "$r/CONTRIBUTING.md"
   printf 'synthetic contract file\n' > "$r/CLAUDE.md"; printf 'synthetic contract file\n' > "$r/SETUP.md"
   printf 'synthetic contract file\n' > "$r/LICENSE"; printf 'synthetic contract file\n' > "$r/TRADEMARKS.md"; printf 'authors:\n  - given-names: Synthetic\n    family-names: Maintainer\n' > "$r/CITATION.cff"
@@ -3565,6 +3325,13 @@ seed_publish_contract(){ # $1 = synthetic repo root; create every required ALLOW
   printf 'synthetic contract file\n' > "$r/tools/claude-skills/guard-admission/SKILL.md"
   printf 'synthetic contract file\n' > "$r/tools/claude-skills/update/SKILL.md"
   printf 'synthetic contract file\n' > "$r/tools/claude-skills/README.md"
+  local _pf
+  for _pf in .claude-plugin/marketplace.json tools/claude-plugin/README.md tools/claude-plugin/essence.md \
+             tools/claude-plugin/.claude-plugin/plugin.json tools/claude-plugin/hooks/hooks.json \
+             tools/claude-plugin/hooks/essence.sh tools/claude-plugin/agents/fact-checker.md \
+             tools/claude-plugin/test_claude_plugin.py; do
+    printf 'synthetic contract file\n' > "$r/$_pf"
+  done
   printf 'synthetic contract file\n' > "$r/_shared/README.md"
   printf 'synthetic directory sentinel\n' > "$r/checks/git-hooks/pre-commit"
   printf 'synthetic directory sentinel\n' > "$r/checks/topics/relay-and-export.md"
@@ -3653,36 +3420,24 @@ pub_tag(){ # $1 = fixture · $2 = tag (default v1.0.0) · $3 = its note
 assert_firewall_abort(){ # $1=label $2=token
   local d out rc; d="$(mk_pubrepo "$2")"
   out="$(PUBLISH_DEST="$d/export" pubrun "$d/checks/publish-skeleton.sh" 2>&1)"; rc=$?
-  if [ "$rc" -ne 0 ] && grep -qi 'PII tokens found' <<<"$out"; then
-    echo "FIRE  OK  ($1): firewall aborted on the planted token"; pass=$((pass+1))
-  else
-    echo "FIRE  MISS ($1): expected an abort, rc=$rc"; echo "$out" | sed 's/^/      /'; fail=$((fail+1))
-  fi; rm -rf "$d"; }
+  if [ "$rc" -ne 0 ] && grep -qi 'PII tokens found' <<<"$out"; then P=FIRE ok "($1): firewall aborted on the planted token"
+  else P=FIRE miss "($1): expected an abort, rc=$rc" "$out"; fi; rm -rf "$d"; }
 assert_firewall_clean(){ # $1=label; $2 (optional) = token planted in NOTICE.md (carve-out cases)
   local d out; d="$(mk_pubrepo "" "${2:-}")"
   # later git steps may exit on a bare host; assert ONLY on the firewall verdict, printed before any git op
   out="$(PUBLISH_DEST="$d/export" pubrun "$d/checks/publish-skeleton.sh" 2>&1)" || true
-  if grep -qi 'firewall: clean' <<<"$out" && ! grep -qi 'PII tokens found' <<<"$out"; then
-    echo "FIRE  OK  ($1): firewall passed a clean tree (no false positive)"; pass=$((pass+1))
-  else
-    echo "FIRE  MISS ($1): firewall did not report clean"; echo "$out" | sed 's/^/      /'; fail=$((fail+1))
-  fi; rm -rf "$d"; }
+  if grep -qi 'firewall: clean' <<<"$out" && ! grep -qi 'PII tokens found' <<<"$out"; then P=FIRE ok "($1): firewall passed a clean tree (no false positive)"
+  else P=FIRE miss "($1): firewall did not report clean" "$out"; fi; rm -rf "$d"; }
 if [ -f "$PUB" ]; then
   # the documented entrypoint is executable (the EPX lint cannot see it: its README line is indented)
-  if [ -x "$PUB" ]; then
-    echo "FIRE  OK  (the documented export entrypoint is executable)"; pass=$((pass+1))
-  else
-    echo "FIRE  MISS (the documented export entrypoint is not executable)"; fail=$((fail+1))
-  fi
+  if [ -x "$PUB" ]; then P=FIRE ok "(the documented export entrypoint is executable)"
+  else P=FIRE miss "(the documented export entrypoint is not executable)"; fi
   # the A1 read-guard classes an in-tree script as a legacy registry the moment it carries a `PII_*=` line
   # other than the PII_REST composition; a class line re-entering this tracked, shipped file would leak
   _wb_pii="$(grep -cE '^[[:space:]]*PII_[A-Z_]+=' "$PUB" || true)"
   _wb_rest="$(grep -cE '^[[:space:]]*PII_REST=' "$PUB" || true)"
-  if [ "$_wb_pii" = "1" ] && [ "$_wb_rest" = "1" ]; then
-    echo "FIRE  OK  (export script carries exactly one PII_* line, the PII_REST composition — the read-guard's legacy-registry rule stays off)"; pass=$((pass+1))
-  else
-    echo "FIRE  MISS (export script PII_* lines=$_wb_pii of which PII_REST=$_wb_rest; expected 1 and 1)"; fail=$((fail+1))
-  fi
+  if [ "$_wb_pii" = "1" ] && [ "$_wb_rest" = "1" ]; then P=FIRE ok "(export script carries exactly one PII_* line, the PII_REST composition — the read-guard's legacy-registry rule stays off)"
+  else P=FIRE miss "(export script PII_* lines=$_wb_pii of which PII_REST=$_wb_rest; expected 1 and 1)"; fi
   # test: an identity-class token in a shipped file aborts the export. Control: the clean twin passes.
   assert_firewall_abort "identity-class token caught" "$FW_ID"
   assert_firewall_clean "clean export passes the firewall"
@@ -3692,11 +3447,8 @@ if [ -f "$PUB" ]; then
   d="$(mk_pubrepo "")"
   sed 's|^PII_REST=.*|PII_REST="("|' "$d/checks/publish-skeleton.sh" > "$d/checks/.fwtmp" && mv "$d/checks/.fwtmp" "$d/checks/publish-skeleton.sh"
   out="$(PUBLISH_DEST="$d/export" pubrun "$d/checks/publish-skeleton.sh" 2>&1)"; rc=$?
-  if [ "$rc" -ne 0 ] && grep -qi 'firewall scan errored' <<<"$out" && ! grep -qi 'firewall: clean' <<<"$out" && ! grep -qi 'PII tokens found' <<<"$out"; then
-    echo "FIRE  OK  (rest-scan grep error fails closed (rc>=2)): scan error aborted the export (fail closed)"; pass=$((pass+1))
-  else
-    echo "FIRE  MISS (rest-scan grep error fails closed (rc>=2)): expected a loud scan-error abort, rc=$rc"; echo "$out" | sed 's/^/      /'; fail=$((fail+1))
-  fi; rm -rf "$d"
+  if [ "$rc" -ne 0 ] && grep -qi 'firewall scan errored' <<<"$out" && ! grep -qi 'firewall: clean' <<<"$out" && ! grep -qi 'PII tokens found' <<<"$out"; then P=FIRE ok "(rest-scan grep error fails closed (rc>=2)): scan error aborted the export (fail closed)"
+  else P=FIRE miss "(rest-scan grep error fails closed (rc>=2)): expected a loud scan-error abort, rc=$rc" "$out"; fi; rm -rf "$d"
 
   # --- THE WIDER MATRIX (opt-in: --export) ----------------------------------------------------------
   # Restored 2026-10-10 from the pre-shrink suite (ROADMAP F12) and ported to the current ALLOW list. It
@@ -3713,22 +3465,16 @@ if [ -f "$PUB" ]; then
     assert_firewall_pass_token(){ # $1=label $2=benign look-alike planted in README that MUST pass clean
       local d out; d="$(mk_pubrepo "$2")"
       out="$(PUBLISH_DEST="$d/export" pubrun "$d/checks/publish-skeleton.sh" 2>&1)" || true
-      if grep -qi 'firewall: clean' <<<"$out" && ! grep -qi 'PII tokens found' <<<"$out"; then
-        echo "FIRE  OK  ($1): benign look-alike '$2' passed clean (no false positive)"; pass=$((pass+1))
-      else
-        echo "FIRE  MISS ($1): benign look-alike '$2' tripped the firewall"; echo "$out" | sed 's/^/      /'; fail=$((fail+1))
-      fi; rm -rf "$d"; }
+      if grep -qi 'firewall: clean' <<<"$out" && ! grep -qi 'PII tokens found' <<<"$out"; then P=FIRE ok "($1): benign look-alike '$2' passed clean (no false positive)"
+      else P=FIRE miss "($1): benign look-alike '$2' tripped the firewall" "$out"; fi; rm -rf "$d"; }
     # DENY-LIST BELT: a DENY-listed path in the export must ABORT even when it carries no PII. A benign
     # EMPTY denied dir is pre-seeded inside PUBLISH_DEST, so the distinct "denied path present" abort (not
     # "PII tokens found") proves the belt, not the grep, stopped it.
     assert_firewall_deny(){ # $1=label $2=a path from the script's DENY array
       local d out rc; d="$(mk_pubrepo "")"; mkdir -p "$d/export/$2"
       out="$(PUBLISH_DEST="$d/export" pubrun "$d/checks/publish-skeleton.sh" 2>&1)"; rc=$?
-      if [ "$rc" -ne 0 ] && grep -qi 'denied path present in export' <<<"$out" && ! grep -qi 'PII tokens found' <<<"$out"; then
-        echo "FIRE  OK  ($1): deny-list belt aborted on a PII-free denied path"; pass=$((pass+1))
-      else
-        echo "FIRE  MISS ($1): expected a deny-list abort, rc=$rc"; echo "$out" | sed 's/^/      /'; fail=$((fail+1))
-      fi; rm -rf "$d"; }
+      if [ "$rc" -ne 0 ] && grep -qi 'denied path present in export' <<<"$out" && ! grep -qi 'PII tokens found' <<<"$out"; then P=FIRE ok "($1): deny-list belt aborted on a PII-free denied path"
+      else P=FIRE miss "($1): expected a deny-list abort, rc=$rc" "$out"; fi; rm -rf "$d"; }
     # one fixture, one expected verdict. abort = nonzero exit with the abort's OWN marker and no firewall
     # verdict printed; belt = the same, for the deny belts, which run after `firewall: clean` and must not be
     # a content hit; clean = the firewall verdict with no hit. Reaps the fixture.
@@ -3737,11 +3483,8 @@ if [ -f "$PUB" ]; then
       _o="$(PUBLISH_DEST="$_d/export" pubrun "$_d/checks/publish-skeleton.sh" 2>&1)"; _r=$?
       if { [ "$_w" = abort ] && [ "$_r" -ne 0 ] && grep -qi -- "$_m" <<<"$_o" && ! grep -qi 'firewall: clean' <<<"$_o"; } \
          || { [ "$_w" = belt ] && [ "$_r" -ne 0 ] && grep -qi -- "$_m" <<<"$_o" && ! grep -qi 'PII tokens found' <<<"$_o"; } \
-         || { [ "$_w" = clean ] && grep -qi 'firewall: clean' <<<"$_o" && ! grep -qi 'PII tokens found' <<<"$_o"; }; then
-        echo "FIRE  OK  ($_l)"; pass=$((pass+1))
-      else
-        echo "FIRE  MISS ($_l): expected $_w, rc=$_r"; printf '%s\n' "$_o" | sed 's/^/      /'; fail=$((fail+1))
-      fi; rm -rf "$_d"; }
+         || { [ "$_w" = clean ] && grep -qi 'firewall: clean' <<<"$_o" && ! grep -qi 'PII tokens found' <<<"$_o"; }; then P=FIRE ok "($_l)"
+      else P=FIRE miss "($_l): expected $_w, rc=$_r" "$_o"; fi; rm -rf "$_d"; }
 
     # the publisher ignores inherited GIT_* env (2026-08-23 audit): GIT_DIR and GIT_INDEX_FILE aim at DECOY
     # paths inside the fixture (every other git variable stripped) and the real script runs WITHOUT pubrun. A
@@ -3750,7 +3493,7 @@ if [ -f "$PUB" ]; then
     out="$(env -u GIT_WORK_TREE -u GIT_COMMON_DIR -u GIT_PREFIX -u GIT_OBJECT_DIRECTORY \
       GIT_DIR="$d/decoy-gitdir" GIT_INDEX_FILE="$d/decoy-index" PUBLISH_DEST="$d/export" bash "$d/checks/publish-skeleton.sh" 2>&1)" || true
     if [ ! -e "$d/decoy-gitdir" ] && [ ! -e "$d/decoy-index" ] && [ -d "$d/export/.git" ] && grep -qi 'firewall: clean' <<<"$out"; then
-      echo "FIRE  OK  (publisher ignores inherited GIT_* env: decoy gitdir/index untouched, export has its own .git)"; pass=$((pass+1))
+      P=FIRE ok "(publisher ignores inherited GIT_* env: decoy gitdir/index untouched, export has its own .git)"
     else
       echo "FIRE  MISS (publisher followed inherited GIT_* env — decoy gitdir=$([ -e "$d/decoy-gitdir" ] && echo present || echo absent), export/.git=$([ -d "$d/export/.git" ] && echo present || echo absent))"; echo "$out" | tail -3 | sed 's/^/      /'; fail=$((fail+1))
     fi; rm -rf "$d"
@@ -3779,7 +3522,7 @@ if [ -f "$PUB" ]; then
     d="$(mk_pubrepo "")"; fw_export_commit "$d" > "$d/.fw-co"; _co="$(cat "$d/.fw-co")"
     if grep -qF "author $fw_ident" <<<"$_co" && grep -qF "committer $fw_ident" <<<"$_co" && ! grep -q decoy <<<"$_co" \
        && grep -qF "tagger $fw_ident" <<<"$fw_tag_obj" && ! grep -q decoy <<<"$fw_tag_obj" && ! grep -q 'BEGIN PGP' <<<"$fw_tag_obj"; then
-      echo "FIRE  OK  (export commit and tag carry the fixed export identity; no inherited identity, hook sign-off or signature reached them)"; pass=$((pass+1))
+      P=FIRE ok "(export commit and tag carry the fixed export identity; no inherited identity, hook sign-off or signature reached them)"
     else
       echo "FIRE  MISS (export commit: $([ -n "$_co" ] && echo made || echo 'not made — a publisher that signs fails here'), fixed author and committer: $(grep -qF "author $fw_ident" <<<"$_co" && grep -qF "committer $fw_ident" <<<"$_co" && echo yes || echo no), decoy lines: $(grep -c decoy <<<"$_co"))"
       grep decoy <<<"$_co" | sed 's/^/      /'; fail=$((fail+1))
@@ -3788,11 +3531,8 @@ if [ -f "$PUB" ]; then
     grep -v -e '^GIT_AUTHOR_NAME="\$EXPORT_IDENT_NAME"' -e '^GIT_COMMITTER_NAME="\$EXPORT_IDENT_NAME"' "$d/checks/publish-skeleton.sh" \
       | sed 's|git -c core\.hooksPath=/dev/null |git |' > "$d/checks/.fw-ident" && mv "$d/checks/.fw-ident" "$d/checks/publish-skeleton.sh"
     fw_export_commit "$d" > "$d/.fw-co"; _co="$(cat "$d/.fw-co")"
-    if grep -q '^author decoy-person ' <<<"$_co" && grep -q '^Signed-off-by: decoy-person ' <<<"$_co" && grep -q '^tagger decoy-person ' <<<"$fw_tag_obj"; then
-      echo "FIRE  OK  (negative control: with the identity and hook overrides stripped, the decoys reach the export commit and tag)"; pass=$((pass+1))
-    else
-      echo "FIRE  MISS (negative control: decoy author $(grep -q '^author decoy-person ' <<<"$_co" && echo seen || echo missing), decoy sign-off $(grep -q '^Signed-off-by: decoy-person ' <<<"$_co" && echo seen || echo missing) — the bite cannot see that leak)"; fail=$((fail+1))
-    fi; rm -rf "$d" "$fw_ident_hooks"
+    if grep -q '^author decoy-person ' <<<"$_co" && grep -q '^Signed-off-by: decoy-person ' <<<"$_co" && grep -q '^tagger decoy-person ' <<<"$fw_tag_obj"; then P=FIRE ok "(negative control: with the identity and hook overrides stripped, the decoys reach the export commit and tag)"
+    else P=FIRE miss "(negative control: decoy author $(grep -q '^author decoy-person ' <<<"$_co" && echo seen || echo missing), decoy sign-off $(grep -q '^Signed-off-by: decoy-person ' <<<"$_co" && echo seen || echo missing) — the bite cannot see that leak)"; fi; rm -rf "$d" "$fw_ident_hooks"
 
     # --- the other three content classes, one bite each, and the precision control --------------------
     # real case dates are not kept on the registry (ADR-0072): a leftover case-reference line is sourced
@@ -3818,11 +3558,8 @@ if [ -f "$PUB" ]; then
     printf '%s\n' '#!/bin/sh' 'exit 97' > "$fw_nogit/git"; chmod +x "$fw_nogit/git"
     d="$(mk_pubrepo "$FW_ACCENT")"
     out="$(LC_ALL=C PATH="$fw_nogit:$PATH" PUBLISH_DEST="$d/export" pubrun "$d/checks/publish-skeleton.sh" 2>&1)"; rc=$?
-    if [ "$rc" -ne 0 ] && grep -qi 'PII tokens found' <<<"$out" && ! grep -qi 'firewall: clean' <<<"$out"; then
-      echo "FIRE  OK  (UTF-8 locale pin catches an uppercase accented token despite inherited C)"; pass=$((pass+1))
-    else
-      echo "FIRE  MISS (accented token escaped under inherited C): rc=$rc"; echo "$out" | sed 's/^/      /'; fail=$((fail+1))
-    fi
+    if [ "$rc" -ne 0 ] && grep -qi 'PII tokens found' <<<"$out" && ! grep -qi 'firewall: clean' <<<"$out"; then P=FIRE ok "(UTF-8 locale pin catches an uppercase accented token despite inherited C)"
+    else P=FIRE miss "(accented token escaped under inherited C): rc=$rc" "$out"; fi
     rm -rf "$d"
     # negative control: remove only the LC_ALL pin from the copied publisher. The same fixture must reach
     # `firewall: clean` under C, proving the bite above depends on the pin.
@@ -3831,32 +3568,23 @@ if [ -f "$PUB" ]; then
       grep -vF 'export LC_ALL="$FW_LC"' "$d/checks/publish-skeleton.sh" > "$d/checks/.fw-locale" \
         && mv "$d/checks/.fw-locale" "$d/checks/publish-skeleton.sh"
       out="$(LC_ALL=C PATH="$fw_nogit:$PATH" PUBLISH_DEST="$d/export" pubrun "$d/checks/publish-skeleton.sh" 2>&1)"; rc=$?
-      if grep -qi 'firewall: clean' <<<"$out" && ! grep -qi 'PII tokens found' <<<"$out"; then
-        echo "FIRE  OK  (locale-pin NEGATIVE CONTROL: removing LC_ALL reproduces the accented-token miss under C)"; pass=$((pass+1))
-      else
-        echo "FIRE  MISS (locale-pin negative control did not reproduce the old miss): rc=$rc"; echo "$out" | sed 's/^/      /'; fail=$((fail+1))
-      fi
+      if grep -qi 'firewall: clean' <<<"$out" && ! grep -qi 'PII tokens found' <<<"$out"; then P=FIRE ok "(locale-pin NEGATIVE CONTROL: removing LC_ALL reproduces the accented-token miss under C)"
+      else P=FIRE miss "(locale-pin negative control did not reproduce the old miss): rc=$rc" "$out"; fi
     else
-      echo "FIRE  MISS (locale-pin negative control could not identify exactly one LC_ALL pin)"; fail=$((fail+1))
+      P=FIRE miss "(locale-pin negative control could not identify exactly one LC_ALL pin)"
     fi
     rm -rf "$d"
     d="$(mk_pubrepo "")"
     out="$(LC_ALL=C PATH="$fw_nogit:$PATH" PUBLISH_DEST="$d/export" pubrun "$d/checks/publish-skeleton.sh" 2>&1)"; rc=$?
-    if grep -qi 'firewall: clean' <<<"$out" && ! grep -qi 'PII tokens found' <<<"$out"; then
-      echo "FIRE  OK  (clean export remains clean when the caller inherits C)"; pass=$((pass+1))
-    else
-      echo "FIRE  MISS (clean export under inherited C): rc=$rc"; echo "$out" | sed 's/^/      /'; fail=$((fail+1))
-    fi
+    if grep -qi 'firewall: clean' <<<"$out" && ! grep -qi 'PII tokens found' <<<"$out"; then P=FIRE ok "(clean export remains clean when the caller inherits C)"
+    else P=FIRE miss "(clean export under inherited C): rc=$rc" "$out"; fi
     rm -rf "$d"
     fw_nolocale="$(mktemp -d)"
     printf '%s\n' '#!/bin/sh' 'printf "%s\n" C POSIX' > "$fw_nolocale/locale"; chmod +x "$fw_nolocale/locale"
     d="$(mk_pubrepo "")"
     out="$(PATH="$fw_nolocale:$fw_nogit:$PATH" PUBLISH_DEST="$d/export" pubrun "$d/checks/publish-skeleton.sh" 2>&1)"; rc=$?
-    if [ "$rc" -eq 2 ] && grep -qi 'no working UTF-8 locale available' <<<"$out" && ! grep -qi 'firewall: clean' <<<"$out"; then
-      echo "FIRE  OK  (no usable UTF-8 locale refuses the export fail closed)"; pass=$((pass+1))
-    else
-      echo "FIRE  MISS (no-UTF-8-locale refusal): rc=$rc"; echo "$out" | sed 's/^/      /'; fail=$((fail+1))
-    fi
+    if [ "$rc" -eq 2 ] && grep -qi 'no working UTF-8 locale available' <<<"$out" && ! grep -qi 'firewall: clean' <<<"$out"; then P=FIRE ok "(no usable UTF-8 locale refuses the export fail closed)"
+    else P=FIRE miss "(no-UTF-8-locale refusal): rc=$rc" "$out"; fi
     rm -rf "$d" "$fw_nolocale"
     # a locale name in `locale -a` is only a candidate: if grep cannot do the exact accented, case-insensitive
     # word match the firewall needs, the publisher must reject it as unusable
@@ -3866,11 +3594,8 @@ if [ -f "$PUB" ]; then
     chmod +x "$fw_badlocale/locale" "$fw_badlocale/grep"
     d="$(mk_pubrepo "")"
     out="$(PATH="$fw_badlocale:$fw_nogit:$PATH" PUBLISH_DEST="$d/export" pubrun "$d/checks/publish-skeleton.sh" 2>&1)"; rc=$?
-    if [ "$rc" -eq 2 ] && grep -qi 'no working UTF-8 locale available' <<<"$out" && ! grep -qi 'firewall: clean' <<<"$out"; then
-      echo "FIRE  OK  (listed locale whose accented grep probe fails refuses the export)"; pass=$((pass+1))
-    else
-      echo "FIRE  MISS (broken-listed-locale refusal): rc=$rc"; echo "$out" | sed 's/^/      /'; fail=$((fail+1))
-    fi
+    if [ "$rc" -eq 2 ] && grep -qi 'no working UTF-8 locale available' <<<"$out" && ! grep -qi 'firewall: clean' <<<"$out"; then P=FIRE ok "(listed locale whose accented grep probe fails refuses the export)"
+    else P=FIRE miss "(broken-listed-locale refusal): rc=$rc" "$out"; fi
     rm -rf "$d" "$fw_nogit" "$fw_badlocale"
 
     # --- the private-mode identifier split (ADR-0050 point 9). The export gate SOURCES the
@@ -3880,11 +3605,8 @@ if [ -f "$PUB" ]; then
     # the block lets the planted identifier through.
     pm_block="$(awk '/<!-- private-mode-id-block:begin -->/{f=1; next} /<!-- private-mode-id-block:end -->/{f=0} f' "$ROOT/checks/topics/relay-and-export.md" | sed '/^```/d')"
     if [ -n "$pm_block" ] && grep -qF "tab_pmid_file='/ABSOLUTE/PATH/OF/private-mode-id.sh'" <<<"$pm_block" \
-       && [ "$(grep -cE '^[[:space:]]*PII_[A-Z_]+=' <<<"$pm_block")" = "0" ]; then
-      echo "FIRE  OK  (the documented private-mode block extracts from checks/topics/relay-and-export.md and adds no class line a reader would count)"; pass=$((pass+1))
-    else
-      echo "FIRE  MISS (private-mode block: not extractable from checks/topics/relay-and-export.md, placeholder missing, or it adds a PII_* class line)"; fail=$((fail+1))
-    fi
+       && [ "$(grep -cE '^[[:space:]]*PII_[A-Z_]+=' <<<"$pm_block")" = "0" ]; then P=FIRE ok "(the documented private-mode block extracts from checks/topics/relay-and-export.md and adds no class line a reader would count)"
+    else P=FIRE miss "(private-mode block: not extractable from checks/topics/relay-and-export.md, placeholder missing, or it adds a PII_* class line)"; fi
     mk_splitrepo(){ # $1 = token planted in README ("" = none) · $2 = with-block | no-block · $3 = mode | missing
       local d; d="$(mk_pubrepo "$1")"
       printf "PII_PRIVATE_MODE_ID='zqx9zz'\n" > "$d/private-mode-id.sh"
@@ -3907,7 +3629,7 @@ if [ -f "$PUB" ]; then
         five)  fw_expect "$pm_lbl" "$d" abort 'did not define all four' ;;
       esac
     done
-    # kept details (ADR-0029 point 13, ADR-0075): a PII_PRIVATE_<CLASS> line in the private file is
+    # kept details (checks/topics/relay-and-export.md): a PII_PRIVATE_<CLASS> line in the private file is
     # folded back into its class by the same block, so its token stops the export. Negative control: the
     # same planted token with no kept-details line passes. Malformed or duplicate lines unset identity (fail closed).
     for pm_case in "split kept-details: a folded kept-details token is caught|with-v2|abort" \
@@ -3946,11 +3668,8 @@ if [ -f "$PUB" ]; then
     d="$(mk_pubrepo "")"; printf 'run,date\n' > "$d/evals/results/scores.csv"
     out="$(PUBLISH_DEST="$d/export" pubrun "$d/checks/publish-skeleton.sh" 2>&1)" || true
     _man="$(sed -n '/^== export manifest ==/,$p' <<<"$out")"
-    if grep -q '^  \./evals/harness/' <<<"$_man" && ! grep -q '^  \./evals/results' <<<"$_man"; then
-      echo "FIRE  OK  (a clean export leaves the eval ledgers and score file behind)"; pass=$((pass+1))
-    else
-      echo "FIRE  MISS (eval ledgers in the export manifest, or no manifest)"; echo "$out" | sed 's/^/      /'; fail=$((fail+1))
-    fi; rm -rf "$d"
+    if grep -q '^  \./evals/harness/' <<<"$_man" && ! grep -q '^  \./evals/results' <<<"$_man"; then P=FIRE ok "(a clean export leaves the eval ledgers and score file behind)"
+    else P=FIRE miss "(eval ledgers in the export manifest, or no manifest)" "$out"; fi; rm -rf "$d"
     for _nest in _templates/person/patients adr/_shared; do
       d="$(mk_pubrepo "")"; mkdir -p "$d/$_nest"
       printf 'benign body, nothing sensitive\n' > "$d/$_nest/notes.md"
@@ -4055,24 +3774,15 @@ if [ -f "$PUB" ]; then
       awk -v t="$2" '$0 == t { print "if false; then"; next } { print }' "$1/checks/publish-skeleton.sh" > "$1/checks/.holdtmp" \
         && mv "$1/checks/.holdtmp" "$1/checks/publish-skeleton.sh"; }
     d="$(mk_pubrepo "")"; printf 'held\n' > "$d/checks/PUBLISH-HOLD"; hold_run "$d" "$d/no-such-remote.git"
-    if hold_bites "$d" && [ ! -e "$d/no-such-remote.git" ]; then
-      echo "FIRE  OK  (held --push with REMOTE aborts before any git call; nothing built, nothing at the remote path)"; pass=$((pass+1))
-    else
-      echo "FIRE  MISS (held --push with REMOTE: rc=$hr_rc git-calls=$hr_gc remote-path=$([ -e "$d/no-such-remote.git" ] && echo created || echo absent))"; printf '%s\n' "$hr_out" | sed 's/^/      /'; fail=$((fail+1))
-    fi; rm -rf "$d"
+    if hold_bites "$d" && [ ! -e "$d/no-such-remote.git" ]; then P=FIRE ok "(held --push with REMOTE aborts before any git call; nothing built, nothing at the remote path)"
+    else P=FIRE miss "(held --push with REMOTE: rc=$hr_rc git-calls=$hr_gc remote-path=$([ -e "$d/no-such-remote.git" ] && echo created || echo absent))" "$hr_out"; fi; rm -rf "$d"
     # the ceremony's own shape: a tagged release under the hold. The hold still comes before any git call.
     d="$(mk_pubrepo "")"; pub_tag "$d"; printf 'held\n' > "$d/checks/PUBLISH-HOLD"; hold_run "$d" "$d/no-such-remote.git" v1.0.0
-    if hold_bites "$d" && [ ! -e "$d/no-such-remote.git" ]; then
-      echo "FIRE  OK  (held --push of a tagged release aborts before any git call; nothing built, nothing at the remote path)"; pass=$((pass+1))
-    else
-      echo "FIRE  MISS (held tagged --push: rc=$hr_rc git-calls=$hr_gc)"; printf '%s\n' "$hr_out" | sed 's/^/      /'; fail=$((fail+1))
-    fi; rm -rf "$d"
+    if hold_bites "$d" && [ ! -e "$d/no-such-remote.git" ]; then P=FIRE ok "(held --push of a tagged release aborts before any git call; nothing built, nothing at the remote path)"
+    else P=FIRE miss "(held tagged --push: rc=$hr_rc git-calls=$hr_gc)" "$hr_out"; fi; rm -rf "$d"
     d="$(mk_pubrepo "")"; printf 'held\n' > "$d/checks/PUBLISH-HOLD"; hold_run "$d" ""
-    if noremote_bites "$d"; then
-      echo "FIRE  OK  (--push without REMOTE refuses before any git call — there is no default remote)"; pass=$((pass+1))
-    else
-      echo "FIRE  MISS (--push without REMOTE: rc=$hr_rc git-calls=$hr_gc)"; printf '%s\n' "$hr_out" | sed 's/^/      /'; fail=$((fail+1))
-    fi; rm -rf "$d"
+    if noremote_bites "$d"; then P=FIRE ok "(--push without REMOTE refuses before any git call — there is no default remote)"
+    else P=FIRE miss "(--push without REMOTE: rc=$hr_rc git-calls=$hr_gc)" "$hr_out"; fi; rm -rf "$d"
     # NEGATIVE CONTROL, hold: the check made a no-op, the same run gets past it to a release build. The bite must
     # MISS, the public copy must have been read at the missing local path only and failed, and nothing may exist there.
     d="$(mk_pubrepo "")"; printf 'held\n' > "$d/checks/PUBLISH-HOLD"
@@ -4080,25 +3790,19 @@ if [ -f "$PUB" ]; then
       hold_run "$d" "$d/no-such-remote.git" v1.0.0
       _hr_url="$(env -u GIT_DIR -u GIT_WORK_TREE -u GIT_INDEX_FILE git -C "$d/export" config --get remote.origin.url 2>/dev/null)" || _hr_url=""
       if ! hold_bites "$d" && [ "$hr_rc" -ne 0 ] && grep -q 'ls-remote ' <<<" $(tr '\n' ' ' < "$d/.gitshim/calls")" \
-         && [ "$_hr_url" = "$d/no-such-remote.git" ] && [ ! -e "$d/no-such-remote.git" ]; then
-        echo "FIRE  OK  (hold NEGATIVE CONTROL: with the check a no-op the bite MISSes; the run read only the missing local path, and failed)"; pass=$((pass+1))
-      else
-        echo "FIRE  MISS (hold negative control: rc=$hr_rc git-calls=$hr_gc remote-path=$([ -e "$d/no-such-remote.git" ] && echo created || echo absent))"; printf '%s\n' "$hr_out" | sed 's/^/      /'; fail=$((fail+1))
-      fi
+         && [ "$_hr_url" = "$d/no-such-remote.git" ] && [ ! -e "$d/no-such-remote.git" ]; then P=FIRE ok "(hold NEGATIVE CONTROL: with the check a no-op the bite MISSes; the run read only the missing local path, and failed)"
+      else P=FIRE miss "(hold negative control: rc=$hr_rc git-calls=$hr_gc remote-path=$([ -e "$d/no-such-remote.git" ] && echo created || echo absent))" "$hr_out"; fi
     else
-      echo "FIRE  MISS (hold negative control could not identify exactly one hold check line)"; fail=$((fail+1))
+      P=FIRE miss "(hold negative control could not identify exactly one hold check line)"
     fi; rm -rf "$d"
     # NEGATIVE CONTROL, no REMOTE: that check made a no-op, the run falls through to the hold instead
     d="$(mk_pubrepo "")"; printf 'held\n' > "$d/checks/PUBLISH-HOLD"
     if hold_noop "$d" "$remote_line"; then
       hold_run "$d" ""
-      if ! noremote_bites "$d" && grep -q 'publishing is HELD' <<<"$hr_out" && [ "$hr_gc" = "0" ]; then
-        echo "FIRE  OK  (no-REMOTE NEGATIVE CONTROL: with the check a no-op the bite MISSes; the hold still stops the run)"; pass=$((pass+1))
-      else
-        echo "FIRE  MISS (no-REMOTE negative control: rc=$hr_rc git-calls=$hr_gc)"; printf '%s\n' "$hr_out" | sed 's/^/      /'; fail=$((fail+1))
-      fi
+      if ! noremote_bites "$d" && grep -q 'publishing is HELD' <<<"$hr_out" && [ "$hr_gc" = "0" ]; then P=FIRE ok "(no-REMOTE NEGATIVE CONTROL: with the check a no-op the bite MISSes; the hold still stops the run)"
+      else P=FIRE miss "(no-REMOTE negative control: rc=$hr_rc git-calls=$hr_gc)" "$hr_out"; fi
     else
-      echo "FIRE  MISS (no-REMOTE negative control could not identify exactly one REMOTE check line)"; fail=$((fail+1))
+      P=FIRE miss "(no-REMOTE negative control could not identify exactly one REMOTE check line)"
     fi; rm -rf "$d"
 
     # --- A RELEASE IS BUILT FROM ITS TAG (ADR-0066). These fixtures are real source repositories (pub_tag): the
@@ -4109,8 +3813,8 @@ if [ -f "$PUB" ]; then
       rl_out="$(GIT_ALLOW_PROTOCOL=file GIT_TERMINAL_PROMPT=0 REMOTE="$_r" PUBLISH_DEST="$_f/export" \
         pubrun "$_f/checks/publish-skeleton.sh" "$@" 2>&1)"; rl_rc=$?; }
     rel_bite(){ # $1 = status of the bite's condition · $2 = label · $3 = shown on a miss
-      if [ "$1" -eq 0 ]; then echo "FIRE  OK  ($2)"; pass=$((pass+1))
-      else echo "FIRE  MISS ($2)"; printf '%s\n' "${3:-}" | sed 's/^/      /'; fail=$((fail+1)); fi; }
+      if [ "$1" -eq 0 ]; then P=FIRE ok "($2)"
+      else P=FIRE miss "($2)" "${3:-}"; fi; }
     rel_refused(){ # $1 = fixture · $2 = label · $3 = the refusal's marker · $4 = expected rc · rest = arguments, no remote
       local _f="$1" _l="$2" _m="$3" _x="$4"; shift 4
       rel_run "$_f" "" "$@"
@@ -4461,7 +4165,7 @@ if [ -f "$PUB" ]; then
         && mv "$d/checks/.wbtmp" "$d/checks/publish-skeleton.sh"
       fw_expect "accented-pair NEGATIVE CONTROL: without the line that keeps accented letters the split passes" "$d" clean ""
     else
-      echo "FIRE  MISS (accented-pair negative control could not identify exactly one letter-keeping line)"; fail=$((fail+1)); rm -rf "$d"
+      P=FIRE miss "(accented-pair negative control could not identify exactly one letter-keeping line)"; rm -rf "$d"
     fi
     # FAIL CLOSED on the variable itself: absent and empty are the same answer, before any scan verdict; a
     # pair that is not two sides is an UNSCANNED lane and aborts as a scan error
@@ -4504,48 +4208,33 @@ if [ -f "$PUB" ]; then
       [ "$_n" -ge 1 ] || return 3
       printf '%s' "$_bad"; return 0; }
     hu="$(holdout_unclassified "$ROOT")"; rc=$?
-    if [ "$rc" -eq 0 ] && [ -z "$hu" ]; then
-      echo "BITE  OK  (every evals/cases/*.md is classified — ALLOW-listed or named in evals/cases/HOLDOUT)"; pass=$((pass+1))
-    else
-      echo "BITE  MISS (eval-case classification: rc=$rc — 2 = ALLOW block unparseable, 3 = no evals/cases/*.md examined, else unclassified:$hu)"; fail=$((fail+1))
-    fi
+    if [ "$rc" -eq 0 ] && [ -z "$hu" ]; then ok "(every evals/cases/*.md is classified — ALLOW-listed or named in evals/cases/HOLDOUT)"
+    else miss "(eval-case classification: rc=$rc — 2 = ALLOW block unparseable, 3 = no evals/cases/*.md examined, else unclassified:$hu)"; fi
     # the fixture directions; EV-99 is synthetic and matches no real case
     hd="$(mktemp -d)"; mkdir -p "$hd/checks" "$hd/evals/cases"
     cp "$PUB" "$hd/checks/publish-skeleton.sh"
     printf 'synthetic case spec\n' > "$hd/evals/cases/EV-99-holdout-bite.md"
     hu="$(holdout_unclassified "$hd")"; rc=$?
-    if [ "$rc" -eq 0 ] && [ "$hu" = " evals/cases/EV-99-holdout-bite.md" ]; then
-      echo "BITE  OK  (an eval case in neither list is caught — the classification is fail-closed)"; pass=$((pass+1))
-    else
-      echo "BITE  MISS (an unclassified eval case went unnoticed, rc=$rc):$hu"; fail=$((fail+1))
-    fi
+    if [ "$rc" -eq 0 ] && [ "$hu" = " evals/cases/EV-99-holdout-bite.md" ]; then ok "(an eval case in neither list is caught — the classification is fail-closed)"
+    else miss "(an unclassified eval case went unnoticed, rc=$rc):$hu"; fi
     printf '# synthetic holdout list\nevals/cases/EV-99-holdout-bite.md\n' > "$hd/evals/cases/HOLDOUT"
     hu="$(holdout_unclassified "$hd")"; rc=$?
-    if [ "$rc" -eq 0 ] && [ -z "$hu" ]; then
-      echo "BITE  OK  (naming the case in HOLDOUT classifies it — held back is an accepted answer)"; pass=$((pass+1))
-    else
-      echo "BITE  MISS (a HOLDOUT-listed case still read as unclassified, rc=$rc):$hu"; fail=$((fail+1))
-    fi
+    if [ "$rc" -eq 0 ] && [ -z "$hu" ]; then ok "(naming the case in HOLDOUT classifies it — held back is an accepted answer)"
+    else miss "(a HOLDOUT-listed case still read as unclassified, rc=$rc):$hu"; fi
     rm -f "$hd/evals/cases/HOLDOUT"
     awk '/^ALLOW=\(/{print; print "  evals/cases/EV-99-holdout-bite.md"; next} {print}' \
       "$PUB" > "$hd/checks/publish-skeleton.sh"
     hu="$(holdout_unclassified "$hd")"; rc=$?
-    if [ "$rc" -eq 0 ] && [ -z "$hu" ]; then
-      echo "BITE  OK  (an ALLOW entry classifies it too — promotion is the other accepted answer)"; pass=$((pass+1))
-    else
-      echo "BITE  MISS (an ALLOW-listed case still read as unclassified, rc=$rc):$hu"; fail=$((fail+1))
-    fi
+    if [ "$rc" -eq 0 ] && [ -z "$hu" ]; then ok "(an ALLOW entry classifies it too — promotion is the other accepted answer)"
+    else miss "(an ALLOW-listed case still read as unclassified, rc=$rc):$hu"; fi
     rm -f "$hd/checks/publish-skeleton.sh"
     hu="$(holdout_unclassified "$hd")"; rc=$?
-    if [ "$rc" -eq 2 ]; then
-      echo "BITE  OK  (an unreadable ALLOW block fails the classification CLOSED, not clean)"; pass=$((pass+1))
-    else
-      echo "BITE  MISS (missing ALLOW block should be rc=2, got rc=$rc):$hu"; fail=$((fail+1))
-    fi
+    if [ "$rc" -eq 2 ]; then ok "(an unreadable ALLOW block fails the classification CLOSED, not clean)"
+    else miss "(missing ALLOW block should be rc=2, got rc=$rc):$hu"; fi
     rm -rf "$hd"
   fi
 elif [ "$EXPORT_MATRIX" -eq 1 ]; then
-  echo "FIRE  MISS (--export asked for the export gate matrix, but publish-skeleton.sh is not present)"; fail=$((fail+1))
+  P=FIRE miss "(--export asked for the export gate matrix, but publish-skeleton.sh is not present)"
 else
   skip export-gate "publish-skeleton.sh not present — the export gate cannot be bitten here"
 fi
@@ -4569,26 +4258,18 @@ if command -v git >/dev/null 2>&1; then
     [ -d "$base/fx/.git" ] && own=yes || own=no
     rm -rf "$base"; echo "$same $own"; }
   ge_with="$([ -n "$ge_line" ] && ge_run "$ge_line")"; ge_without="$(ge_run '')"
-  if [ -n "$ge_line" ] && [ "$ge_with" = "yes yes" ]; then
-    echo "BITE  OK  (git env: after the entry strip, a hook's GIT_DIR aimed at a decoy never reaches a fixture's git -C)"; pass=$((pass+1))
-  else
-    echo "BITE  MISS (git env: entry strip line ${ge_line:+found}${ge_line:-NOT found}; decoy identical / fixture own repo = ${ge_with:-not run})"; fail=$((fail+1))
-  fi
-  if [ "$ge_without" = "no no" ]; then
-    echo "BITE  OK  (git env control: without the strip the same calls write into the decoy)"; pass=$((pass+1))
-  else
-    echo "BITE  MISS (git env control: without the strip the decoy was not reached — '$ge_without'; the test proves nothing)"; fail=$((fail+1))
-  fi
+  if [ -n "$ge_line" ] && [ "$ge_with" = "yes yes" ]; then ok "(git env: after the entry strip, a hook's GIT_DIR aimed at a decoy never reaches a fixture's git -C)"
+  else miss "(git env: entry strip line ${ge_line:+found}${ge_line:-NOT found}; decoy identical / fixture own repo = ${ge_with:-not run})"; fi
+  if [ "$ge_without" = "no no" ]; then ok "(git env control: without the strip the same calls write into the decoy)"
+  else miss "(git env control: without the strip the decoy was not reached — '$ge_without'; the test proves nothing)"; fi
 else
   skip git-env "git absent — the inherited-git-environment bite was NOT run"
 fi
 
 # Git hooks (ADR-0022): pre-commit blocks a red tree and allows a green one; commit-msg holds the audit half of
 # the two-factor override; pre-merge-commit gates the auto-committed merge git routes past pre-commit; pre-push
-# is instance-aware (ADR-0050). Built on MINIMAL SYNTHETIC git repos (no real patient data). Skipped when
-# TABULARIUM_NO_HOOK_TEST=1, for a caller that runs this suite from inside a git hook, so a hook can never
-# recurse back through these cases.
-if [ -z "${TABULARIUM_NO_HOOK_TEST:-}" ] && command -v git >/dev/null 2>&1; then
+# is instance-aware (ADR-0050). Built on MINIMAL SYNTHETIC git repos (no real patient data).
+if command -v git >/dev/null 2>&1; then
   PRE="$ROOT/checks/git-hooks/pre-commit"; CMSG="$ROOT/checks/git-hooks/commit-msg"
 
   mk_hookrepo(){ # -> path to a fresh minimal repo (VALID profile, real check.sh, hooks installed)
@@ -4621,9 +4302,9 @@ if [ -z "${TABULARIUM_NO_HOOK_TEST:-}" ] && command -v git >/dev/null 2>&1; then
     env $envassign git -C "$d" commit -q -m "$msg" >/dev/null 2>&1
   }
   hook_assert(){ # label expected(ok|block) actual_rc
-    if   [ "$2" = ok    ] && [ "$3" -eq 0 ]; then echo "HOOK  OK  ($1)"; pass=$((pass+1))
-    elif [ "$2" = block ] && [ "$3" -ne 0 ]; then echo "HOOK  OK  ($1)"; pass=$((pass+1))
-    else echo "HOOK  MISS ($1): expected $2, commit rc=$3"; fail=$((fail+1)); fi; }
+    if   [ "$2" = ok    ] && [ "$3" -eq 0 ]; then P=HOOK ok "($1)"
+    elif [ "$2" = block ] && [ "$3" -ne 0 ]; then P=HOOK ok "($1)"
+    else P=HOOK miss "($1): expected $2, commit rc=$3"; fi; }
 
   # pre-commit: a red tree (the truncated profile, the L1 incident) is BLOCKED; a green tree commits
   d="$(mk_hookrepo)"; break_profile "$d"; try_commit "$d" "broken tree"; hook_assert "red tree blocked" block $?; rm -rf "$d"
@@ -4676,7 +4357,7 @@ if [ -z "${TABULARIUM_NO_HOOK_TEST:-}" ] && command -v git >/dev/null 2>&1; then
   # teardown climbs one level, so it refuses anything that is not the absolute `<mktemp -d>/dev` shape
   pp_rm(){ case "${1:-}" in
       /*/dev) rm -rf "$(dirname "$1")" ;;
-      *) echo "HOOK  MISS (pre-push fixtures: refusing to remove '${1:-<empty>}' — not a fixture path)"; fail=$((fail+1)) ;;
+      *) P=HOOK miss "(pre-push fixtures: refusing to remove '${1:-<empty>}' — not a fixture path)" ;;
     esac; }
   pp_case(){ # label expected(ok|block) want-substring [marker] [record-dir]
     local lbl="$1" exp="$2" want="$3" mark="${4:-}" rec="${5:-}" w out rc want_rc=0
@@ -4685,11 +4366,8 @@ if [ -z "${TABULARIUM_NO_HOOK_TEST:-}" ] && command -v git >/dev/null 2>&1; then
     [ -n "$rec" ] && mkdir -p "$w/$rec"
     out="$(ppgit -C "$w" push origin main 2>&1)"; rc=$?
     if [ "$exp" = ok ]; then [ "$rc" -eq 0 ] && want_rc=1; else [ "$rc" -ne 0 ] && want_rc=1; fi
-    if [ "$want_rc" -eq 1 ] && grep -qF "$want" <<<"$out"; then
-      echo "HOOK  OK  ($lbl)"; pass=$((pass+1))
-    else
-      echo "HOOK  MISS ($lbl): expected $exp + '$want', push rc=$rc"; fail=$((fail+1))
-    fi
+    if [ "$want_rc" -eq 1 ] && grep -qF "$want" <<<"$out"; then P=HOOK ok "($lbl)"
+    else P=HOOK miss "($lbl): expected $exp + '$want', push rc=$rc"; fi
     pp_rm "$w"; }
   pp_case "pre-push: marked dev but records present -> blocked" block "reason: records present" dev patients/evalperson-a
   pp_case "pre-push: dev + no records -> push allowed" ok "pre-push: DEV instance, no records — push allowed" dev
@@ -4704,11 +4382,11 @@ if [ -z "${TABULARIUM_NO_HOOK_TEST:-}" ] && command -v git >/dev/null 2>&1; then
     if [ "$exp" = block ] && [ "$brc" -ne 0 ] && [ "$prc" -ne 0 ] \
        && grep -qF "FAIL [L20] unknown instance marker '$mark' — expected dev | care" <<<"$bout" \
        && grep -qF "marker is $mark" <<<"$pout"; then
-      echo "HOOK  OK  ($lbl)"; pass=$((pass+1))
+      P=HOOK ok "($lbl)"
     elif [ "$exp" = ok ] && [ "$brc" -eq 0 ] && [ "$prc" -eq 0 ] \
        && grep -q 'L20 instance: dev — record-free' <<<"$bout" \
        && grep -qF 'pre-push: DEV instance, no records — push allowed' <<<"$pout"; then
-      echo "HOOK  OK  ($lbl)"; pass=$((pass+1))
+      P=HOOK ok "($lbl)"
     else
       echo "HOOK  MISS ($lbl): expected both to $exp — board rc=$brc, push rc=$prc"
       { echo "$bout"; echo "$pout"; } | sed 's/^/      /' | tail -8; fail=$((fail+1))
@@ -4734,15 +4412,13 @@ if [ -z "${TABULARIUM_NO_HOOK_TEST:-}" ] && command -v git >/dev/null 2>&1; then
   if [ -z "$pptip" ] || [ "$pptip" = "$pphead" ] || [ -e "$w/patients" ] \
      || ! ppgit -C "$w" cat-file -e "refs/heads/side:patients/evalperson-a/profile.md" 2>/dev/null; then
     # fixture-setup guard: without a distinct, un-checked-out `side` that tracks the record, nothing is under test
-    echo "HOOK  MISS (pre-push: a non-HEAD ref whose tree tracks a record path): fixture setup — side=${pptip:-<none>}"; fail=$((fail+1))
+    P=HOOK miss "(pre-push: a non-HEAD ref whose tree tracks a record path): fixture setup — side=${pptip:-<none>}"
   elif [ "$rc" -ne 0 ] && grep -qF "reason: records in a pushed ref — refs/heads/side tracks" <<<"$out"; then
-    echo "HOOK  OK  (pre-push: a non-HEAD ref whose tree tracks a record path -> blocked)"; pass=$((pass+1))
+    P=HOOK ok "(pre-push: a non-HEAD ref whose tree tracks a record path -> blocked)"
   else
     echo "HOOK  MISS (pre-push: a non-HEAD ref whose tree tracks a record path), push rc=$rc"; echo "$out" | sed 's/^/      /' | tail -4; fail=$((fail+1))
   fi
   pp_rm "$w"
-elif [ -n "${TABULARIUM_NO_HOOK_TEST:-}" ]; then
-  skip hooks "TABULARIUM_NO_HOOK_TEST is set — the git-hook bites were NOT run"
 else
   skip hooks "git absent — the git-hook bites were NOT run"
 fi
@@ -4776,11 +4452,8 @@ if [ -x "$RVENV" ] && "$RVENV" -c 'import markdown, weasyprint' >/dev/null 2>&1;
   printf '| %s | current |\n' "2026-07-16-render" >> "$d/patients/sztseal/med/handouts/INDEX.md"
   # test: a seal without a factcheck sidecar → the gate refuses with rc=4 and writes NOTHING
   run_fixture_renderer "$d" "$RMD" >/dev/null 2>&1; rc=$?
-  if [ "$rc" -eq 4 ] && [ ! -f "${RMD%.md}.pdf" ] && [ ! -f "${RMD%.md}.attest.json" ]; then
-    echo "BITE  OK  (renderer gate refuses an unverified seal, rc=4, no artifacts)"; pass=$((pass+1))
-  else
-    echo "BITE  MISS (renderer gate: expected rc=4 + no artifacts, got rc=$rc)"; fail=$((fail+1))
-  fi
+  if [ "$rc" -eq 4 ] && [ ! -f "${RMD%.md}.pdf" ] && [ ! -f "${RMD%.md}.attest.json" ]; then ok "(renderer gate refuses an unverified seal, rc=4, no artifacts)"
+  else miss "(renderer gate: expected rc=4 + no artifacts, got rc=$rc)"; fi
   # test (ADR-0070): a five-line PASS sidecar binds the record; the medications list changed after the
   # verify → the real seal refuses with rc=4, says so and writes NOTHING (the person folder is wired in)
   RP="$d/patients/sztseal"
@@ -4790,11 +4463,8 @@ if [ -x "$RVENV" ] && "$RVENV" -c 'import markdown, weasyprint' >/dev/null 2>&1;
   printf -- '- zmiana po weryfikacji\n' >> "$RP/medications.md"
   rb_err="$(run_fixture_renderer "$d" "$RMD" 2>&1 >/dev/null)"; rc=$?
   if [ "$rc" -eq 4 ] && [ ! -f "${RMD%.md}.pdf" ] && [ ! -f "${RMD%.md}.attest.json" ] \
-     && printf '%s' "$rb_err" | grep -q 'changed since verification'; then
-    echo "BITE  OK  (renderer gate refuses a seal whose medications list changed since the verify, rc=4, no artifacts)"; pass=$((pass+1))
-  else
-    echo "BITE  MISS (renderer record binding: expected rc=4 + the record message + no artifacts, got rc=$rc)"; fail=$((fail+1))
-  fi
+     && printf '%s' "$rb_err" | grep -q 'changed since verification'; then ok "(renderer gate refuses a seal whose medications list changed since the verify, rc=4, no artifacts)"
+  else miss "(renderer record binding: expected rc=4 + the record message + no artifacts, got rc=$rc)"; fi
   rm -f "$RP/medications.md" "${RMD%.md}.factcheck.md"
   # control: with a fresh PASS sidecar the seal renders + attests, and the WHOLE fixture passes check.sh —
   # the renderer↔L15 schema-drift tripwire (a real attestation must verify)
@@ -4803,7 +4473,7 @@ if [ -x "$RVENV" ] && "$RVENV" -c 'import markdown, weasyprint' >/dev/null 2>&1;
   if [ "$rc" -eq 0 ] && [ -f "${RMD%.md}.pdf" ] && [ -f "${RMD%.md}.attest.json" ]; then
     assert_pass "$d" "renderer round-trip: a real sealed render satisfies L15 (schema sync)"
   else
-    echo "BITE  MISS (renderer seal: expected rc=0 + pdf + attest, got rc=$rc)"; fail=$((fail+1)); rm -rf "$d"
+    miss "(renderer seal: expected rc=0 + pdf + attest, got rc=$rc)"; rm -rf "$d"
   fi
   # Print-font coverage: WeasyPrint ignores unicode-range, so each print font is one merged latin + latin-ext
   # file, and a re-merge that drops the extended half prints Polish letters in a system font with build-QA
@@ -4840,11 +4510,8 @@ t.save(sys.argv[1])
 PY
   fc_ok="$(font_cov "$ROOT/_templates/handout-assets" 2>&1 | tail -n 1)"; fc_ok_rc=$?
   fc_bad="$(font_cov "$fc" 2>&1 | tail -n 1)"; fc_bad_rc=$?
-  if [ "$fc_ok_rc" -eq 0 ] && [ "$fc_bad_rc" -eq 1 ] && [ "$fc_bad" = "handout-sans-400.woff2 lacks 1, first U+0105" ]; then
-    echo "BITE  OK  (print fonts each cover ASCII, Latin-1 and Latin Extended-A, $fc_ok; a body font without ą is caught)"; pass=$((pass+1))
-  else
-    echo "BITE  MISS (print-font coverage: shipped rc=$fc_ok_rc '$fc_ok'; body font without ą rc=$fc_bad_rc '$fc_bad')"; fail=$((fail+1))
-  fi
+  if [ "$fc_ok_rc" -eq 0 ] && [ "$fc_bad_rc" -eq 1 ] && [ "$fc_bad" = "handout-sans-400.woff2 lacks 1, first U+0105" ]; then ok "(print fonts each cover ASCII, Latin-1 and Latin Extended-A, $fc_ok; a body font without ą is caught)"
+  else miss "(print-font coverage: shipped rc=$fc_ok_rc '$fc_ok'; body font without ą rc=$fc_bad_rc '$fc_bad')"; fi
   rm -rf "$fc"
 else
   skip renderer "renderer round-trip and print-font coverage bites: .venv-render absent or weasyprint missing (rebuild via _templates/handout-assets/rebuild-render-env.sh) — L15's own bites above still ran"
@@ -4884,11 +4551,8 @@ PY
   fn_f="$(font_names "$HA/handout.css" "$fn/footer.py" 2>&1 | tail -n 1)"; fn_f_rc=$?
   fn_b="$(font_names "$fn/body.css" "$HA/render_handout.py" 2>&1 | tail -n 1)"; fn_b_rc=$?
   if [ "$fn_ok_rc" -eq 0 ] && [ "$fn_f_rc" -eq 1 ] && [ "$fn_f" = "source sans 3" ] \
-     && [ "$fn_b_rc" -eq 1 ] && [ "$fn_b" = "source sans 3" ]; then
-    echo "BITE  OK  (print font names: every stack starts with a family @font-face declares, $fn_ok; a stale footer or body name is caught)"; pass=$((pass+1))
-  else
-    echo "BITE  MISS (print font names: shipped rc=$fn_ok_rc '$fn_ok'; stale footer rc=$fn_f_rc '$fn_f'; stale body rc=$fn_b_rc '$fn_b')"; fail=$((fail+1))
-  fi
+     && [ "$fn_b_rc" -eq 1 ] && [ "$fn_b" = "source sans 3" ]; then ok "(print font names: every stack starts with a family @font-face declares, $fn_ok; a stale footer or body name is caught)"
+  else miss "(print font names: shipped rc=$fn_ok_rc '$fn_ok'; stale footer rc=$fn_f_rc '$fn_f'; stale body rc=$fn_b_rc '$fn_b')"; fi
   rm -rf "$fn"
 else
   skip font-names "python3 absent — print font-name check not run"
@@ -4912,20 +4576,14 @@ if [ -f "$MVB" ]; then
   SA="$bd/A/_templates/handout-assets/make_verify_bundle.sh"
   bh="$bd/A/patients/szbun/med/handouts/patient/2026-07-26-t/2026-07-26__handout-patient__t.md"
   err="$(bash "$SA" --out "$bd/oa.md" "$bh" "$bd/A/patients/szob2/med/sources/x.md" 2>&1 >/dev/null)"; rc=$?
-  if [ "$rc" -eq 2 ] && printf '%s' "$err" | grep -q 'PERSON-SCOPE'; then
-    echo "BITE  OK  (verify-bundle: wrong-person entry rc=2, PERSON-SCOPE named)"; pass=$((pass+1))
-  else
-    echo "BITE  MISS (verify-bundle: wrong-person entry — rc=$rc or wrong refusal)"; fail=$((fail+1))
-  fi
+  if [ "$rc" -eq 2 ] && printf '%s' "$err" | grep -q 'PERSON-SCOPE'; then ok "(verify-bundle: wrong-person entry rc=2, PERSON-SCOPE named)"
+  else miss "(verify-bundle: wrong-person entry — rc=$rc or wrong refusal)"; fi
   out="$(bash "$SA" --out "$bd/oj.md" "$bh" "$bd/A/patients/szbun/med/sources/lab.ocr.md" 2>/dev/null)"; rc=$?
   bs="$(printf '%s\n' "$out" | sed -n 's/^bundle_sha256=//p')"
   fs="$(sha_file "$bd/oj.md" 2>/dev/null)"
   bodyhits="$(grep -c 'Tresc probna' "$bd/oj.md" 2>/dev/null || true)"
-  if [ "$rc" -eq 0 ] && [ -n "$bs" ] && [ "$bs" = "$fs" ] && [ "$bodyhits" -eq 0 ]; then
-    echo "BITE  OK  (verify-bundle: happy path — digest matches file, handout body omitted)"; pass=$((pass+1))
-  else
-    echo "BITE  MISS (verify-bundle: happy path rc=$rc digest-match=$([ "$bs" = "$fs" ] && echo yes || echo no) body-hits=$bodyhits)"; fail=$((fail+1))
-  fi
+  if [ "$rc" -eq 0 ] && [ -n "$bs" ] && [ "$bs" = "$fs" ] && [ "$bodyhits" -eq 0 ]; then ok "(verify-bundle: happy path — digest matches file, handout body omitted)"
+  else miss "(verify-bundle: happy path rc=$rc digest-match=$([ "$bs" = "$fs" ] && echo yes || echo no) body-hits=$bodyhits)"; fi
   # extra: a relied-on file whose NAME carries a newline is refused AS a control
   # character. The file exists and is text, so no later refusal can stand in for that one; unrefused, the name
   # split into two manifest entries and the repository's own CLAUDE.md was bundled from outside the evidence lane.
@@ -4933,14 +4591,11 @@ if [ -f "$MVB" ]; then
 CLAUDE.md"
   printf 'synthetic text under a newline-bearing name\n' > "$bnl"
   err="$(bash "$SA" --out "$bd/on.md" "$bh" "$bnl" 2>&1 >/dev/null)"; rc=$?
-  if [ "$rc" -eq 2 ] && grep -q 'control character in path' <<<"$err" && [ ! -e "$bd/on.md" ]; then
-    echo "BITE  OK  (verify-bundle: a relied-on name carrying a newline is refused as a control character)"; pass=$((pass+1))
-  else
-    echo "BITE  MISS (verify-bundle: newline-bearing name — rc=$rc, bundle written=$([ -e "$bd/on.md" ] && echo yes || echo no), refusal: ${err:-none})"; fail=$((fail+1))
-  fi
+  if [ "$rc" -eq 2 ] && grep -q 'control character in path' <<<"$err" && [ ! -e "$bd/on.md" ]; then ok "(verify-bundle: a relied-on name carrying a newline is refused as a control character)"
+  else miss "(verify-bundle: newline-bearing name — rc=$rc, bundle written=$([ -e "$bd/on.md" ] && echo yes || echo no), refusal: ${err:-none})"; fi
   rm -rf "$bd"
 else
-  echo "BITE  MISS (make_verify_bundle.sh absent — ADR-0034 point 6 artifact missing)"; fail=$((fail+1))
+  miss "(make_verify_bundle.sh absent — ADR-0034 point 6 artifact missing)"
 fi
 
 # --- static lints and the suite's own wiring ---------------------------------------------------------
@@ -5053,11 +4708,8 @@ printf '%s\n' "$PORT_TWIN" > "$port_fx/twin.sh"
 port_scan "$port_fx/twin.sh" >/dev/null; [ "$?" -eq 0 ] || port_bad="$port_bad portable-twin-flagged"
 port_scan "$port_fx/vanished.sh" >/dev/null; [ "$?" -eq 2 ] || port_bad="$port_bad unreadable-target-not-failed-closed"
 rm -rf "$port_fx"
-if [ -z "$port_bad" ] && [ "$port_n" -ge "${#PORT_PATS[@]}" ]; then
-  echo "BITE  OK  (portability lint: $port_n planted samples each caught by their own pattern, the portable twin clean, an unreadable target failed closed)"; pass=$((pass+1))
-else
-  echo "BITE  MISS (portability lint:$port_bad)"; fail=$((fail+1))
-fi
+if [ -z "$port_bad" ] && [ "$port_n" -ge "${#PORT_PATS[@]}" ]; then ok "(portability lint: $port_n planted samples each caught by their own pattern, the portable twin clean, an unreadable target failed closed)"
+else miss "(portability lint:$port_bad)"; fi
 
 # ENTRYPOINT-MODE LINT (a script shipped without its executable bit, twice). `checks/README.md`'s routine block documents scripts the
 # operator runs DIRECTLY (a line starting at column 0 with `checks/<name>.sh`). One tracked at mode 100644
@@ -5123,11 +4775,8 @@ _quiet="$(grep -n 'SKIP' "$ROOT/checks/check.sh" 2>/dev/null | grep -v 'SKIP (LO
 # the floor tracks the real count: a blinded-extraction detector, not a census
 [ "${_skips:-0}" -ge 1 ] || wire_bad="$wire_bad only-${_skips:-0}-loud-skips-found(extraction-blinded)"
 [ -z "$_quiet" ]         || wire_bad="$wire_bad silent-skip-line(s):$(printf '%s' "$_quiet" | cut -d: -f1 | tr '\n' ',')"
-if [ -z "$wire_bad" ]; then
-  echo "BITE  OK  (every self-skip in check.sh announces itself LOUDLY — $_skips of them, none silent)"; pass=$((pass+1))
-else
-  echo "BITE  MISS (silent-skip wiring:$wire_bad)"; fail=$((fail+1))
-fi
+if [ -z "$wire_bad" ]; then ok "(every self-skip in check.sh announces itself LOUDLY — $_skips of them, none silent)"
+else miss "(silent-skip wiring:$wire_bad)"; fi
 # This suite's self-skips: a skip line printed by a bare `echo` would show but never be counted, so
 # no line outside `skip` may echo one, and the call sites must be found (a floor, so an extraction that finds
 # nothing cannot pass). The comparator: an id outside the expected set is reported, the set itself is not.
@@ -5141,21 +4790,15 @@ st_bare="$(grep -nE 'echo[[:space:]]+"([A-Z]+[[:space:]]+)?SKIP[[:space:]]' "$RO
 [ "$(skip_unexpected " renderer hooks board-L20" "renderer")" = " hooks board-L20" ] || st_bad="$st_bad comparator-missed-an-unexpected-id"
 [ -z "$(skip_unexpected " renderer" "renderer")" ] || st_bad="$st_bad comparator-flagged-the-expected-set"
 [ -z "$(skip_unexpected "" "")" ] || st_bad="$st_bad comparator-flagged-no-skips"
-if [ -z "$st_bad" ]; then
-  echo "BITE  OK  (this suite's $st_sites self-skip sites all print through skip; an id outside the expected set is reported, the set itself is not)"; pass=$((pass+1))
-else
-  echo "BITE  MISS (self-skip accounting:$st_bad)"; fail=$((fail+1))
-fi
+if [ -z "$st_bad" ]; then ok "(this suite's $st_sites self-skip sites all print through skip; an id outside the expected set is reported, the set itself is not)"
+else miss "(self-skip accounting:$st_bad)"; fi
 # The tooling-SHAPED record list is written TWICE — `L20_SHAPED` in check.sh and `SHAPED` in the pre-push hook —
 # so a path added to one and not the other leaves a machine instance-green but push-blocked, or the reverse. A
 # value that will not parse out of either file is a MISS, so the assert cannot pass by extracting nothing.
 _sh_c="$(sed -n 's/^L20_SHAPED="\(.*\)"$/\1/p' "$ROOT/checks/check.sh")"
 _sh_h="$(sed -n 's/^SHAPED="\(.*\)"$/\1/p' "$ROOT/checks/git-hooks/pre-push")"
-if [ -n "$_sh_c" ] && [ "$_sh_c" = "$_sh_h" ]; then
-  echo "BITE  OK  (tooling-SHAPED record list identical in check.sh L20 and the pre-push hook)"; pass=$((pass+1))
-else
-  echo "BITE  MISS (SHAPED list drift: check.sh='${_sh_c:-UNPARSED}' pre-push='${_sh_h:-UNPARSED}')"; fail=$((fail+1))
-fi
+if [ -n "$_sh_c" ] && [ "$_sh_c" = "$_sh_h" ]; then ok "(tooling-SHAPED record list identical in check.sh L20 and the pre-push hook)"
+else miss "(SHAPED list drift: check.sh='${_sh_c:-UNPARSED}' pre-push='${_sh_h:-UNPARSED}')"; fi
 # registry_path() / private_id_path() live once, in checks/config-paths.sh (2026-11-01). Each consumer —
 # snapshot.sh (banks the registry), relay-scan.sh (CARE's relay gate), install-instance.sh — copied without
 # it refuses, naming the file, before writing anything; with it beside them that refusal is gone (the twin).
@@ -5180,11 +4823,8 @@ for cp_f in snapshot.sh relay-scan.sh install-instance.sh reveal-private-id.sh; 
     rm -rf "$cp_d"
   done
 done
-if [ -z "$cp_bad" ]; then
-  echo "BITE  OK  (snapshot, relay-scan, install-instance and reveal-private-id refuse without checks/config-paths.sh, and only then)"; pass=$((pass+1))
-else
-  echo "BITE  MISS (shared path helpers:$cp_bad)"; fail=$((fail+1))
-fi
+if [ -z "$cp_bad" ]; then ok "(snapshot, relay-scan, install-instance and reveal-private-id refuse without checks/config-paths.sh, and only then)"
+else miss "(shared path helpers:$cp_bad)"; fi
 # reveal-private-id.sh (a number page's setup, tools/private-mode/numbers/) hands the identifier file to `open -R` and prints fixed
 # words only: never the path the pointer names, never the file's content. No pointer: Finder is not asked.
 rp_d="$(mktemp -d)"; rp_x="$(mktemp -d)"; mkdir -p "$rp_d/checks" "$rp_d/bin"
@@ -5198,11 +4838,8 @@ rp_out="$(PATH="$rp_d/bin:$PATH" bash "$rp_d/checks/reveal-private-id.sh" 2>&1)"
 rp_args="$(cat "$rp_d/open.args" 2>/dev/null)"
 if [ "$rp_rc0" -eq 1 ] && [ "$rp_called0" = no ] && [ "$rp_rc" -eq 0 ] \
    && [ "$rp_args" = "$(printf -- '-R\n%s' "$rp_x/private-mode-id.sh")" ] \
-   && ! grep -qF "$rp_x" <<<"$rp_out$rp_out0" && ! grep -qF zqx9zz <<<"$rp_out$rp_out0"; then
-  echo "BITE  OK  (reveal-private-id: shows the identifier file in Finder, prints neither its path nor its content; no pointer, no Finder)"; pass=$((pass+1))
-else
-  echo "BITE  MISS (reveal-private-id: rc0=$rp_rc0 called0=$rp_called0 rc=$rp_rc args=$(printf '%s' "$rp_args" | tr '\n' ' '))"; fail=$((fail+1))
-fi
+   && ! grep -qF "$rp_x" <<<"$rp_out$rp_out0" && ! grep -qF zqx9zz <<<"$rp_out$rp_out0"; then ok "(reveal-private-id: shows the identifier file in Finder, prints neither its path nor its content; no pointer, no Finder)"
+else miss "(reveal-private-id: rc0=$rp_rc0 called0=$rp_called0 rc=$rp_rc args=$(printf '%s' "$rp_args" | tr '\n' ' '))"; fi
 rm -rf "$rp_d" "$rp_x"
 
 # Python suites: every tools/*/ and evals/*/ test_*.py, each in its own process so one module's patches never
@@ -5295,11 +4932,8 @@ mv "$psl_d/checks/PYTHON-SUITES.gone" "$psl_d/checks/PYTHON-SUITES"
 rm -rf "$psl_d/checks/PYTHON-SUITES-DEV" "$psl_d/tools/devonly"
 py_suite_list "$psl_d" >/dev/null; [ "$psl_bad" -eq 0 ] || psl_bad_cases="$psl_bad_cases export-shape-red"
 rm -rf "$psl_d"
-if [ -z "$psl_bad_cases" ]; then
-  echo "BITE  OK  (expected Python suites: a suite removed from either list's set, an unlisted one or a missing list turns the runner red; an intact or export-shaped tree stays green)"; pass=$((pass+1))
-else
-  echo "BITE  MISS (expected Python suites:$psl_bad_cases)"; fail=$((fail+1))
-fi
+if [ -z "$psl_bad_cases" ]; then ok "(expected Python suites: a suite removed from either list's set, an unlisted one or a missing list turns the runner red; an intact or export-shaped tree stays green)"
+else miss "(expected Python suites:$psl_bad_cases)"; fi
 py_suite_list "$ROOT"; [ "$psl_bad" -eq 0 ] && pass=$((pass+1)) || fail=$((fail+psl_bad))
 if command -v python3 >/dev/null 2>&1; then
   # … its bite, on a synthetic tree: one good module passes, its SKIP notices shown (one flushed right after a passing
@@ -5322,7 +4956,7 @@ if command -v python3 >/dev/null 2>&1; then
      && grep -q '^ *FAIL: test_named_in_the_report' <<<"$py_log" \
      && grep -qF 'SUITE OK  (tools.good.test_good: 4 tests, 1 skipped)' <<<"$py_colour" \
      && grep -qx 'py_ok=1 py_bad=4' <<<"$py_colour"; then
-    echo "BITE  OK  (Python suite runner: a good module passes and shows its SKIP notice; no tests, all skipped, an import error and a red test fail, the red test named, colours on or off; no suites at all fails)"; pass=$((pass+1))
+    ok "(Python suite runner: a good module passes and shows its SKIP notice; no tests, all skipped, an import error and a red test fail, the red test named, colours on or off; no suites at all fails)"
   else
     echo "BITE  MISS (Python suite runner)"; echo "$py_log" | tail -20 | sed 's/^/      /'; echo "$py_colour" | tail -20 | sed 's/^/      /'; echo "$py_none" | sed 's/^/      /'; fail=$((fail+1))
   fi

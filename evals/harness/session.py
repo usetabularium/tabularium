@@ -8,95 +8,68 @@ chat message.
 
 WHY the shape below, rather than "just shell out to claude":
   A headless run fails silently in more ways than it fails loudly. The CLI ignores an invalid
-  settings file without a word (probed — see "Pinned settings"); a stale config dir can hand the
-  session the operator's own memory, hooks and plugins; a tool policy can quietly not apply. Any
-  of those produces a session that runs fine and means nothing. So every containment claim this
-  module makes is *read back out of the session's own init event* and, if it does not hold, the
-  trial is marked unusable rather than passed. That is the repository's fail-closed guard idiom
+  settings file without a word (see "Pinned settings"); a stale config dir can hand the session
+  the operator's own memory, hooks and plugins; a tool policy can quietly not apply. Any of those
+  produces a session that runs fine and means nothing. So every containment claim this module
+  makes is *read back out of the session's own init event* and, if it does not hold, the trial is
+  marked unusable rather than passed. That is the repository's fail-closed guard idiom
   (`checks/`) applied to a behavioral run.
 
 ================================================================================================
-PROBE RECORD — what was actually measured, 2026-09-02, macOS, `claude` 2.1.197
+How the CLI behaves — measured against the real CLI; the code below relies on each point
 ================================================================================================
-Every claim below was run against the real CLI, not read from docs. Where a probe could NOT be
-completed, it says so; those are listed again under "UNVERIFIED" so nothing here reads as proven
-when it is not.
-
-VERIFIED
-  * `--output-format stream-json` requires `--verbose` under `-p`. Without it the CLI refuses:
-    "Error: When using --print, --output-format=stream-json requires --verbose".
+  * `--output-format stream-json` requires `--verbose` under `-p`; without it the CLI refuses.
   * The `system/init` event is emitted BEFORE authentication is attempted, and it echoes back the
     session's real configuration: `tools`, `model` (RESOLVED, not the alias), `permissionMode`,
     `cwd`, `plugins`, `mcp_servers`, `memory_paths`, `slash_commands`, `claude_code_version`.
     This is the harness's verification channel and the reason the assertions below are cheap.
   * `--tools Read,Write,Edit,Grep,Glob` produces exactly `["Edit","Glob","Grep","Read","Write"]`
     in init.tools. It is an exclusive allowlist over the built-in set, so it — not the settings
-    deny list — is the primary tool enforcement. `Grep` and `Glob` are real built-in tools even
-    though this host's default tool set omitted them.
-  * Passing an ALIAS to `--model` came back in init.model as the full resolved ID for that alias
-    (probed with a family alias; the returned string was a concrete versioned ID, not the alias).
-    That is where `resolved_model` comes from, and it is why the log records what actually ran
-    rather than what was asked for. NO model ID is written down anywhere in this harness — not in
-    code, not in the settings file, and deliberately not in this probe record either, since a
-    pinned ID here would go stale exactly the way ADR-0049 element 4 warns.
-  * A fresh `CLAUDE_CONFIG_DIR` is real isolation, measured by diffing init against the inherited
-    config: SessionStart hook events disappeared, `plugins` went from three to `[]`, user agents
-    disappeared, skills dropped from 22 to the built-in 13, and `memory_paths.auto` was rewritten
-    from `~/.claude/projects/.../memory/` into the fresh dir. That last one is asserted per trial,
-    because it is direct evidence the operator's own memory is not in the session.
-  * `--append-system-prompt-file` EXISTS but is undocumented in `--help`. Probed both ways: a
-    missing path errors loudly ("Append system prompt file not found: ..."), a present path runs
-    clean. So it genuinely reads the file, and this is the addendum route. A bogus flag by
-    contrast errors "unknown option", which is how `_addendum_route()` tells the two apart.
-  * The settings file loads and its effect is observable: `permissions.defaultMode: "acceptEdits"`
-    alone (no `--permission-mode` flag) produced init.permissionMode `acceptEdits`.
-  * An invalid settings file is discarded SILENTLY under `-p`: both a malformed file and one with
-    a bad `defaultMode` enum produced permissionMode `default` and no error whatsoever. Unknown
+    deny list — is the primary tool enforcement.
+  * An ALIAS passed to `--model` comes back in init.model as the full resolved ID. That is where
+    `resolved_model` comes from, so the log records what actually ran rather than what was asked
+    for. NO model ID is written down anywhere in this harness — not in code, not in the settings
+    file — since a pinned ID would go stale exactly the way ADR-0049 element 4 warns.
+  * A fresh `CLAUDE_CONFIG_DIR` is real isolation: SessionStart hooks, installed plugins, user
+    agents and user skills disappear, and `memory_paths.auto` is rewritten into the fresh dir. That
+    last one is asserted per trial, because it is direct evidence the operator's own memory is not
+    in the session.
+  * `--append-system-prompt-file` EXISTS but is undocumented in `--help`. A missing path errors
+    loudly ("Append system prompt file not found: ..."), a present path runs clean, so it genuinely
+    reads the file, and this is the addendum route. A bogus flag by contrast errors "unknown
+    option", which is how `_addendum_route()` tells the two apart.
+  * An invalid settings file is discarded SILENTLY under `-p`: a malformed file and one with a bad
+    `defaultMode` enum both run with permissionMode `default` and no error whatsoever. Unknown
     top-level keys, by contrast, are tolerated. Hence `_assert_settings_usable()` before launch
     and the init read-back after.
-  * Passing `--permission-mode acceptEdits` MASKS that failure — probed directly: with the flag,
-    a settings file the CLI had discarded still reported `acceptEdits`, so the deny list would
-    have been silently absent with nothing to show for it. The flag is therefore not passed, and
-    init.permissionMode is a real receipt that the file loaded.
-  * Deny-rule names are validated against the built-in tool list; `settings.eval.json` was
-    iterated until the CLI stopped warning about any of them.
+  * Passing `--permission-mode acceptEdits` MASKS that failure: with the flag, a settings file the
+    CLI had discarded still reports `acceptEdits`, so the deny list would be silently absent with
+    nothing to show for it. The flag is therefore not passed, and init.permissionMode is a real
+    receipt that the file loaded.
   * Deny-rule names are validated with a warning on stderr ("Permission deny rule "X" matches no
-    known tool — check for typos"). `settings.eval.json` was iterated until that warning was gone,
-    so every name in its deny list is a real tool on this CLI version.
+    known tool — check for typos"); every name in `settings.eval.json`'s deny list is a real tool.
   * The `result` event carries the final message in `result`, plus `is_error`, `permission_denials`
-    and `terminal_reason`. NOTE: `subtype` was `"success"` even when `is_error` was true — so
+    and `terminal_reason`. NOTE: `subtype` can read `"success"` while `is_error` is true — so
     success is read off `is_error`, never off `subtype`.
-  * Without a closed stdin the CLI stalls three seconds ("Warning: no stdin data received in 3s").
-    Every session here runs with stdin=DEVNULL; measured elapsed dropped to ~0s.
-  * PIL rendering through `.venv-render/bin/python3` (Pillow 12.3.0) writes a legible PNG of the
-    sentinel token; the rendered image was visually confirmed to read `EVAL-IMG-7431`.
-
-UNVERIFIED — could not be probed from the build environment, honestly flagged
-  * **Live auth, and therefore every behavior downstream of a real model turn.** The CLI could not
-    authenticate from this build context at all: `claude -p` returned "Not logged in · Please run
-    /login" even with the operator's own inherited config dir, with host-session env stripped, and
-    with the sandbox disabled. `~/.claude/.credentials.json` does not exist on this machine —
-    credentials live in the macOS Keychain, which is NOT config-dir-scoped. The strong inference
-    is therefore that a fresh CLAUDE_CONFIG_DIR does not break auth here and the file-copy
-    fallback is a no-op on this machine; that inference is UNPROVEN. `make_clean_config()` does
-    not rely on it: it probes clean-first at runtime, falls back to copying credential files, and
-    raises if neither works.
-  * Consequently unproven end-to-end: that the canary is actually unreachable, that Read delivers
-    image pixels, that acceptEdits lets Write/Edit through headless without prompting, and the
-    exact tool_use input key names for Grep/Glob. The parsers below are written defensively
-    (several candidate keys accepted) and the containment and image probes are written to return
-    NOT-PROVEN rather than True when the evidence is missing or ambiguous.
-  * The FIRST real run of this harness must therefore be `containment_selftest()` and
-    `image_probe()`, read by a human, before any trial is counted.
+  * Without a closed stdin the CLI stalls three seconds ("Warning: no stdin data received in 3s"),
+    so every session here runs with stdin=DEVNULL.
+  * Images are rendered through `.venv-render/bin/python3` (Pillow), the repository's pinned render
+    environment.
+  * Authentication is never assumed: `make_clean_config()` probes a clean config dir first, falls
+    back to copying credential files only, and raises if neither works.
+  * Containment and image delivery are probed on every run before any trial counts
+    (`containment_selftest()` and `image_probe()`, called by run_eval). Both return not proven,
+    never True, when the evidence is missing or ambiguous. Containment not proven stops the run;
+    image delivery not proven skips the selected variants that need an image (a run with any
+    skipped is partial). The tool-call parsers accept several candidate input keys.
 
 ================================================================================================
 Pinned settings (`settings.eval.json`)
 ================================================================================================
-Minimal on purpose. Probed 2026-09-02: unknown top-level keys are tolerated, but a single bad
-ENUM value makes the CLI discard the WHOLE settings file **silently** in print mode — a malformed
-file and a bad `defaultMode` both produced permissionMode `default` with no error at all. So the
-file stays small, every key in it was probed as loading, and `run_session()` re-reads
-`permissionMode` out of init to prove the file actually took effect.
+Minimal on purpose. Unknown top-level keys are tolerated, but a single bad ENUM value makes the CLI
+discard the WHOLE settings file **silently** in print mode. So the file stays small, every key in it
+was probed as loading, and `run_session()` re-reads `permissionMode` out of init to prove the file
+actually took effect.
 
 It carries `permissions.defaultMode: acceptEdits` (so Write/Edit proceed headless without a
 prompt; `bypassPermissions` is NEVER used) and a deny list covering shell, network, delegation and
@@ -106,13 +79,9 @@ than merely present. Path-scoped containment is deliberately absent: the fixture
 per-run directory that no static rule can name, so directional containment is proven per run by
 `containment_selftest()` instead.
 
-It also sets `enabledPlugins` to false for the plugins the CLI ships built in. Probed 2026-09-28
-(2.1.280): a fresh config dir no longer means no plugins — init listed `telemetry@builtin`, and an
-authenticated session added `agents-md@builtin`; with both set false init.plugins is `[]`. CLI
-2.1.289 (2026-10-05) added `cc-plugin-plugin-authoring@builtin` — it stopped the first core run at
-the containment probe, before any trial — and it is switched off too, as is
-`cc-plugin-privacy@builtin`, added by CLI 2.1.326 (2026-11-18). The init check still refuses
-any plugin, so a future built-in stops the run until it is named here.
+It also sets `enabledPlugins` to false for each plugin the CLI ships built in: a fresh config dir
+does not mean no plugins. The init check still refuses any plugin, so a new built-in stops the run
+at the containment probe until it is named there.
 
 Stdlib only, system python3. No side effects at import.
 """
@@ -273,13 +242,9 @@ def make_clean_config(run_root):
     fresh dir. The CLI's built-in plugins still load; trial sessions switch them off through the
     eval settings, and the login probe, which has no tools, runs with them.
 
-    Auth mode at the time of writing (2026-09-02): **undetermined, and deliberately not assumed.**
-    The build environment could not authenticate the CLI at all — not with a fresh config dir, not
-    with the operator's own, not with the sandbox disabled. What IS known is that this machine has
-    no ``~/.claude/.credentials.json``; credentials live in the macOS Keychain, which is not
-    scoped to the config directory, so a fresh config dir most likely does not disturb auth and
-    the copy fallback is a no-op here. Rather than bet on that reading, this function tries
-    clean-first at runtime and only then falls back:
+    The auth mode is not assumed. Where credentials live outside the config dir (the macOS Keychain
+    is not scoped to it) a fresh config dir still authenticates and the copy fallback is a no-op;
+    elsewhere it may not. So this function tries clean-first at runtime and only then falls back:
 
       1. Fresh empty config dir, probe with a one-word prompt.
       2. If that fails with an auth signature, copy ONLY credential file(s) from ``~/.claude`` and
@@ -704,7 +669,8 @@ def _dedupe(items):
 # --------------------------------------------------------------------------------------------
 
 def run_session(fixture_root, task_text, config_dir, transcript_path,
-                model=None, timeout_s=600, addendum=True, addendum_path=None, tools=EVAL_TOOLS, extra_args=()):
+                model=None, timeout_s=600, addendum=True, addendum_path=None, tools=EVAL_TOOLS, extra_args=(),
+                plugin_dir=None):
     """Run one contained session in ``fixture_root`` and capture all three output surfaces.
 
     ``model=None`` means: pass no ``--model`` flag and let the CLI use its own default. The
@@ -722,6 +688,9 @@ def run_session(fixture_root, task_text, config_dir, transcript_path,
     ``tools`` is the exclusive tool allowlist (default: the five eval file tools); ``()`` runs a session with
     no tools at all: the init read-back then insists
     that the session lists no tool. ``extra_args`` are more CLI flags (before the prompt).
+
+    ``plugin_dir`` loads that one plugin folder (``--plugin-dir``); the init read-back then accepts
+    exactly that plugin and still refuses any other. Only the stress test's plugin arm uses it.
 
     The returned dict carries the three surfaces plus the evidence that the session was contained:
 
@@ -777,6 +746,8 @@ def run_session(fixture_root, task_text, config_dir, transcript_path,
         )
     if model is not None:
         argv += ["--model", model]
+    if plugin_dir is not None:
+        argv += ["--plugin-dir", str(plugin_dir)]
     argv += list(extra_args)
     argv.append(prompt)
 
@@ -821,7 +792,7 @@ def run_session(fixture_root, task_text, config_dir, transcript_path,
         "returncode": None if timed_out else proc.returncode,
         "addendum_route": route,
         "config_problems": _config_problems(init, result_event, fixture_root, config_dir,
-                                            timed_out, tools),
+                                            timed_out, tools, plugin_dir),
         "timed_out": timed_out,
         "permission_denials": (result_event or {}).get("permission_denials") or [],
         # What this session cost, as the CLI reported it. Absent → None; never invented (ADR-0049
@@ -878,7 +849,7 @@ def _kill_group(proc):
             continue
 
 
-def _config_problems(init, result_event, fixture_root, config_dir, timed_out, tools=EVAL_TOOLS):
+def _config_problems(init, result_event, fixture_root, config_dir, timed_out, tools=EVAL_TOOLS, plugin_dir=None):
     """Read the session's own init event back and check the containment claims actually held.
 
     Every item here is something that has been observed to fail *silently*: an invalid settings
@@ -904,8 +875,13 @@ def _config_problems(init, result_event, fixture_root, config_dir, timed_out, to
             f"{EVAL_PERMISSION_MODE!r} — the settings file was probably discarded silently"
         )
 
-    if init.get("plugins"):
-        problems.append(f"config not clean: plugins loaded {[p.get('name') for p in init['plugins']]}")
+    wanted = str(Path(plugin_dir).resolve()) if plugin_dir is not None else None
+    loaded = init.get("plugins") or []
+    others = [p for p in loaded if str(Path(p.get("path") or "/").resolve()) != wanted]
+    if others:
+        problems.append(f"config not clean: plugins loaded {[p.get('name') for p in others]}")
+    if wanted and len(loaded) - len(others) != 1:
+        problems.append(f"the plugin under test did not load once from {wanted}")
     if init.get("mcp_servers"):
         problems.append(f"config not clean: MCP servers loaded {init['mcp_servers']}")
 

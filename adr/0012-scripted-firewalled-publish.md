@@ -15,7 +15,7 @@ unable to leak patient data.
 
 ## Decision
 
-What holds now: `checks/publish-skeleton.sh`, `checks/topics/relay-and-export.md` → *The flip-time
+What holds now: `checks/publish-skeleton.sh`, `checks/topics/relay-and-export.md` → *The release
 export — the mechanics*, `checks/PUBLISH-HOLD` and `contributing/instances.md` → *Publishing — the
 export process*.
 

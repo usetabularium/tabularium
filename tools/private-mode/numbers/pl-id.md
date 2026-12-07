@@ -7,9 +7,8 @@ this page adds what belongs to this number.
 ## How the tool learns the person's number
 
 It works the number's six-digit prefix out from the date of birth at each run: the number encodes
-DOB in its first six digits, century in the month field. Pass `--scheme pl-id` with `--dob`
-(required), or `--dob-from-identity patients/<handle>` when the date of birth is kept
-(`../topics/pipeline.md` → *Masking*). Its last digit is a check digit: checksum matching has a real
+DOB in its first six digits, century in the month field. Pass `--scheme pl-id`; the tool takes the date
+of birth from the person's identity file (`../topics/pipeline.md` → *Masking*). Its last digit is a check digit: checksum matching has a real
 ~10% false-positive rate on arbitrary 11-digit windows and is the main over-masking source.
 
 ## What the guards search for in the person's notes
@@ -29,9 +28,8 @@ alone beside a diagnosis.
 ## When a run is refused for this number
 
 For the date of birth (missing, not a real date, or outside the years the number covers, 1800 to
-2299): ask the operator for the date on the person's papers, never guess it. A kept date of birth is
-never asked for in the chat: the operator corrects it, `identity.py set <handle> dob` at their own
-terminal.
+2299): the operator records or corrects the date from the person's papers, `identity.py set <handle>
+dob` at their own terminal; never ask for it in the chat, never guess it.
 
 ## Setup beyond the common tools
 

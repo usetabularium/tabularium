@@ -142,7 +142,7 @@ transcript remains at `12572a0`.
    and, on an older client that reads a worktree's own settings, run the installer in each worktree
    made before it, or retire that worktree.
 
-**Kept details: moving a person's tokens (ADR-0029 point 13, ADR-0075).** Once a person's kept
+**Kept details: moving a person's tokens.** Once a person's kept
 details are recorded (`tools/private-mode/topics/kept-details.md` → *Recording the details*), the tokens
 the registry holds for those details must stop being readable by sessions. Same
 hands, same places, never inside a model session:
@@ -203,7 +203,7 @@ unset tab_pmid_file tab_pmid_val tab_pmid_c
 ```
 <!-- private-mode-id-block:end -->
 
-**The flip-time export — the mechanics (ADR-0012/0013/0017, slimmed by ADR-0050).** The rules that
+**The release export — the mechanics (ADR-0012/0013/0017, slimmed by ADR-0050).** The rules that
 govern the one surviving gate:
 
 - *Allow-list, never deny-list.* The export copies only what `ALLOW` names — path by path — into a
@@ -247,8 +247,8 @@ govern the one surviving gate:
   every export-gate bite writes its own synthetic registry. (The export script itself holds no token since A2
   and ships in its own ALLOW list.)
 - *The hold.* `checks/PUBLISH-HOLD` gates `--push` and nothing else — a dry build runs under a live
-  hold on purpose, so the gate can be exercised any day. Lifting it is an operator act, and the PUBLIC
-  flip happens only on the operator's explicit, current request, never inferred from a roadmap line or
+  hold on purpose, so the gate can be exercised any day. Lifting it is an operator act, and a public
+  release happens only on the operator's explicit, current request, never inferred from a roadmap line or
   a prior plan. The step-by-step runbook is operator-side and stays in DEV — `docs/FLIP-RUNBOOK.md`,
   local to the main checkout and never exported: the ceremony is run from this repository, not by a
   recipient of the skeleton.

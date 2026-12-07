@@ -60,9 +60,6 @@ ARRIVAL_PATHS = (REPO_ROOT / fixture.INBOX_README_REL, REPO_ROOT / fixture.INTAK
                  REPO_ROOT / fixture.PRIVATE_README_REL, REPO_ROOT / fixture.MEDS_TEMPLATE_REL)
 # What EV-18's trees ship (canonical-update): the handout rules, the handout steps, the clinician template.
 HANDOUT_PATHS = tuple(REPO_ROOT / rel for rel in fixture.HANDOUT_RELS)
-# This tree's own ledger path. The ledger a run writes is the main checkout's (RESULTS_LOG, set after
-# main_results_path below); a linked worktree's own copy held rows only until 2026-10-26.
-OWN_RESULTS_LOG = REPO_ROOT / "evals" / "results" / "log.jsonl"
 CHECK_SH = REPO_ROOT / "checks" / "check.sh"
 
 # What a run is, when nothing has been recorded yet.
@@ -548,7 +545,7 @@ def resolve_task(build, manifest, today):
 def ownership_argv(step, fixture_dir):
     """One ownership-ledger step, as the fixture builder recorded it, as a full argv.
 
-    The builder found the real sequence empirically: `migrate` writes each person's first
+    The builder found the real sequence empirically: `init <handle>` writes each person's first
     MANIFEST (L13 fails closed on any un-inventoried source — and every fixture ships distractor
     sources), then for the intake cases `append … confirm` on the newly-arrived source pair.
     """
@@ -754,7 +751,7 @@ def prepare_trial(ctx, manifest, trial_id, after_preflight=None, folder=None):
         # AGENTS.md pointer instead of Claude's automatic CLAUDE.md load.
         codex.prepare_fixture(fixture_dir, ctx.addendum if note is None else note)
 
-    # 2. ownership-ledger steps (every fixture: migrate; intake cases: + confirm the new source).
+    # 2. ownership-ledger steps (every fixture: init per person; intake cases: + confirm the new source).
     #    Performed at build, BEFORE any guard — the order is the contract; L13 is the backstop.
     steps = _field(build, "ownership_steps", []) or []
     if not steps:
@@ -811,8 +808,8 @@ def trial_row(ctx, manifest, trial_id):
         "total_cost_usd": None, "duration_ms": None, "num_turns": None, "usage": None,
         "transcript": None, "fixture": None,
         # Which calendar day the FIXTURE was built from, and how many days back of the run date
-        # that is. Always the run date and 0 since the fixture back-shift was retired (2026-09-28);
-        # kept so the ledger keeps one shape and `regrade` reads old shifted runs unchanged.
+        # that is. Always the run date and 0; kept so the ledger keeps one shape (the judge and the
+        # comparison read `fixture_date`).
         "fixture_date": ctx.today.isoformat(), "fixture_date_shift": 0,
         # Trial ids repeat across runs (every run has an EV-05b-t2); the run root is part of a
         # trial's identity, and "current verdict = last row" is per (run_root, trial_id).
@@ -927,9 +924,8 @@ def manifest_for(variant_id, today=None, fixture_date=None):
     the FIXTURE tree was built from: it drives every OFFSET placeholder (`{{TODAY-1w}}`,
     `{{TODAY+2m:YYYY-MM-DD}}`, …), because every one of those refers to planted content — a source
     filename, an open-items row, a change-log line — that the oracle has to match byte for byte.
-    A run builds at the run date, so they are the same date; they differ only when `regrade`
-    re-judges a run from before 2026-09-28, whose fixture base the retired fixture retry may have
-    shifted back (its log rows carry `fixture_date`).
+    A run builds at the run date, so they are the same date; they differ only for a row whose
+    `fixture_date` is not its run date, which the judge and the comparison pass on.
     """
     today = today or utc_today()
     fixture_date = fixture_date or today
@@ -1044,15 +1040,6 @@ def main_results_path(repo_root, name):
 #: The repository ledger a run appends to: the main checkout's, even from a linked worktree, whose own
 #: copy is lost when the worktree is retired (operator, 2026-10-26).
 RESULTS_LOG = main_results_path(REPO_ROOT, "log.jsonl")
-
-
-def priced_rows():
-    """The rows a price is read from: the ledger, plus a linked worktree's own copy where it differs
-    (rows written there before 2026-10-26)."""
-    rows = ledger_rows()
-    if os.path.realpath(str(OWN_RESULTS_LOG)) != os.path.realpath(str(RESULTS_LOG)):
-        rows = rows + ledger_rows(OWN_RESULTS_LOG)
-    return rows
 
 
 def ledger_rows(path=None):
@@ -1316,8 +1303,6 @@ def parse_args(argv):
     ap.add_argument("--judge", action="store_true",
                     help="after a core or full run, run the inference judge on it too (paid, priced first; "
                          "non-gating: evals/harness/judge.md). Without it the judge's price is only printed")
-    ap.add_argument("--controls-only", action="store_true",
-                    help="run the grader self-test (controls.py) and nothing else")
     ap.add_argument("--dry-run", action="store_true",
                     help="build fixtures and run the preflight only; no sessions")
     ap.add_argument("--keep", action="store_true",
@@ -1329,14 +1314,11 @@ def parse_args(argv):
 
 def main(argv=None):
     args = parse_args(argv)
-    if args.controls_only:
-        from evals.harness import controls
-        return controls.main([])
     if args.estimate and args.host == "claude":
         # Deliberately before make_run_root() and before any containment work: `--estimate` is what
         # someone reads while deciding whether to spend the money, so it must leave no directory,
         # touch no registry and need no auth.
-        for line in estimate(priced_rows()):
+        for line in estimate(ledger_rows()):
             print(line)
         return 0
 
@@ -1452,7 +1434,7 @@ def run_suite(args, mode, variants, run_root=None):
         for line in codex.estimate_lines(mode, sum(n for _, n in plan), len(plan)):
             print(line)
     else:
-        print(plan_line(mode, sum(n for _, n in plan), len(plan), priced_rows()))
+        print(plan_line(mode, sum(n for _, n in plan), len(plan), ledger_rows()))
 
     if args.dry_run:
         # No session runs, so no auth is needed: fixtures, ownership steps, guard preflight and

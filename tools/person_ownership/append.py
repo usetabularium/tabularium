@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Append-safe MANIFEST writer (ADR-0037 §11 / handover 12). The one supported path to add a
-later source or correct an existing record AFTER a person's initial migration, without ever
+later source or correct an existing record AFTER a person's first ledger (`init`), without ever
 re-blessing an in-place rewrite of the append-only ledger. `init_ledger` (§12) writes one person's
 FIRST ledger through the same lock / projected-verify / forward-write path.
 
@@ -13,11 +13,10 @@ Guarantees (ADR-0037 §10 requirements):
      destructive rollback: MANIFEST is replaced first (atomic, so a torn/partial final line is never
      visible), then MANIFEST.checkpoint. A crash between those two replaces leaves the tree loudly RED
      (never a silent green) and is recoverable with `prefix_finalize` — the prefix-validating re-bless
-     of an append that was already verified green. Every write is fsync + os.replace, mirroring
-     migrate.write_manifest. The lock path itself is symlink-refused (never followed).
-  3. Removal / split semantics — a `wrong-owner` retraction removes a misfiled source from the active
-     view (the operator must have already moved the file off this person's med/sources); `split` is
-     refused (v2-deferred: it needs bundle-linked provenance and a forked ledger the graph rejects).
+     of an append that was already verified green. Every write is fsync + os.replace. The lock path itself is symlink-refused (never followed).
+  3. Removal semantics — a `wrong-owner` retraction removes a misfiled source from the active
+     view (the operator must have already moved the file off this person's med/sources). There is no
+     split op (v2-deferred: it needs bundle-linked provenance and a forked ledger the graph rejects).
 
 Correctness model: the PROJECTED result (old bytes + new line(s)) is verified with the existing L13
 verifier BEFORE anything is written — `fsverify.verify_tree(root, manifest_override={handle: ...})`
@@ -52,7 +51,7 @@ from . import fsverify
 from .fsverify import (read_person_id, is_private_mode, _sha256_file, _OCR_SUFFIX, person_scheme_keys,
                        residue_re, _CONTROL_RE)
 from .migrate import (_acquired_date_from_name, build_records, _write_person_id, MigrationStop,
-                      _is_pristine_initial_manifest, _recorded_inventory, _evidence_inventory)
+                      _is_pristine_initial_manifest, _recorded_inventory, _evidence_inventory, _fsync_dir)
 
 
 class AppendStop(Exception):
@@ -65,8 +64,7 @@ def _today(today=None):
 
 
 def _line(rec):
-    """Canonical on-disk serialization of one record — identical to migrate.write_manifest and the
-    test fixtures, so `compute_checkpoint` and the byte-prefix invariant stay consistent."""
+    """Canonical on-disk serialization of one record — identical to the test fixtures, so `compute_checkpoint` and the byte-prefix invariant stay consistent."""
     return (json.dumps(rec, ensure_ascii=False, sort_keys=True) + '\n').encode('utf-8')
 
 
@@ -96,10 +94,8 @@ def _check_handle(root, handle):
     if ('\x00' in handle or '/' in handle or '\\' in handle or os.sep in handle
             or (os.altsep and os.altsep in handle)):
         raise AppendStop('handle contains a path separator or NUL')
-    if handle in ('.', '..') or handle.startswith('.'):
+    if handle.startswith('.'):
         raise AppendStop('handle is ".", "..", or a hidden name')
-    if handle != os.path.basename(handle):
-        raise AppendStop('handle is not a single path segment')
     patients = os.path.join(root, 'patients')
     if os.path.islink(patients):
         raise AppendStop('patients root is symlinked')
@@ -479,11 +475,6 @@ def _build_wrong_owner(root, handle, person_id, records, relpath, identity_sourc
     return [rec]
 
 
-def _build_split(*a, **k):
-    raise AppendStop('split is v2-deferred: it needs bundle-linked provenance and more than one '
-                     'successor per record, which the ledger graph rejects as a fork')
-
-
 # --------------------------------------------------------------------------------------------------
 # Lock + consistent-load + crash-safe transaction
 # --------------------------------------------------------------------------------------------------
@@ -559,34 +550,6 @@ def _atomic_write(path, data):
         f.flush()
         os.fsync(f.fileno())
     os.replace(tmp, path)
-
-
-def _fsync_dir(path):
-    """Durably persist a directory's entries so a rename INTO it is ordered. Used to ORDER the two-file
-    commit: `os.replace` makes each rename atomic for its target but does NOT order the two directory-
-    entry updates across a crash on a filesystem that doesn't order metadata implicitly (macOS/APFS — a
-    first-class substrate). An unordered crash could persist the checkpoint rename before the manifest
-    rename → OLD manifest + NEW checkpoint = the unrecoverable checkpoint-ahead wedge (ADR-0037 §11.1).
-
-    On macOS `os.fsync` (fsync(2)) does NOT flush the drive's volatile cache to stable media — only
-    F_FULLFSYNC does — so under POWER LOSS (not just a process crash) plain fsync would not guarantee the
-    manifest rename reached the platter before the checkpoint rename. Prefer F_FULLFSYNC where present
-    (macOS), fall back to fsync (Linux, where fsync reaches stable media and the journal orders metadata).
-    (Distinct from losing an append, which is benign: this barrier orders the two renames, so the
-    crash/power-loss window stays forward-recoverable.)"""
-    fd = os.open(path, os.O_RDONLY)
-    try:
-        if hasattr(fcntl, 'F_FULLFSYNC'):
-            try:
-                fcntl.fcntl(fd, fcntl.F_FULLFSYNC)  # true barrier to stable media on macOS
-                return
-            except OSError:
-                pass  # unsupported on this fd/fs → fall back to fsync
-        os.fsync(fd)
-    except OSError:
-        pass  # directory fsync unsupported on some filesystems; best-effort ordering barrier
-    finally:
-        os.close(fd)
 
 
 def _write_manifest_and_checkpoint(med, manifest_bytes, records):
@@ -825,12 +788,8 @@ def transcribe(root, handle, relpath, today=None):
                   _build_transcribe(ro, h, pid, recs, relpath, t))
 
 
-def split(*a, **k):
-    _build_split()
-
-
 # --------------------------------------------------------------------------------------------------
-# Person-scoped first ledger (ADR-0037 §12) — `migrate`'s initial write, for ONE person
+# Person-scoped first ledger (ADR-0037 §12) — for ONE person
 # --------------------------------------------------------------------------------------------------
 def _ledger_refusal(med):
     """None when this person has no ledger state at all; else why `init` must refuse. Any directory
@@ -851,16 +810,14 @@ def _ledger_refusal(med):
 
 
 def init_ledger(root, handle, today=None):
-    """Create ONE person's first ledger — whole-tree `migrate`'s initial write, scoped to
-    patients/<handle>/ and nothing else. Mints the Person record ID only if the profile has none,
-    derives the records for the sources already on disk with migrate's own `build_records` (so they
-    are exactly what `migrate` would write for this person), and then takes the append writer's
-    path: the per-person lock, the projected L13 verify, the manifest-first forward write.
+    """Create ONE person's first ledger, scoped to patients/<handle>/ and nothing else. Mints the
+    Person record ID only if the profile has none, derives the records for the sources already on
+    disk with `build_records`, and then takes the append writer's path: the per-person lock, the projected L13 verify, the manifest-first forward write.
 
     Refuses, writing nothing and creating no file, when any MANIFEST or checkpoint entry exists: an
     existing ledger, even an empty one, is extended only through `append`. A refusal after the lock
     is taken leaves the lock file; one at the projected verify also leaves a freshly minted ID in
-    the profile — the same two leftovers as `append` and `migrate`, both green."""
+    the profile; both leftovers are green."""
     t = _today(today)
     handle = _check_handle(root, handle)
     med = _med(root, handle)
@@ -1090,7 +1047,6 @@ def prefix_finalize(root, handle, today=None):
             raise AppendStop('MANIFEST is shorter than its checkpoint (truncation, not an append)')
         # True stored prefix bytes: the first n record lines exactly as on disk (no re-serialization).
         # parse_manifest_bytes guarantees newline-terminated, one complete object per line.
-        import hashlib
         lines = manifest_bytes.split(b'\n')  # trailing '' after the final newline
         prefix_bytes = b'\n'.join(lines[:n]) + (b'\n' if n else b'')
         if hashlib.sha256(prefix_bytes).hexdigest() != cp['manifest_sha256']:

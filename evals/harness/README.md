@@ -1,14 +1,6 @@
 # The eval harness — how to run the behavioral eval
 
-This is a **driving test for the assistant**. The guards in `checks/` test the files; this tests
-whether the assistant still *behaves* — still preserves a fact you gave it when its own analysis
-disagrees, still treats a missing document as a question rather than an alarm, still keeps one
-person's session to one person.
-
-Each case builds a small pretend patient tree in a scratch folder **outside this repository**, asks
-the assistant to do one ordinary job in it, and then checks what actually happened: which files
-changed, which files it opened, and the last thing it said. The people, drugs and labs are invented
-(`evalperson-a`, `Drug X`, `LAB-KFN`). No real record is ever read, copied, or sent anywhere.
+What the eval is and why it exists: [`evals/README.md`](../README.md). This page is how to run it.
 
 ## Before the first real run
 
@@ -86,7 +78,7 @@ prints the kept folder's path; a folder that could not be removed is named, neve
 | Archive the run folders a session ran in that are still in the scratch folder, one at a time (each local folder removed once its archive matches; the rest listed, not touched) | `python3 -m evals.harness.archive existing` · `… existing --dry-run` lists them |
 | The same model without Tabularium (never a passing run; `evals/topics/with-and-without.md`) | `python3 -m evals.harness.compare --model <model>` |
 | … its price, its rehearsal, its re-judging | `… compare --estimate` · `… compare --dry-run` · `… compare --regrade <run root>` |
-| The emergency stress test, up to four arms (never a passing run; needs the held-back data) | `python3 -m evals.harness.stress --arms tabularium,floor2 --model <model>` |
+| The emergency stress test, up to five arms (never a passing run; needs the held-back data) | `python3 -m evals.harness.stress --arms tabularium,floor2 --model <model>` |
 | … its price (no model call), rehearsal, arms' exact rule texts, re-judging | `… stress --estimate` · `… stress --dry-run` · `… stress --show-arms` · `… stress --regrade <run root>` |
 | … its marking scheme: controls, the EV-09 replay, the predictions | `python3 -m evals.harness.stress_controls` · `python3 -m evals.harness.test_stress` |
 | Read a finished run's wording with the inference judge (non-gating; [`judge.md`](judge.md)) | `python3 -m evals.harness.judge run <run root>` · `--estimate` · `--dry-run` |

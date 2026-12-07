@@ -23,10 +23,7 @@ tracked file. Its one secret — the private-mode identifier — sits in its own
 (`checks/PRIVATE-MODE-ID` names it), and **that file is never read into a model session**: the
 read-guard hook denies the attempt, and protects the whole registry until the installer has verified
 the split (ADR-0050 point 9; setup in `checks/topics/relay-and-export.md`). A care-only install has
-neither file and needs neither (ADR-0068). **None of this is care-session
-work:** a care session orients on `CLAUDE.md` and guard output, and never reads `docs/`, the code in
-`checks/`, the top-level `_archive/` or the instance files; `CLAUDE.md` → *Context* names the
-procedures a care session does read.
+neither file and needs neither (ADR-0068). A care session never reads the instance files.
 
 ## Reading CARE from a build session
 
@@ -58,25 +55,11 @@ is theirs; guard what comes back, not the read (ADR-0050 point 8).
 
 ## Scratch worktrees
 
-**In a scratch worktree** (ADR-0040) the instance is the **main checkout's**: marker and records are
-untracked, so L20 reads both from the main checkout and prints `inherited` (ADR-0050 point 7). So:
-- Never write `.tabularium-instance` in a worktree — a second assertion can only drift, and L20 reds
-  one that contradicts the family.
-- Install marker and hooks **in the main checkout**: one hooks directory serves every worktree, and an
-  install from a worktree would overwrite the family's hooks with that branch's. In a worktree,
-  `checks/install-instance.sh` skips both and installs only the per-tree read-guard settings and
-  skills. A worktree session needs no copy of its own on a current client: Claude Code reads a
-  worktree's settings and skills from the main checkout, so that copy serves only an older one.
-- A worktree of a CARE checkout is refused by the guard, not merely by the skill's absence. The
-  client may open care sessions in a worktree by default, so the refusal leads with the record-work remedy:
-  a new session, started by the operator, in the main care folder with the worktree option off.
-- A family the guard cannot verify (bare repository, separate git directory, main tree gone,
-  unreadable marker) inherits nothing, says so loudly, and this tree's own marker governs as in a plain
-  clone — deliberately not a red; hard refusals are kept for the verified case, where records are at
-  stake.
-
-The derivation lives in one place, `check.sh --instance-mode`, which the push hook and the installer
-call rather than reimplementing.
+**In a scratch worktree** (ADR-0040) the instance is the **main checkout's**: L20 prints `inherited`
+(ADR-0050 point 7). Never write `.tabularium-instance` in a worktree; install marker and hooks only in
+the main checkout, since one hooks directory serves every worktree. A worktree of a CARE checkout is
+refused. The derivation lives in one place, `check.sh --instance-mode`, which the push hook and the
+installer call; how L20 and the installer treat a worktree: `checks/topics/instances.md`.
 
 ## Repository layout — the machinery
 
@@ -86,12 +69,14 @@ and `_templates/` are in the top-level `README.md` tree. The rest is the build c
 ```
 checks/            executable guards and tooling: session board (check.sh), bite-tests (selftest.sh),
                    pre-edit snapshot, backups, queue monitors, commit hooks, CARE→DEV relay scan,
-                   per-instance installer, Mac setup, flip-time export gate + hold sentinel. RECORD-SET = the one
+                   per-instance installer, Mac setup, release export gate + hold sentinel. RECORD-SET = the one
                    list of paths that are not product. Index: checks/README.md — run the board every session
 adr/               architecture decision records (why/when); see adr/README.md
 contributing/      the build contract's topic docs, each routed from CONTRIBUTING.md
-tools/             host-side utilities (seven folders ship — the two claude-* folders file by file;
-                   session_counts/ and the top-level __init__.py do not):
+tools/             host-side utilities (eight folders ship — claude-hooks/, claude-skills/ and
+                   claude-plugin/ file by file; session_counts/ and the top-level __init__.py do not):
+                   claude-plugin/ = the essence plugin: one session-start hook and a fact-checker agent,
+                   listed by the root .claude-plugin/marketplace.json;
                    session_counts/ = counts-only report on live sessions from local transcripts,
                    run by the operator (ADR-0049 point 22);
                    private-mode/ = experimental local ID redaction and masking, one level (ADR-0029,
@@ -113,9 +98,9 @@ outputs/           backup tarballs (PII) — a record path, CARE only, never pub
 .github/           Linux CI; skeleton-check.yml owns triggers and jobs (workflow: CONTRIBUTING.md → How a change lands);
                    ISSUE_TEMPLATE/report.md asks issue writers to leave out personal and health details
 evals/             behavioral eval (ADR-0049): cases/ (per-file ALLOW; a new case stays private until
-                   promoted — cases/HOLDOUT), profiles/, harness/ ship; results/ = run ledgers and
-                   scores, tracked in DEV, not exported; local-masking/ (frozen benchmark, ROADMAP F1) = tracked in DEV, not
-                   exported. A run is recommended, not required (ADR-0049)
+                   promoted — cases/HOLDOUT), profiles/, harness/, topics/ ship; results/ = run ledgers and
+                   scores, tracked in DEV, not exported; local-masking/ (local masking benchmark) = tracked in DEV, not
+                   exported
 docs/              limitation registers, roadmap, runbooks and drafts — DEV-local:
                    untracked, main checkout only; strategy/ = private notes, a record path (CARE).
                    Load only for matching system work, never for care

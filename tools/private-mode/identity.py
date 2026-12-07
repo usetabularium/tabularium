@@ -415,25 +415,35 @@ def _dob(d):
             + BEFORE + '(?:' + '|'.join(compact) + ')' + AFTER)
 
 
-def _name_patterns(v):
+def _name_forms(v):
+    """One (given family, family given) pattern pair per given-name variant, fullest first: all given names,
+    then the first alone."""
     given, family = v['given'].split(), v['family']
-    out = []
-    for g in {' '.join(given), given[0]}:
-        out += [_chunks(g + ' ' + family), _chunks(family + ' ' + g)]
-    return out
+    variants = [' '.join(given)] + ([given[0]] if len(given) > 1 else [])
+    return [(_chunks(g + ' ' + family), _chunks(family + ' ' + g)) for g in variants]
+
+
+def _spelled(handle, v):
+    """The forms of this recorded name the handle shows (every path names them): the fullest form it spells and
+    every shorter one, in both word orders. An exempt form no longer takes its span first, so a form left live
+    that shows no more would match across two mentions of the name, or inside the exempt one."""
+    folded = fold(handle)
+    forms = _name_forms(v)
+    spelled = [i for i, pair in enumerate(forms) if any(re.search(p, folded, re.I) for p in pair)]
+    return [p for pair in forms[min(spelled):] for p in pair] if spelled else []
 
 
 def spells(handle, v):
     """Does the handle spell this recorded name?"""
-    folded = fold(handle)
-    return any(re.search(p, folded, re.I) for p in _name_patterns(v))
+    return bool(_spelled(handle, v))
 
 
 def patterns(data, upto=None, handle=None):
     """(class, compiled pattern) pairs, longest first, for every kept value recorded on or before
     `upto` (every value when None) — whole values only, so a shared first name or a common street
     never fires. Values too short to look for are left out. A name the person's `handle` spells is left out
-    too (ADR-0081): every path names it, so it is kept for masking's comparison only, never replaced."""
+    too, in the forms the handle spells, either word order (ADR-0081): every path names them, so they are kept for
+    masking's comparison only, never replaced; a fuller form (a middle name added) is still replaced."""
     out = []
     for cls in CLASSES:
         for e in data['classes'][cls]:
@@ -441,9 +451,8 @@ def patterns(data, upto=None, handle=None):
                 continue
             v = e['value']
             if cls in NAME_CLASSES:
-                if handle is not None and spells(handle, v):
-                    continue
-                out += [(cls, p) for p in _name_patterns(v)]
+                spelled = _spelled(handle, v) if handle is not None else []
+                out += [(cls, p) for pair in _name_forms(v) for p in pair if p not in spelled]
             elif cls == 'dob':
                 out.append((cls, _dob(iso_date(v))))
             elif cls == 'emails':
@@ -974,12 +983,12 @@ def counts(data):
 
 
 HANDLE_WARNING = ('warning: the person\'s handle spells their name, so the folder name shows it to the AI '
-                  'service; masking still compares each page with it, and the record keeps that name as written')
+                  'service; masking still compares each page with it, and the record keeps that spelling as written')
 
 
 def check_handle(data, handle, tell):
     """ADR-0081: a recorded name the handle itself spells is allowed, with one plain warning. Every path names
-    it, so it is kept for masking's comparison only (patterns leaves it out); stated, never blocked."""
+    it, so that spelling is kept for masking's comparison only (patterns leaves it out); stated, never blocked."""
     if any(spells(handle, e['value']) for cls in NAME_CLASSES for e in data['classes'][cls]):
         tell(HANDLE_WARNING)
 

@@ -12,7 +12,7 @@
 # dates are not kept on the registry: a leftover PII_CASEREF line, in the registry or as a
 # PII_PRIVATE_CASEREF line in the private file, is ignored — never counted, scanned or refused. The
 # clinical, brand and consent classes hold condition and drug names, care-setting and relationship
-# words and sensitive attributes — words that on their own fit anybody — so they are not matched here. The flip-time export gate still scans every class over what is
+# words and sensitive attributes — words that on their own fit anybody — so they are not matched here. The release export gate still scans every class over what is
 # published.
 # The scan sits HERE, in CARE (or DEV's main checkout, whose untracked pointers name the same files),
 # because the token registry and the private-mode identifier's own owner-only file (ADR-0050 point 9;
@@ -35,7 +35,7 @@
 # FAIL CLOSED. A relay scan that examined nothing must never read as "clean": no registry, a registry
 # that is a symlink or group/world-readable, a missing/renamed/duplicated class line, a matched class
 # that is empty or whose regex does not compile or matches an empty line (so every line), no private-mode identifier file or
-# one that is a symlink, not owner-only or not exactly one identifier line (plus v2 class lines), no UTF-8 locale on the host, a
+# one that is a symlink, not owner-only or not exactly one identifier line (plus kept-details class lines), no UTF-8 locale on the host, a
 # directory or symlink named as input, an unreadable input, or zero inputs are each exit 2 — never 0.
 #
 # HONEST SCOPE. A scan catches TOKENS, not a re-identifying clinical picture told in fresh words, and
@@ -134,8 +134,8 @@ case "${PM_MODE: -2}" in
   00) ;;
   *) blind "the private-mode identifier file is not owner-only (mode $PM_MODE) — chmod 600 it" ;;
 esac
-# Private mode v2 (ADR-0029 point 13): the file may also carry one line per registry class,
-# PII_PRIVATE_<CLASS>, holding the tokens of a v2 person's withheld details moved out of the readable
+# Kept details (checks/topics/relay-and-export.md): the file may also carry one line per registry class,
+# PII_PRIVATE_<CLASS>, holding the tokens of a person's kept details moved out of the readable
 # registry; each is scanned as a class of its own. A PII_PRIVATE_CASEREF line (the retired
 # case-reference class) is accepted and ignored. Any other class line blinds the scan.
 # Every line that is not blank or a `#` comment must be one of those assignments, exactly so — a near

@@ -593,7 +593,7 @@ def plan_lines(variants, trials, arms):
     return (["plan: comparison run — %d variant(s) x %d trial(s) x %d arm(s) = %d sessions, plus "
              "three short probe sessions (login, containment, image)"
              % (len(variants), trials, len(arms), sessions)]
-            + estimate_lines(run_eval.ledger_rows(COMPARE_LEDGER), run_eval.priced_rows(),
+            + estimate_lines(run_eval.ledger_rows(COMPARE_LEDGER), run_eval.ledger_rows(),
                              arms, len(variants) * trials))
 
 

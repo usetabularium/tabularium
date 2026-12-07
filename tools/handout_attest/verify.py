@@ -23,13 +23,11 @@ LEAF_RE = re.compile(r"^(\d{4}-\d{2}-\d{2})__handout-(patient|clinician)__(.+)$"
 # bytes, so an already-inventoried deliverable can no longer be edited while L15 stays green. The
 # queue is still explicitly UNSEALED (no fact-check, no attestation — that is what makes it legacy);
 # what v2 adds is that its bytes are now FROZEN as well as its names.
-#   v1 (superseded): bare relpath per line, names only.
-#   v2:              "<64-hex sha256><two spaces><relpath>", plus the version marker below.
+#   entry line: "<64-hex sha256><two spaces><relpath>", below the version marker.
 # The version is read from the MARKER, never inferred per line: if a bare line could downgrade its
-# own entry, an edit could escape the hash by rewriting one line to the v1 shape. A v2 inventory
-# therefore rejects any entry line that is not hashed, and a v1 inventory reds until migrated
-# (`migrate-legacy`) — an unversioned inventory that silently kept passing is precisely how a
-# landed mechanism goes unadopted.
+# own entry, an edit could escape the hash by rewriting one line to a names-only shape. An entry
+# line that is not hashed, or that stands above the marker, therefore reds as malformed and binds
+# no path.
 LEGACY_FREEZE = ".legacy-frozen"
 LEGACY_FREEZE_MARKER = "# format: tabularium-legacy-freeze/v2"
 # path may contain spaces; it may not start with one (that would be an ambiguous separator run)
@@ -350,7 +348,7 @@ def unsafe_freeze_key(key):
 class Freeze:
     """A parsed legacy inventory.
 
-    `entries` maps freeze-key -> sha256 hex (v2) or None (v1, names only). `version` is 1 or 2.
+    `entries` maps freeze-key -> sha256 hex. `version` is 2 once the marker is read, else 0.
     `errors` holds category strings for structural faults that make the inventory untrustworthy;
     a caller that sees errors must RED rather than fall back to name-only behaviour (fail closed).
     """
@@ -381,7 +379,7 @@ def read_freeze(hroot):
         return None
     entries = {}
     errors = []
-    version = 1
+    version = 0
     try:
         with open(fpath, encoding="utf-8") as f:
             raw = f.read()
@@ -393,18 +391,13 @@ def read_freeze(hroot):
             continue
         if not line.strip() or line.lstrip().startswith("#"):
             continue
-        if version == 2:
-            m = _FREEZE_V2_LINE.match(line)
-            if not m:
-                # A bare line is the downgrade shape; a garbled one (short/none-hex digest, wrong
-                # separator) never reaches `entries` at all, so this branch — not the trailing
-                # all-hashed sweep below — is the only thing that catches it. Both are kept: the
-                # sweep is the belt for a bare line, this is the braces for a malformed one.
-                errors.append("legacy-freeze-malformed")
-                continue
-            key, digest = m.group(2), m.group(1)
-        else:
-            key, digest = line.strip(), None
+        m = _FREEZE_V2_LINE.match(line)
+        if version != 2 or not m:
+            # An entry above the marker, a bare line (the downgrade shape) and a garbled one
+            # (short/none-hex digest, wrong separator) never reach `entries`.
+            errors.append("legacy-freeze-malformed")
+            continue
+        key, digest = m.group(2), m.group(1)
         if unsafe_freeze_key(key):
             # unreachable for keys this tool wrote (the writers refuse them) — a hand-edited
             # inventory is the reachable path, and an ambiguous key must never bind bytes
@@ -414,8 +407,6 @@ def read_freeze(hroot):
             errors.append("legacy-freeze-conflicting-entry")
             continue
         entries[key] = digest
-    if version == 2 and any(v is None for v in entries.values()):
-        errors.append("legacy-freeze-malformed")
     return Freeze(version, entries, errors)
 
 
@@ -698,8 +689,8 @@ def verify_tree(root):
         if lane_files and frozen is None:
             findings.append(Finding(
                 "legacy-freeze-missing", handle, "med/handouts/" + LEGACY_FREEZE,
-                "%d legacy-lane file(s) but no frozen inventory — generate it once via "
-                "`python3 -m tools.handout_attest --root . freeze-legacy <handle>`" % len(lane_files)))
+                "%d handout file(s) outside a sealed unit; see _templates/HANDOUT-RULES.md"
+                % len(lane_files)))
         elif frozen is not None:
             # structural faults first: an inventory we cannot trust must never fall back to
             # name-only acceptance (that is the exact downgrade the v2 marker exists to prevent).
@@ -708,14 +699,6 @@ def verify_tree(root):
                     category, handle, "med/handouts/" + LEGACY_FREEZE,
                     "legacy inventory is structurally untrustworthy — restore it from .snapshots/ "
                     "rather than regenerating (regeneration would re-bless current bytes)"))
-            if frozen.version == 1 and lane_files:
-                # v1 binds names only: an inventoried deliverable could be edited with the
-                # board green. Red until migrated — a silently-tolerated old format is how a landed
-                # mechanism goes unadopted.
-                findings.append(Finding(
-                    "legacy-freeze-unversioned", handle, "med/handouts/" + LEGACY_FREEZE,
-                    "names-only (v1) inventory — migrate once via `python3 -m tools.handout_attest "
-                    "--root . migrate-legacy <handle>` to bind each queued file's bytes"))
             for key, disp in lane_files:
                 if key not in frozen:
                     findings.append(Finding(

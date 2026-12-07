@@ -2,91 +2,63 @@
 
 - **Status:** Proposed 2026-09-12
 - **Date:** 2026-09-12
-- **Deciders:** operator; discussion invited with Fable
+- **Deciders:** operator (+ assistant)
 - **Migrated under ADR-0061: 2026-11-01** (source revision `12572a0`; the amendment history is in
   git).
 
 ## Context
 
-Care rules, Markdown records, templates and most executable helpers are usable by different agents.
-Host assumptions cluster in skill activation, installation paths, hook events and the eval driver,
-which launches `claude`; the registry read-guard dispatches Claude tool names. Converting a manifest
-would not prove equal behavior or protection. OpenAI's documentation (reviewed 2026-09-11) covers
-converting a Claude plugin, reusing its skills and adapting command hooks for ChatGPT Work and
-Codex, but says not to depend on hooks in ordinary Chat; local and web projects differ in
-local-folder access
-([conversion guide](https://developers.openai.com/plugins/guides/submit-claude-plugin),
-[hooks](https://learn.chatgpt.com/docs/hooks), [projects](https://learn.chatgpt.com/docs/projects)).
+Most care rules, the record formats, the templates and most helpers do not depend on the agent
+host. Host assumptions sit in a few places: how the rules reach a session, skill and hook wiring,
+the tool names the read guard knows, the transcript format and the eval launcher. A converted
+manifest proves neither equal behaviour nor equal protection on another host.
 
 ## Decision
 
-What holds now: no second host is enabled. The Codex eval host and what it still needs are in
-`evals/topics/codex-host.md` and in `evals/harness/` (`codex.py`, `codex_trace.py`,
-`run_eval.py`); its offline tests run in `checks/selftest.sh`, which CI runs.
+1. **One core, small adapters.** The core is the care rules, record formats, templates,
+   deterministic operations and eval scenarios. An adapter owns only what its host needs: how the
+   rules reach a session, packaging, activation, tool-event translation, transcript reading,
+   configuration and eval launch. Core files stay where they are; no framework or shared interface
+   is built until two adapters need the same one.
+2. **New core operations are host-neutral.** A new operation takes explicit inputs and a working
+   root and returns a structured result and an exit status; a helper finds its own files relative
+   to itself. Provider, model and host-tool names belong in an adapter or in tested configuration.
+3. **No second care host** (operator, 2026-11-29). Records change only in Claude Code's main care
+   folder; ADR-0071 covers sessions elsewhere. `AGENTS.md` stays a pointer to the contract and
+   claims no support.
+4. **A support claim is a test on that surface.** A host or surface is named as supported only
+   after one real session there showed the whole rules text arriving (operator, 2026-12-05); a
+   successful install shows nothing. Evidence of behaviour is the eval run on headless Claude Code,
+   a proxy (ADR-0049 point 1). Hosts are never called equivalent.
+5. **The Codex eval adapter stays disabled.** Enabling it needs two things first. One: an outer
+   boundary over instruction discovery at startup, tools and subprocesses, shown by a fixed command
+   run without a model through the launch wrapper itself, in which a read and a write outside the
+   trial root and a tool's network call all fail. Two: a record that sets aside ADR-0049 point 5's
+   file-tools-only launch for synthetic trials on that host (operator, 2026-12-05). A model that
+   declines to try proves nothing, and there is no override. The work starts only on the
+   operator's word. What it still needs: `evals/topics/codex-host.md`.
 
-1. **One product core, small host adapters** (2026-09-12). The core is care and build rules,
-   record formats, templates, deterministic operations and eval scenarios. Packaging, activation
-   policy, tool-event translation, configuration and eval launch go in small per-host adapters. No
-   general plugin framework until a second adapter shows the need.
-2. **Cheap choices now** (2026-09-12). New operations take explicit inputs and return a structured
-   result and a meaningful exit status, whatever the provider's transcript or tools. `/architect`
-   means explicit operator intent plus the independently checked instance, and each host maps its
-   own explicit invocation to it; entry files stay thin pointers. Helpers use package-relative
-   assets and an explicit working root; host settings and provider and model names belong in
-   adapters or tested configuration, not care prose. Eval cases are shared, launch and event parsing
-   isolated, and each result keeps its exact model and runtime rather than claiming hosts
-   equivalent.
-3. **Second host and scope** (2026-09-12). Local ChatGPT Work or local Codex is the initial
-   candidate because it can preserve the local care architecture. Ordinary Chat can reuse the
-   method, but uploading instructions does not recreate this install. Cloud operation changes
-   storage and recovery assumptions and needs its own decision. Never infer hook coverage from a
-   successful install: test the real read, edit, search and shell paths on synthetic restricted
-   data, and report a missing capability before care relies on it. ADR-0031's single-operator,
-   honest-slip scope stands. Release adoption and durable retrieval come first (ADR-0055, ADR-0056),
-   then operator-control behavior and the second host on the same scenarios. Nothing here authorizes
-   a record transfer or public distribution, or claims ChatGPT compatibility.
-4. **A Codex eval adapter, disabled until containment is proven** (2026-10-27). On local Codex CLI
-   `0.164.0-alpha.11.1`, `workspace-write` does not establish that a process's reads stay confined,
-   and the macOS `sandbox-exec` sanity test was denied; nothing else was tried after that. So
-   `run_eval --host codex` refuses before any Codex process, service call or login read, with no
-   override. Enabling it needs an outer boundary over startup instruction discovery, tools,
-   subprocesses and symlink paths, with only the trial's data readable and no tool network, proven
-   by denied outside reads and writes through the real launch, plus image and configuration
-   checks. Comparison mode is unchanged.
-5. **A valid first Codex experiment** (2026-10-28) also needs Codex dispatch to its own launcher
-   and grader, unresolved assertions kept in summaries and the ledger, the actual model, effort and
-   runtime recorded, and the event parser calibrated on a captured, safely isolated session. The
-   care contract allows record edits only in Claude Code, and the eval note says file tools only, no
-   shell, while the proposed Codex launch exposes command execution. **Operator rulings,
-   2026-10-28:** the operator approved an explicit, hashed, synthetic-only host note that adapts
-   those two assumptions, with a matching launch policy (neither built yet); it changes neither the
-   care contract nor its real-record boundary. The operator chose to merge the disabled scaffold
-   first. The first selection (`evals/topics/codex-host.md`) is a targeted run, never a core pass.
-
-### Admission test (guard-admission)
-
-The credential and containment refusals (2026-10-27): (1) an unconfined read could send care
-records to a service the operator did not choose, and an API key could spend outside the plan; (2)
-they enforce the operator's synthetic-only, no-transfer limits and leave offline work (discussion,
-estimates, fixtures) open; (3) they come before the first Codex process or service call; (4) live
-use waits for proven confinement, not a per-trial confirmation; (5) one adapter owns them, with no
-bypass flag.
+**What settles this proposal** (operator, 2026-12-05). It is accepted once two things are shown:
+the plugin adapter (ADR-0083) has shipped with no core file changed, and an eval arm that loads the
+plugin has run the shared emergency scenarios through the eval fixture and grader unchanged, with
+only the launch differing. Both show the adapter boundary on one host and one model family, and no
+more than that.
 
 ## Alternatives considered
 
-- **A full rewrite around one provider's API:** swaps one dependency for another and adds a host.
-  **Duplicating the instruction stack per provider:** creates drift. Thin adapters keep the
-  substance shared and each compatibility claim testable.
-- **A separate HOME alone** (2026-10-27): isolates configuration, not reads. Live use waits for
-  proven confinement rather than per-trial confirmation; no containment bypass is allowed.
-- **A literal-contract Codex experiment** (2026-10-28): a compliant refusal to edit would not show
-  a portability failure; such refusals would need to be interpreted against the unchanged contract.
+- **Local ChatGPT Work or Codex as a second care host** (proposed 2026-09-12, declined
+  2026-11-29): every guard and hook would have to be proven there again.
+- **A rewrite around one provider's API, or one instruction stack per provider:** a new dependency,
+  or drift.
+- **A separate HOME as the Codex boundary** (2026-10-27): it isolates configuration, not reads.
+- **A Codex trial under the unchanged contract** (2026-10-28): a correct refusal to edit would read
+  as a portability failure; the operator approved a hashed, synthetic-only host note instead.
+- **Setting aside the file-tools-only rule now** (2026-12-05): no boundary exists yet to stand in
+  for it.
 
 ## Consequences
 
-- Each compatibility claim becomes a test, not a manifest. The Codex scaffold stays offline and
-  CI-tested without Codex or a login; even enabled, its event stream cannot certify reads, so most
-  core trials stay unverifiable there.
-- Open for the discussion with Fable: the smallest second-host experiment (one synthetic care
-  workflow, its file and image operations, the relevant denied-read cases); which assumptions need
-  an adapter; any abstraction without two concrete callers; and what the adapter lets us remove.
+- No check holds points 1, 2 and 4; they hold by review.
+- Even enabled, the Codex adapter cannot show which files a session read, so most core trials stay
+  unverifiable there.
+- With no second host, nothing shows that the rules carry to another model family.

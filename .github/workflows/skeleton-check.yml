@@ -2,27 +2,35 @@
 # The `on` block owns event selection; job steps below own the suites and their prerequisite notes.
 # Fixtures are synthetic: a runner must never receive care records or the real token registry.
 name: skeleton-check
-# TRIGGERS + CONCURRENCY — PULL-REQUEST INTAKE (2026-09-07). `pull_request` was already a trigger,
-# but so was an unfiltered `push:`, so every push to a branch with a PR open ran this workflow
-# TWICE — once for the branch head, once for the merge ref — and paid twice for the same answer.
-# Scoping `push` to `main` and to release tags makes the PULL REQUEST the intake path for
-# everything else: a working branch is checked when it asks to merge, `main` is re-checked after
-# it lands (so the branch CARE pulls from stays continuously attested), and a release tag is
-# checked as the artifact CARE actually adopts (ADR-0050). A push to a working branch no longer
-# runs on its own — open the PR, which is the point.
+# TRIGGERS. `push` runs on `main` and release tags only, so the PULL REQUEST is the intake path for
+# everything else: a working branch is checked when it asks to merge, `main` is re-checked after it
+# lands (so the branch CARE pulls from stays continuously attested), and a release tag is checked as
+# the artifact CARE adopts (ADR-0050). A push to a working branch does not run on its own; open the PR.
 #
-# WHAT THIS FILE CANNOT DO, AND IS NOT WAITING TO. Only half the boundary lives here. The other half
-# — requiring a pull request, and requiring the `guards` check to pass before merge — is a REMOTE
-# setting on the repository, and the operator **considered and declined it on 2026-09-07**. So this
-# workflow REPORTS rather than BLOCKS by decision, not by omission: a red PR can still be merged by
-# hand, and the rule that work lands on a branch through a pull request holds because it is written
-# in `CONTRIBUTING.md` → *How a change lands*, which is where a session reads it. Do not re-derive
+# WHAT THIS FILE CANNOT DO. Requiring a pull request, and requiring the `guards` check to pass before
+# merge, is a REMOTE repository setting, and the operator declined it. So this workflow REPORTS rather
+# than BLOCKS by decision: a red PR can still be merged by hand, and the rule that work lands on a
+# branch through a pull request lives in `CONTRIBUTING.md` → *How a change lands*. Do not re-derive
 # the server-side proposal (it is closed).
+#
+# ADR-ONLY PULL REQUESTS DO NOT RUN (to cut billed minutes). The filter names the ADR documents only —
+# `adr/README.md` and the numbered `adr/NNNN-*.md` — not the whole folder: the board's record-shape
+# scan (L20) walks every path, `adr/` included, by NAME (a `MANIFEST`, a `sources` directory, a
+# `profile.md` under `patients/`), and none of those names can match these two patterns. Nothing on a
+# pull request reads these files' CONTENT: the bite suite builds synthetic fixtures, and the one
+# content walk of the tracked tree is the export gate matrix, which runs only outside pull requests.
+# A PR that changes only these files gets its board from the pre-commit hook and its Linux run on
+# `main` after merge. Any other file, in `adr/` or elsewhere, runs the PR (GitHub evaluates the filter
+# on a PR's first 3,000 changed files only; a larger PR can skip if those are all ADR documents).
+# Pushes are NOT filtered: `main` and tags run on every change, so the export gate scans each ADR
+# before a release. If a PR-path step ever starts reading ADR content, remove this filter in the same
+# change.
 on:
   push:
     branches: [main]
     tags: ['v*']
   pull_request:
+    paths-ignore: ['adr/README.md', 'adr/[0-9][0-9][0-9][0-9]-*.md']
   workflow_dispatch:
 
 # Superseded PR runs are cancelled — the last push to a branch is the one whose answer matters.
@@ -55,7 +63,7 @@ jobs:
     steps:
       # Pinned by commit, not by a movable tag. The development repository checks monthly for updates;
       # the public copy receives the new pin with an exported release.
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       # ADR-0050: CI runs as a record-free DEV instance — a runner never receives a patient tree.
       # The marker only ASSERTS the mode L20 derives from the observable (records present or absent).
       # Gated on the record set shipping: a skeleton exported without checks/RECORD-SET runs as a

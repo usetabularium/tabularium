@@ -8,10 +8,8 @@ that script is NOT approval — it must never itself imply the identifier is saf
 script performs the final, explicit, recorded step: AWAITING_OPERATOR -> OPERATOR_APPROVED. Only
 an OPERATOR_APPROVED artifact (under --approved/<doc>/) may proceed to the mandatory pre-consumption
 integrity check. That checker also binds the approval to the current redacted generation; directory
-name / approval.json existence alone is never authorization once bytes can change. Programmatic
-consumption goes through verify_approved.load_verified_pages(), which verifies and reads in one
-integrated step; the standalone CLI check remains diagnostic and is not atomic with a
-later consumer reopen.
+name / approval.json existence alone is never authorization once bytes can change. That check is
+not atomic with a later consumer reopen.
 
 What it checks before promoting a document (never trust a "successful" prior run alone):
   * the document's manifest.json carries no unresolved document-level error (RENDER_FAILED /
@@ -243,8 +241,8 @@ def main(argv=None):
 
     if all(r['ok'] for r in results):
         print('STATE: OPERATOR_APPROVED (%d document(s)). Next: verify_approved.py with both current '
-              '--redacted and --approved roots (diagnostic); programmatic consumption goes through '
-              'verify_approved.load_verified_pages().' % len(results))
+              '--redacted and --approved roots, immediately before each model/vision pass.'
+              % len(results))
         return EXIT_APPROVED
     worst = max((r['code'] for r in results if not r['ok']), default=EXIT_REJECTED_ERROR)
     print('STATE: one or more documents were NOT approved (see REJECTED lines above). '

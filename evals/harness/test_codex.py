@@ -81,7 +81,7 @@ class RefusalTests(unittest.TestCase):
 
 class OfflineTests(unittest.TestCase):
     def test_estimate_uses_same_trial_plan_without_auth_ledger_or_scratch(self):
-        with patch.object(run_eval, "priced_rows") as ledger, \
+        with patch.object(run_eval, "ledger_rows") as ledger, \
                 patch.object(run_eval, "make_run_root") as scratch, \
                 patch.object(codex, "require_enabled") as auth, \
                 contextlib.redirect_stdout(io.StringIO()) as out:

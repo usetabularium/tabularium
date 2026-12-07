@@ -10,20 +10,7 @@
 - Handout calibration: health literacy {{high/medium/low}} · cognitive impairment {{no/yes}} → patient-handout register {{LEAN if literate+intact / EXPLANATORY if impaired}} (drives how much we explain; see _templates/HANDOUT-RULES.md)
 - Known reservations / preferences: {{the person's known fears, objections, priorities — the patient
   handout pre-empts these ("What's the aim?" section); collected at interview; see HANDOUT-RULES}}
-- Private mode (experimental, ADR-0029, ADR-0081): {{— none · OR: <identifier class> then the marker: never-API
-  inside the brackets ⟨ ⟩ (U+27E8, U+27E9), no spaces — spelled apart here so an unfilled line is not
-  private mode — operator decision YYYY-MM-DD; then which country's number, beside the marker on
-  the same line, in a bracket pair of its own and never inside the marker's: id-scheme KEY, KEY a row
-  of tools/private-mode/id-schemes.tsv, or unlisted for a number not on it, covered by hand (several
-  joined with commas; no tag = every row searched; spelled exactly and kept on the marker's line, or
-  it is refused); after switching off, in the marker's place: private-mode-off inside the brackets,
-  written by `identity.py off` (tools/private-mode/topics/kept-details.md → Switching private mode off);
-  no other bracket pair ⟨ ⟩ on this line than known tags, each spelled exactly; ingestion
-  then follows tools/private-mode/ (local
-  redaction + operator gate BEFORE any AI-service pass); the identifier itself is never recorded anywhere in this tree · when the
-  person's names are kept from the AI too, the same line says in words whether the handle was in use
-  before; which details are kept lives only in the identity file (tools/private-mode/topics/kept-details.md),
-  and the lines above then hold placeholders for them, the age its reference date}}
+- Private mode (experimental, ADR-0029, ADR-0081): {{— none · OR: written as tools/private-mode/README.md → *The private-mode line* says}}
 - **Person record ID (local; never prints; minted by the ownership tool's `init`):** `{{32 lowercase hex}}`
   Never reused as the printed handout tag; rotation is break-glass only.
 - Handout tag: {{— none yet · OR: three symbols, set at the first handout (_templates/HANDOUT-SOP.md → IDs); never changed}}

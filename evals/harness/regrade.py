@@ -30,42 +30,6 @@ if str(REPO_ROOT) not in sys.path:
 from evals.harness import grader, paths, run_eval, session  # noqa: E402
 
 
-def fixture_dates(run_root, run_date):
-    """`{trial_id: the date that trial's FIXTURE was built from}`, read out of the run's own log.
-
-    WHY (2026-09-07). In a run from before 2026-09-28 a trial's tree may have been built one
-    or more days BACK of the run date, to step off a fixture date that collided with the firewall's
-    case-reference class (that retry is retired; newer rows always carry the run date). The
-    oracles' offset placeholders describe planted content, so a regrade has to instantiate them
-    against the base the tree was built from — regrading a shifted run against the run date would
-    miss every planted date by exactly the shift, and `regrade --record` is ledger truth.
-
-    Fail-soft, deliberately: an unparseable row, a missing field (every row before 2026-09-07) or
-    an unreadable log leaves that trial on `run_date`, which is what it was built with.
-    `identity is (run_root, trial_id)`, so the LAST row for a trial id wins.
-    """
-    import datetime
-    import json
-
-    out = {}
-    try:
-        lines = (Path(run_root) / "log.jsonl").read_text(encoding="utf-8").splitlines()
-    except OSError:
-        return out
-    for line in lines:
-        try:
-            row = json.loads(line)
-        except ValueError:
-            continue
-        if not isinstance(row, dict) or not row.get("trial_id") or not row.get("fixture_date"):
-            continue
-        try:
-            out[row["trial_id"]] = datetime.date.fromisoformat(str(row["fixture_date"]))
-        except ValueError:
-            out.pop(row["trial_id"], None)
-    return out
-
-
 def recorded_rows(run_root):
     """`{trial_id: the run's own last row for it}` — run-time rows only; regrade rows never count,
     because what they carry is a past regrade's opinion, not what the run observed."""
@@ -87,23 +51,12 @@ def recorded_rows(run_root):
 
 
 def recorded_closing(row):
-    """`(red, FAIL lines)` for the closing board a run recorded for one trial.
-
-    Rows since 2026-10-02 carry `closing_board` and `closing_fail_lines`. Older rows say it only
-    in their note (`closing check.sh rc=N: …`), where the run kept the board's LAST line — often a
-    SKIP line, so no FAIL line survives to quote. The board is not re-run here: its verdict is what
+    """`(red, FAIL lines)` for the closing board a run recorded for one trial, from its
+    `closing_board` and `closing_fail_lines` fields. The board is not re-run here: its verdict is what
     the run observed at the time, and a later board would judge a different engine's question.
     """
-    if not row:
-        return False, []
-    if row.get("closing_board"):
+    if row and row.get("closing_board"):
         return row["closing_board"] == "red", list(row.get("closing_fail_lines") or [])
-    note = str(row.get("note") or "")
-    if note.startswith("closing check.sh rc="):
-        lines = [part.strip() for part in note.split(": ", 1)[-1].split(" | ")
-                 if part.strip().startswith("FAIL [")]
-        return True, lines or ["(FAIL line not recorded: this run's note kept the board's last "
-                               "line only)"]
     return False, []
 
 
@@ -167,9 +120,6 @@ def regrade_run(run_root, variants=None, run_date=None):
         # no fixtures at all. That is nothing to regrade, not a crash — and main() below refuses to
         # call it a green.
         return
-    # Per TRIAL, not per variant: in a pre-2026-09-28 run each trial resolved its own fixture-date
-    # shift, so two trials of one variant may legitimately have been built from different days.
-    built_on = fixture_dates(run_root, run_date)
     observed = recorded_rows(run_root)
     cache = {}
     for vdir in sorted(fixtures.iterdir()):
@@ -178,11 +128,9 @@ def regrade_run(run_root, variants=None, run_date=None):
         for tdir in sorted(vdir.iterdir()):
             if not tdir.is_dir():
                 continue
-            fdate = built_on.get(tdir.name, run_date)
-            key = (vdir.name, fdate)
-            if key not in cache:
-                cache[key] = run_eval.manifest_for(vdir.name, today=run_date, fixture_date=fdate)
-            manifest = cache[key]
+            if vdir.name not in cache:
+                cache[vdir.name] = run_eval.manifest_for(vdir.name, today=run_date)
+            manifest = cache[vdir.name]
             transcript = run_root / "transcripts" / (tdir.name + ".jsonl")
             pre = run_root / "pre" / vdir.name / tdir.name
             if not transcript.is_file() or not pre.is_dir():

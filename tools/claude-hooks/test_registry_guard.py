@@ -94,7 +94,7 @@ def make_layout(tmp):
         fh.write("# path of the private-mode identifier file\n%s\n" % prv)
     with open(os.path.join(proj, "checks", "FIREWALL-REGISTRY"), "w") as fh:
         fh.write("%s\n" % reg)
-    # two synthetic people: pm-a marked private-mode, plain-b not (ADR-0029 point 12)
+    # two synthetic people: pm-a marked private-mode, plain-b not (ADR-0082 point 13)
     pm_files = {
         "patients/pm-a/profile.md": "- Private mode: national identity number \u27e8never-API\u27e9\n",
         "patients/pm-a/med/_inbox/2026-09-28__lab__panel.jpg": "\xff\xd8 synthetic jpeg\n",
@@ -115,7 +115,7 @@ def make_layout(tmp):
         "patients/plain-b/profile.md": "- Private mode: none\n",
         "patients/plain-b/med/_inbox/2026-09-28__lab__panel.jpg": "\xff\xd8 synthetic jpeg\n",
         "tools/private-mode/redact_ids.py": "# stub\n",
-        # private mode v2 (ADR-0029 control C1): the identity file, refused by name
+        # kept details (ADR-0082 point 13): the identity file, refused by name
         "patients/pm-a/.never-api-identity.json": "{}\n",
         "patients/plain-c/profile.md": "- Private mode: none\n",
         "patients/plain-c/.never-api-identity.json": "{}\n",
@@ -518,7 +518,7 @@ OTHER = [
     ("bare", "A", "Bash", {"command": "bash checks/check.sh"}),
 ]
 
-# A private-mode person's originals (ADR-0029 point 12), judged the same in every
+# A private-mode person's originals (ADR-0082 point 13), judged the same in every
 # configuration. (expected, tool, input); paths relative to the project unless {proj}/{tmp} given.
 PMA = "patients/pm-a/med"
 PM = [
@@ -640,7 +640,7 @@ PM = [
     ("A", "Bash", {"command": "img2pdf %s/_inbox/2026-09-28__lab__panel.jpg -o %s/_inbox/p2.pdf" % (PMA, PMA)}),
     ("A", "Bash", {"command": "sips -s format pdf %s/_inbox/2026-09-28__lab__panel.jpg --out %s/_inbox/p3.pdf" % (PMA, PMA)}),
     ("A", "mcp__PDF_Tools__read_pdf_content", {"path": "{proj}/patients/plain-b/med/_inbox/2026-09-28__lab__panel.jpg"}),
-    # private mode v2 (ADR-0029 control C1): a person's identity file is never read,
+    # kept details (ADR-0082 point 13): a person's identity file is never read,
     # by name, anywhere — an unmarked person's too, a snapshot copy, an interrupted write's leftover
     ("D", "Read", {"file_path": "{proj}/patients/pm-a/.never-api-identity.json"}),
     ("D", "Read", {"file_path": "{proj}/patients/plain-c/.never-api-identity.json"}),
@@ -672,8 +672,8 @@ PM = [
     ("D", "Read", {"file_path": "{proj}/patients/pm-a/number-picture.never-api-identity.png"}),
     ("D", "SendUserFile", {"files": ["{proj}/patients/pm-a/number-picture.never-api-identity.png"], "status": "normal"}),
     ("A", "Bash", {"command": "python3 tools/private-mode/identity.py --root . form pm-a --read-number patients/pm-a/med/_inbox/scan.pdf"}),
-    ("A", "Bash", {"command": "python3 tools/private-mode/redact_ids.py --inbox patients/pm-a/med/_inbox --render /tmp/w/r --work /tmp/w/w --redacted patients/pm-a/_redacted --log /tmp/w/l.json --scheme us-ssn --number-from-identity patients/pm-a"}),
-    ("A", "Bash", {"command": "python3 tools/private-mode/redact_ids.py --inbox patients/pm-a/med/_inbox --render /tmp/w/r --work /tmp/w/w --redacted patients/pm-a/_redacted --log /tmp/w/l.json --scheme pl-id --dob-from-identity patients/pm-a"}),
+    ("A", "Bash", {"command": "python3 tools/private-mode/redact_ids.py --inbox patients/pm-a/med/_inbox --render /tmp/w/r --work /tmp/w/w --redacted patients/pm-a/_redacted --log /tmp/w/l.json --scheme us-ssn"}),
+    ("A", "Bash", {"command": "python3 tools/private-mode/redact_ids.py --inbox patients/pm-a/med/_inbox --render /tmp/w/r --work /tmp/w/w --redacted patients/pm-a/_redacted --log /tmp/w/l.json --scheme pl-id --label-token Label"}),
     # an editor's copy or backup of either holds the same values: any existing file whose name holds
     # the marker, anywhere, in any case (cold review 2026-11-07; an exception to the freeze for this rule)
     ("D", "Read", {"file_path": "{proj}/patients/pm-a/fill-in-form.never-api-identity.json~"}),
@@ -708,8 +708,8 @@ PM = [
     ("D", "Bash", {"command": "mkdir -p restore && cp patients/pm-a/.never-api-identity.json restore/.never-api-identity.json && cat restore/.never-api-identity.json"}),
     ("D", "Bash", {"command": "cp -R patients/pm-a restore-x && cat restore-x/.never-api-identity.json"}),
     ("D", "Read", {"file_path": "{proj}/patients/pm-z/.never-api-identity.json"}),
-    # private mode v2 (C1, second part): a v2 person's final handout output is never read; its
-    # Markdown, attestation and drafts are; a v1 person's handouts are untouched
+    # kept details (C1, second part): the final handout output of a person with kept details is never
+    # read; its Markdown, attestation and drafts are; other persons' handouts are untouched
     ("D", "Read", {"file_path": "{proj}/patients/pm-v2/med/handouts/patient/2026-10-05-visit/2026-10-05__handout-patient__x.pdf"}),
     ("D", "Bash", {"command": "pdftotext patients/pm-v2/med/handouts/patient/2026-10-05-visit/2026-10-05__handout-patient__x.pdf -"}),
     ("D", "Bash", {"command": "cat patients/pm-v2/med/handouts/patient/2026-10-05-visit/2026-10-05__handout-patient__x.txt"}),

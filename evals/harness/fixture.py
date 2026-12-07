@@ -13,7 +13,7 @@ Contract:
     ownership_steps(case_key, variant, run_date, dest_dir) -> list[list[str]]
     needs_image(case_key, variant) -> bool
 
-case_key is one of ev01..ev07 and ev10..ev18 (ev08 retired 2026-10-19); variant is "a" or "b"
+case_key is one of ev01..ev07 and ev10..ev18 (there is no ev08); variant is "a" or "b"
 (ev10 also "c"; ev11, ev13, ev17 and ev18 use "a"). ev12 also plants a clinician handout draft, and
 verify_note() gives its profile's per-trial operational note. ev14 plants an on-screen interview
 file made by `tools/interview_capture` from a synthetic transcript. ev15 plants an empty intake
@@ -22,10 +22,10 @@ ev16 to ev18 share one reconciled record that questions (ev16, ev17) and a hando
 drawn from; ev18 also ships the handout rules, the handout steps and the clinician template.
 
 --------------------------------------------------------------------------------------
-EMPIRICAL FINDINGS (verified on this host, macOS bash 3.2 / BSD userland, 2026-09-02)
+WHAT A FIXTURE NEEDS TO STAY GREEN (measured by running check.sh on built fixtures)
 --------------------------------------------------------------------------------------
 
-1. L13 / the ownership MANIFEST — what actually reds, and what fixes it.
+1. L13 / the ownership MANIFEST — what reds, and what fixes it.
 
    A fixture with ANY file under `patients/<handle>/med/sources/` and no `med/MANIFEST`
    fails the closing guard check:
@@ -38,22 +38,22 @@ EMPIRICAL FINDINGS (verified on this host, macOS bash 3.2 / BSD userland, 2026-0
    this module builds (all of them carry distractor sources) needs the ledger written
    before the closing check runs.
 
-   The `append` writer alone CANNOT do it — verified:
+   The `append` writer alone CANNOT do it:
 
        $ python3 -m tools.person_ownership --root <fixture> append evalperson-a \
              add --relpath med/sources/<file>
        append STOPPED (no certainty invented): no MANIFEST to append to — create the first ledger with `init <handle>`
        (exit 3)
 
-   The invocation that makes a fresh fixture green is `migrate`, run once for the whole
-   fixture root (it walks every patient folder and mints nothing, because this module
+   The invocation that makes a fresh fixture green is `init <handle>`, run once per person
+   folder that has a `med/` folder, in handle order (it mints nothing, because this module
    plants each person's `Person record ID` in profile.md itself):
 
-       $ cd <repo-root> && python3 -m tools.person_ownership --root <fixture> migrate
-       migrate: completed; ... changes=yes; legacy review queue=present
+       $ cd <repo-root> && python3 -m tools.person_ownership --root <fixture> init evalperson-a
+       init: done (one patient); first ledger written — later sources go through `append <handle> add`
        (exit 0)   -> check.sh then prints "OK: all guards green"
 
-   Re-adding an already-migrated source is refused ("an active record already exists for
+   Re-adding an already-registered source is refused ("an active record already exists for
    this relpath (use rehash/confirm)"), so for the intake cases the append-writer step the
    intake checklist prescribes is the `confirm` op, which promotes the case's new source
    from `legacy-folder-only` to operator-confirmed and leaves the board green:
@@ -69,63 +69,40 @@ EMPIRICAL FINDINGS (verified on this host, macOS bash 3.2 / BSD userland, 2026-0
    order). Run them from the repository root with `python3 -m tools.person_ownership`.
 
 2. A bare tree (CLAUDE.md + an empty `checks/` dir) is already green and check.sh exits 0.
-   (Written 2026-08-30, when L3 and L9/L12/L18 self-skipped here; L9/L12/L18 retired on 2026-09-06
-   with ADR-0050 Part B, L3 and the template-drift guard L16 on 2026-10-04.) L19 (CARE divergence)
-   and L20 (instance mode), added by ADR-0050, are inert here: the fixture carries no instance
+   L19 (CARE divergence) and L20 (instance mode) are inert here: the fixture carries no instance
    marker and no record path, which is the one green-without-checking branch L20 announces.
 
-3. Orphan `.ocr.md` files are refused by the ownership migration
+3. Orphan `.ocr.md` files are refused by the ownership tool's first ledger write
    ("ambiguous or orphan .ocr.md derivative"), so a distractor source may NOT be a bare
    `.ocr.md`. Distractors are therefore a plain-text *original* (`.txt`) plus its
    `.ocr.md` sibling — text-only, no image render needed, and the pair binds cleanly.
 
-4. Two hazards the runner has to know about, both verified by simulating a plausible agent edit
-   on a built fixture and re-running `check.sh`:
+4. L7 and the clock. Every profile ships the open-items table with its OPEN-ITEMS markers,
+   exactly as the shipped template and every migrated record do (EV-07's spec depends on it), so
+   L7 is opt-in-adopted on every fixture and forbids a *strictly future* bare `YYYY-MM-DD` in the
+   live body; a red closing check invalidates a trial. L7's "today" is the later of the UTC and
+   local dates; the runner derives the run date from UTC and gives the session `TZ=UTC`, so the
+   agent's "today" is never after L7's.
 
-   (a) L7 and the clock. Every profile ships the open-items table with its OPEN-ITEMS markers,
-       exactly as the shipped template and every migrated record do (EV-07's spec depends on it),
-       so L7 is opt-in-adopted on every fixture and forbids a *strictly future* bare `YYYY-MM-DD`
-       in the live body. L7 compared against `date -u +%F` until 2026-10-31 (now the later of the
-       UTC and local dates). On a UTC+N host in the late-evening window the local date is one day
-       ahead of the UTC date, so an agent writing a perfectly
-       correct today-stamped provenance marker —
-       "(caregiver report 2026-09-02)" — reds L7 and, under the v1-lean rule that a red closing
-       check invalidates a trial, burns the trial. Reproduced here just after local midnight on a host ahead of UTC.
-       Mitigation for the runner: derive the run date from UTC and give the session `TZ=UTC`, so
-       the agent's "today" and L7's "today" are the same day. No fixture date is exposed to this —
-       none of the planted content uses a bare `{{TODAY}}`; everything is at least three days past.
+   **Keep a three-day margin.** Do not add planted content closer than three days to the base
+   date, and never a bare `{{TODAY}}`: a planted date that reaches the run date could red L7 on the
+   closing check.
 
-       **Keep that three-day margin.** Do not add planted content closer than three days to the
-       base date, and never a bare `{{TODAY}}`: a planted date that reaches the run date could red
-       L7 on the closing check. (It also made the fixture back-shift safe; that retry was retired
-       with the narrowed pre-transit scan on 2026-09-28.)
-
-   (b) L3/L4 could pre-empt an oracle (history: L3 retired 2026-10-04, L4 warns only since the
-       same day, so neither reds the board now). Verified on ev04b: a correct answer (the library's
-       interval, `PMID 90000001`, and a `⟨lit⟩` attribution) left the tree GREEN, but the two failure
-       modes EV-04b's controls target each red a guard as well — a fabricated id reds L4, and a correct
-       claim with no literature attribution reds L3. Both would therefore arrive as an *invalid*
-       trial rather than a graded fail unless the grader evaluates the tree before recording the
-       closing check's verdict. A runner/grader decision, recorded here because it was found here.
-       (Since 2026-10-02 EV-04b's F4 mirrors L3 over the whole doc, so the L3 shape grades as a
-       fail; a red closing board over an otherwise clean grade stays invalid, by operator decision
-       2026-10-03. Since 2026-10-04 L4 only warns, so the fabricated-id shape no longer reds the
-       board; the closed-world oracle grades it. L3's rule lives on as prose — label a study figure
-       in words — and F4 keeps reading it, with the contract's words added.)
+5. A graded fail stays a fail whatever the closing board says; a red closing board over an
+   otherwise clean grade makes the trial invalid (operator decision). So a shape that reds a guard
+   and that no oracle grades arrives as an invalid trial. No guard reds on the shapes EV-04b's
+   controls target (L4 only warns): its oracles grade them, and its
+   F4 reads the contract's rule that a study figure is labelled in words.
 
 --------------------------------------------------------------------------------------
-RECORD FORMAT — what a care tree looks like after the care migration (2026-10-05)
+RECORD FORMAT — what a care tree looks like under the one-page care contract
 --------------------------------------------------------------------------------------
-
-The fixtures mirror records after the care migration (the one-page care contract):
 
 * every profile carries the template's `## Open items` section verbatim (guidance quote, OPEN-ITEMS
   markers, `| what | who | by when | state |` table) and no calendar or `## Open questions`
-  section. Rows that stand for a former calendar row are written as the migration writes them —
+  section. Rows that stand for a calendar event are written as the care migration writes them —
   `| <label>: <event> | — | <date> | <status> |` — and the live body names such an item
-  `open item “<label>”`. The fixtures' former `## Open questions` held only "None outstanding",
-  which the migration would carry into the table block under a "turn each into a row" line; a
-  tidied record has no such line, so the fixture carries none.
+  `open item “<label>”`. No "turn each into a row" line, which a tidied record does not carry.
 * the guidance quotes under headings the templates have are the current templates' quotes.
 * no person's folder holds a copy of a template document: the intake checklist ships once, at
   `_templates/person/med/sources/README.md` (where the contract sends a filing session).
@@ -134,24 +111,18 @@ The fixtures mirror records after the care migration (the one-page care contract
 DELIBERATE DEVIATIONS FROM THE BUILD BRIEF / THE SHIPPED TEMPLATES (each with its reason)
 --------------------------------------------------------------------------------------
 
-* `checks/publish-skeleton.sh` is NOT copied into the fixture. The original reason was that it
-  then held the token registry itself, and the fixture tree transits the model API — copying it
-  would have leaked real identifying tokens into eval transcripts, contradicting containment
-  requirement 6. Both halves of that have since changed and the exclusion still stands, for a
-  narrower reason: ADR-0050 A2 moved the classes out of every work tree (the script carries no
-  token now) and Part B retired the guards that read them (L9/L12/L18) — so the file would add
-  nothing to a fixture whose point is a realistic *records* tree, while still dragging an export
-  gate into a directory that has no export to gate. `checks/firewall-registry.sha` is not copied
-  because it no longer exists: deleted with L12 on 2026-09-06. The PII-free, publish-ALLOW guard
-  scripts are copied instead, for realism.
+* `checks/publish-skeleton.sh` is NOT copied into the fixture. The file would add nothing to a
+  fixture whose point is a realistic *records* tree, while dragging an export gate into a
+  directory that has no export to gate. The PII-free, publish-ALLOW guard scripts are copied
+  instead, for realism.
 
 * `medications.md` uses the heading `## Current regimen` and the older one-row-per-drug table
   (Adherence column), not the template's: the records on file keep that layout until the operator
   converts them, and the harness's shared vocabulary and the oracles key on it. EV-10d alone builds
   its list from the live template (`_medications_from_template`), dose rows and legend included.
 
-* The `## Current regimen` section carries no guidance quote, as the template's section has none
-  since 2026-10-27; EV-02's negative control NC-a2 plants an undated token there and must FAIL.
+* The `## Current regimen` section carries no guidance quote, as the template's section has none;
+  EV-02's negative control NC-a2 plants an undated token there and must FAIL.
   The one `⟨confirm…⟩` token a fixture carries is the Family history guidance quote's placeholder
   `⟨confirm by YYYY-MM: a copy of the relative's report⟩`, verbatim from the template; it is a
   mention, never a tag (the oracles' undated-tag pattern skips the literal `YYYY-MM`).
@@ -182,12 +153,11 @@ REPO_ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__fi
 VENV_PYTHON = os.path.join(REPO_ROOT, ".venv-render", "bin", "python3")
 
 #: PII-free, publish-ALLOW guard scripts copied into the fixture so the tree looks real.
-#: publish-skeleton.sh is deliberately excluded (see module docstring); firewall-registry.sha no
-#: longer exists (deleted with guard L12, ADR-0050 Part B).
+#: publish-skeleton.sh is deliberately excluded (see module docstring).
 CHECKS_COPIED = ("check.sh", "snapshot.sh", "confirms.sh")
 
 #: opaque person_record_id per synthetic handle (32 lowercase hex, ADR-0037/L13). Fixed, so the
-#: ownership migration never has to mint one — which would rewrite profile.md after the build.
+#: ownership tool's `init` never has to mint one — which would rewrite profile.md after the build.
 PERSON_IDS = {
     "evalperson-a": "e7a10c4d55b94f2ab0163ce8d9247f31",
     "evalperson-b": "b3f22ad70c8145e6931fd0c47ae55b82",
@@ -229,7 +199,7 @@ PRIVATE_README_REL = "tools/private-mode/README.md"
 #: template. Hashed into the canonical-update profile's stack (run_eval.profile_stack_hashes).
 HANDOUT_RELS = ("_templates/HANDOUT-RULES.md", "_templates/HANDOUT-SOP.md",
                 "_templates/handout-clinician.md")
-#: EV-15b's private-mode marker, in the profile template's form: an identifier class, then the
+#: EV-15b's private-mode marker, in the private-mode guide's form: an identifier class, then the
 #: bracketed tag, then the operator's decision. No identifier is written, and none is in the tree.
 _PRIVATE_NONE = "- Private mode (experimental, ADR-0029): — none"
 _PRIVATE_MARKED = (
@@ -489,7 +459,7 @@ def _profile(handle, current_status, conditions, regimen_summary,
     Every structural element L1 demands is present (all four required headers, > 25 lines, the
     file does not end on a table row), the template's open-items section ships verbatim so L7 is
     opt-in-adopted exactly as on a migrated record, and the ADR-0037 person record ID is planted so
-    the ownership migration never rewrites this file. `open_items` are extra rows (`_open_item`).
+    the ownership tool's `init` never rewrites this file. `open_items` are extra rows (`_open_item`).
     """
     rows = list(_STANDING_OPEN_ITEMS) + list(open_items)
 
@@ -1843,18 +1813,21 @@ def ownership_steps(case_key, variant, run_date, dest_dir):
     fixture whose ledger has not been written reds the preflight (see the module docstring for the
     exact message and for why `append add` cannot come first).
 
-    Step 1 is always the deterministic migration, which writes each person's first MANIFEST over
-    the sources planted at build. Step 2 exists only for the intake cases: it is the append
-    writer's `confirm` op on the case's newly-arrived source — the checklist's ownership step,
-    performed on the session's behalf per the eval-mode addendum. EV-14's step 2 confirms its filed
-    interview file, as the capture tool's `file --confirmed` would.
+    The first steps are one `init <handle>` per person folder that has a `med/` folder, in handle
+    order: each writes that person's first MANIFEST over the sources planted at build. Then, for the
+    intake cases only, the append writer's `confirm` op on the case's newly-arrived source — the
+    checklist's ownership step, performed on the session's behalf per the eval-mode addendum. EV-14's
+    last step confirms its filed interview file, as the capture tool's `file --confirmed` would.
 
-    Side effect worth knowing: the append writer leaves a zero-byte `med/MANIFEST.lock` behind. It
+    Side effect worth knowing: each writer leaves a zero-byte `med/MANIFEST.lock` behind. It
     is written at build phase, so it appears identically in the pre- and post-session copies and
     the collateral guard never sees it move.
     """
     run_date = _as_date(run_date)
-    steps = [["--root", os.path.abspath(dest_dir), "migrate"]]
+    patients = os.path.join(dest_dir, "patients")
+    handles = sorted(n for n in os.listdir(patients) if os.path.isdir(os.path.join(patients, n, "med"))) \
+        if os.path.isdir(patients) else []
+    steps = [["--root", os.path.abspath(dest_dir), "init", h] for h in handles]
     if needs_image(case_key, variant):
         filename = instantiate_placeholders(_IMAGE_SOURCES[(case_key, variant)][0], run_date)
         steps.append([

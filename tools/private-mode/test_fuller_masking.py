@@ -64,7 +64,7 @@ class ReplyParsing(unittest.TestCase):
         for c in F.CATEGORIES:
             self.assertEqual(F.exact_category(c), c)
         for c in ("Phone", "phone number", "not a phone number", LABEL.lower() + " number", "", None, 5):
-            self.assertEqual(F.exact_category(c, LABEL), "other_personal", c)
+            self.assertEqual(F.exact_category(c), "other_personal", c)
         self.assertFalse(hasattr(F, "CAT_MAP") or hasattr(F, "coerce_category"), "no guessing table ships")
         got = F.parse_model_json(reply([dict(category="phone number", text="600 100 200", line=1)]))
         self.assertEqual(got["items"][0]["category"], "other_personal")
@@ -105,18 +105,6 @@ class ReplyParsing(unittest.TestCase):
         for b in bad:
             with self.subTest(bad=b[:50]):
                 self.assertTrue(F.reply_problems(b))
-
-    def test_an_off_list_category_can_mask_fewer_copies_but_holds(self):
-        """Codex re-read, P3 (a known difference): OCR read 1234 and I234; the model lists 1234 as "case number". The
-        lenient path places it as digits and masks both; the shipped path places other_personal by text and masks
-        one, and the page holds."""
-        words = page_words(["1234"], ["I234"])
-        numbered, _ = F.ocr_lines(words)
-        raw = reply([dict(category="case number", text="1234", line=1)])
-        lenient = F.place(F.parse_model_json(raw, categorize=lambda c, l: "case_number"), words, 1000, 1400, numbered, None)
-        exact = F.place(F.parse_model_json(raw), words, 1000, 1400, numbered, None)
-        self.assertEqual((len(lenient[0]), len(exact[0])), (2, 1))
-        self.assertTrue(F.reply_problems(raw))
 
     def test_codex_verify_reproductions_hold_and_never_raise(self):
         """Codex verification of f69171aa: text 0, a NaN unreadable box and line "--1" held; 1.0 and "+1" accepted."""
@@ -208,17 +196,15 @@ class Placement(unittest.TestCase):
         self.assertEqual(F.place_text("I10", lines), [])
         self.assertEqual(F.place_text("I10 E11.9", lines), [])
 
-    def test_a_contradicted_owner_holds_unless_the_verdict_is_off(self):
+    def test_a_contradicted_owner_holds(self):
         self.assertEqual(self.place([], page_words(["x"]), owner="mismatch")[1], ["owner_mismatch"])
-        self.assertEqual(self.place([], page_words(["x"]), owner="mismatch", owner_hold=False)[1], [])
 
     def test_line0_occurrence_policy_keeps_only_unread_copies(self):
         words = page_words(["Anna", "Testowa"])
         twice = [dict(category="person_name", text="Anna Testowa", line=1)] * 2
-        self.assertEqual(self.place(twice, words, occ="all")[1], ["occurrence_unplaced"])
-        self.assertEqual(self.place(twice, words, occ="line0")[1], [], "the same occurrence listed twice")
+        self.assertEqual(self.place(twice, words)[1], [], "the same occurrence listed twice")
         unread = [twice[0], dict(category="person_name", text="Anna Testowa", line=0, box=[0, 0, 100, 50])]
-        self.assertEqual(self.place(unread, words, occ="line0")[1], ["occurrence_unplaced"])
+        self.assertEqual(self.place(unread, words)[1], ["occurrence_unplaced"])
 
 
 class RulesLayer(unittest.TestCase):
@@ -348,17 +334,17 @@ class LocalOnly(unittest.TestCase):
 
 class ShippedPath(unittest.TestCase):
     """ADR-0081, cold review of be043c6f (P2-2): page() runs each papers' path exactly as the benchmark measured it:
-    Polish re-reads and the Polish date-of-birth prefix for both, the US switches and prompt usc3 for US pages only,
-    and the switches put back afterwards."""
+    the Polish date-of-birth prefix for both, the US switch and prompt usc3 for US pages only, and the switch put back
+    afterwards."""
     def _page(self, us):
         seen = {}
 
-        def rules_page(png, words, W, H, known, label, prefix, lang="pol", **k):
-            seen["rules"] = (prefix, lang, F.US_RULES, F.SPLIT_NUMBERS)
+        def rules_page(png, words, W, H, known, label, prefix, **k):
+            seen["rules"] = (prefix, F.US_RULES)
             return [], [], "unsure", {}
 
         def model_page(png, words, known, client, **k):
-            seen["model"] = (k.get("prompt"), k.get("lang"))
+            seen["model"] = k.get("prompt")
             seen["tag"] = k.get("model")
             return dict(boxes=[], holds=[], counts={}, owner="unsure")
         with mock.patch.object(F, "rules_page", side_effect=rules_page), \
@@ -369,15 +355,15 @@ class ShippedPath(unittest.TestCase):
 
     def test_us_pages_run_the_measured_us_path(self):
         seen = self._page(True)
-        self.assertEqual(seen["rules"], (R._pl_id_prefix(KNOWN["dob"]), "pol", True, True))
-        self.assertEqual(seen["model"], (F.PROMPT_US, "pol"))
+        self.assertEqual(seen["rules"], (R._pl_id_prefix(KNOWN["dob"]), True))
+        self.assertEqual(seen["model"], F.PROMPT_US)
         self.assertEqual(seen["tag"], "qwen3.5:9b-q4_K_M", "the model preflight chose")
-        self.assertEqual((F.US_RULES, F.SPLIT_NUMBERS), (False, False), "the switches are put back")
+        self.assertFalse(F.US_RULES, "the switch is put back")
 
     def test_polish_pages_run_the_measured_polish_path(self):
         seen = self._page(False)
-        self.assertEqual(seen["rules"], (R._pl_id_prefix(KNOWN["dob"]), "pol", False, False))
-        self.assertEqual(seen["model"], (F.PROMPT_PL, "pol"))
+        self.assertEqual(seen["rules"], (R._pl_id_prefix(KNOWN["dob"]), False))
+        self.assertEqual(seen["model"], F.PROMPT_PL)
 
 
 class Preflight(unittest.TestCase):
@@ -528,7 +514,7 @@ class ModelPage(unittest.TestCase):
             raise ConnectionRefusedError
         self.assertEqual(self.run_page(fetch)["holds"], ["model_failed"])
 
-    def test_a_malformed_reply_holds_as_shipped_but_not_as_measured(self):
+    def test_a_malformed_reply_holds(self):
         dup = '{"items": [{"category": "phone", "text": "600", "line": 1}], "codes": [], "unreadable": [], "owner": "match", "items": []}'
         blank = reply([dict(category="person_name", text=" ", line=1)])
         for raw in ("{}", '{"items":[', dup, blank):
@@ -536,9 +522,6 @@ class ModelPage(unittest.TestCase):
                 holds = self.run_page(lambda t, i, timing: raw)["holds"]
                 self.assertIn("reply_malformed", holds)
                 self.assertEqual({F.FLAG_OF[h] for h in holds}, {"MODEL_REPLY_UNREADABLE"})
-                out = F.model_page(self.png, page_words(["x"]), KNOWN, None, fetch=lambda t, i, timing: raw,
-                                   tmpdir=self.tmp.name, reply_check="lenient")
-                self.assertEqual(out["holds"], [], "the measured harness reads it leniently")
 
     def test_a_line_beyond_those_given_holds_as_not_placed(self):
         raw = reply([dict(category="phone", text="999 888 777", line=23)])
@@ -562,9 +545,6 @@ class ModelPage(unittest.TestCase):
         out = F.model_page(self.png, many, KNOWN, None, fetch=lambda t, i, timing: reply(), tmpdir=self.tmp.name)
         self.assertEqual(out["holds"], ["ocr_lines_left_out"])
         self.assertEqual(F.FLAG_OF["ocr_lines_left_out"], "DETAIL_UNPLACED")
-        lenient = F.model_page(self.png, many, KNOWN, None, fetch=lambda t, i, timing: reply(), tmpdir=self.tmp.name,
-                               reply_check="lenient")
-        self.assertEqual(lenient["holds"], [], "the measured path keeps its behaviour")
 
     def test_a_reply_cut_off_at_the_cap_holds(self):
         def fetch(t, i, timing):
@@ -659,32 +639,29 @@ def pl_number(head10):
 
 
 class ShippedPathFixes(unittest.TestCase):
-    """Cold review of a78a2926 (operator, 2026-11-15): B1, B3, A1, A3 and A4 apply to the shipped path only; the
-    harness's lenient path keeps the measured behaviour, so these tests show both."""
+    """Cold review of a78a2926 (operator, 2026-11-15): B1, B3, A1, A3 and A4 on the shipped path."""
     W, H = 1000, 1400
 
-    def mismatch(self, rows, nid, shipped):
+    def mismatch(self, rows, nid):
         known = dict(KNOWN, nid=nid, dob="1950-03-04")
         return "owner_mismatch" in F.rules(page_words(*rows), self.W, self.H, known, LABEL,
-                                           R._pl_id_prefix(known["dob"]), shipped)[1]
+                                           R._pl_id_prefix(known["dob"]))[1]
 
     def test_b1_own_number_beside_a_date_or_phone_stays_clean_another_is_caught(self):
         import random
         rng = random.Random(7)
-        lenient_false, shipped_false, missed = 0, 0, 0
+        shipped_false, missed = 0, 0
         for _ in range(200):
             own = pl_number("500304" + "%04d" % rng.randrange(10000))
             other = pl_number("%02d%02d%02d" % (rng.randrange(40, 99), rng.randrange(1, 13), rng.randrange(1, 29))
                               + "%04d" % rng.randrange(10000))
             for extra in (["04.03.1950"], ["tel.", "%03d" % rng.randrange(500, 900), "%03d" % rng.randrange(1000),
                                            "%03d" % rng.randrange(1000)]):
-                lenient_false += self.mismatch([[LABEL, own] + extra], own, False)
-                shipped_false += self.mismatch([[LABEL, own] + extra], own, True)
-            missed += not self.mismatch([[LABEL, other]], own, True)
-            missed += not self.mismatch([[LABEL, other[:5], other[5:]]], own, True)
+                shipped_false += self.mismatch([[LABEL, own] + extra], own)
+            missed += not self.mismatch([[LABEL, other]], own)
+            missed += not self.mismatch([[LABEL, other[:5], other[5:]]], own)
         self.assertEqual(shipped_false, 0, "the person's own number beside a date or a phone raises no question")
         self.assertEqual(missed, 0, "another person's number, whole or split over two words, is still caught")
-        self.assertGreater(lenient_false, 0, "the measured (lenient) path keeps its behaviour")
 
     def test_b1_with_the_tools_own_input_no_whole_number(self):
         """The tool never has the whole number (nid empty, prefix comparison): the cold review measured 170/500
@@ -698,12 +675,12 @@ class ShippedPathFixes(unittest.TestCase):
                               + "%04d" % rng.randrange(10000))
             for extra in (["04.03.1950"], ["tel.", "%03d" % rng.randrange(500, 900), "%03d" % rng.randrange(1000),
                                            "%03d" % rng.randrange(1000)]):
-                false += self.mismatch([[LABEL, own] + extra], "", True)
-            missed += not self.mismatch([[LABEL, other]], "", True)
+                false += self.mismatch([[LABEL, own] + extra], "")
+            missed += not self.mismatch([[LABEL, other]], "")
         self.assertEqual((false, missed), (0, 0))
 
-    def covered(self, words, known, shipped):
-        boxes = F.rules(words, self.W, self.H, known, LABEL, R._pl_id_prefix(known["dob"]), shipped)[0]
+    def covered(self, words, known):
+        boxes = F.rules(words, self.W, self.H, known, LABEL, R._pl_id_prefix(known["dob"]))[0]
         inside = lambda w, b: b[0] <= w["left"] and b[1] <= w["top"] and b[0] + b[2] >= w["left"] + w["width"] \
             and b[1] + b[3] >= w["top"] + w["height"]
         return [w["text"] for w in words if any(inside(w, b) for b in boxes)]
@@ -712,39 +689,34 @@ class ShippedPathFixes(unittest.TestCase):
         # cold review of #394 (finding 4): "Anna Maria" and "Nowak-Testowa" reached the rules as one squashed word
         known = dict(KNOWN, first="Anna Maria", last="Nowak-Testowa", relatives=[])
         words = page_words(["Pacjentka", "Anna", "Maria", "Testowa"], ["Wypis:", "NOWAK", "-", "TESTOWA"])
-        got = self.covered(words, known, True)
+        got = self.covered(words, known)
         for w in ("Anna", "Maria", "Testowa", "NOWAK", "TESTOWA"):
             self.assertIn(w, got)
-        self.assertNotIn("Testowa", self.covered(words, known, False), "measured path unchanged")
 
     def test_kept_id_and_case_numbers_are_matched_by_value(self):
         # cold review of #394 (finding 5): kept numbers were never compared with the page
         known = dict(KNOWN, numbers_extra=["ABC123456", "KS 48213 907"])
         words = page_words(["Dokument", "ABC123456"], ["Sprawa", "KS", "48213", "907"], ["Hemoglobina", "13.2"])
-        got = self.covered(words, known, True)
+        got = self.covered(words, known)
         for w in ("ABC123456", "KS", "48213", "907"):
             self.assertIn(w, got)
         self.assertNotIn("13.2", got)
 
     def test_b3_digit_rich_counts_real_digits(self):
         faint = [dict(word("GASTROSKOPIA", 100, 100, 1), conf=20)]
-        low = lambda shipped: F.rules(faint, self.W, self.H, KNOWN, LABEL, R._pl_id_prefix(KNOWN["dob"]), shipped)[3]
-        self.assertTrue(low(False), "measured: letters folded to digits count")
-        self.assertFalse(low(True))
+        self.assertFalse(F.rules(faint, self.W, self.H, KNOWN, LABEL, R._pl_id_prefix(KNOWN["dob"]))[3])
         digits = [dict(word("4815162342", 100, 100, 1), conf=20)]
-        self.assertTrue(F.rules(digits, self.W, self.H, KNOWN, LABEL, R._pl_id_prefix(KNOWN["dob"]), True)[3])
+        self.assertTrue(F.rules(digits, self.W, self.H, KNOWN, LABEL, R._pl_id_prefix(KNOWN["dob"]))[3])
 
     def test_a1_a_garbled_second_copy_on_the_named_line_holds(self):
         words = page_words(["Nr", "ksiegi", "12345/2026"], ["Diagnoza", "I10"], ["l2E45/2O26"])
         numbered, _ = F.ocr_lines(words)
         parsed = F.parse_model_json(reply([dict(category="case_number", text="12345/2026", line=1),
                                            dict(category="case_number", text="12345/2026", line=3)]))
-        holds = lambda shipped: F.place(parsed, words, self.W, self.H, numbered, None, occ="line0", shipped=shipped)[1]
-        self.assertEqual(holds(False), [], "measured: the second listing is taken as the same copy")
-        self.assertEqual(holds(True), ["occurrence_unplaced"])
+        self.assertEqual(F.place(parsed, words, self.W, self.H, numbered, None)[1], ["occurrence_unplaced"])
         clean = page_words(["Nr", "ksiegi", "12345/2026"], ["Diagnoza", "I10"], ["Kontrola"])
         twice = F.parse_model_json(reply([dict(category="case_number", text="12345/2026", line=1)] * 2))
-        self.assertEqual(F.place(twice, clean, self.W, self.H, F.ocr_lines(clean)[0], None, occ="line0", shipped=True)[1],
+        self.assertEqual(F.place(twice, clean, self.W, self.H, F.ocr_lines(clean)[0], None)[1],
                          [], "the same copy listed twice still releases")
 
     def test_a3_an_excused_sticker_copy_is_masked(self):
@@ -778,8 +750,7 @@ class WorkFolder(unittest.TestCase):
 
 class FrozenVariant(unittest.TestCase):
     def test_the_frozen_settings(self):
-        self.assertEqual((F.MODEL, F.MODEL_DIGEST, F.OCC, F.OWN_BOX, F.MAX_SIDE),
-                         ("qwen3.5:9b", F.MODELS[0][1], "line0", "paint", 1600))
+        self.assertEqual((F.MODEL, F.MODEL_DIGEST, F.MAX_SIDE), ("qwen3.5:9b", F.MODELS[0][1], 1600))
         self.assertEqual(F.OPTIONS, {"temperature": 0, "seed": 42, "num_ctx": 16384, "num_predict": 1500})
 
     def test_the_prompt_fills_every_slot(self):

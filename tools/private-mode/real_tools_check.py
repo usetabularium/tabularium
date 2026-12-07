@@ -497,13 +497,14 @@ def _fuller_boxes():
 
 
 def _fuller_person(root, private):
-    """An invented person in root/patients/person: profile with the marker (or without it), an identity file
-    written through identity.py for a private-mode person only (the pipeline refuses one without the marker),
-    one page in the tray. Its folder."""
+    """An invented person: in a care folder, root/patients/person, with the marker and an identity file written
+    through identity.py, which gives masking the date of birth; or, for the control without private mode, a tray
+    outside any care folder, run as a development tree's is (with --dob, no identity file: the pipeline refuses
+    one without the marker). One page in the tray. Its folder."""
     sys.path.insert(0, HERE)
     import identity
     import datetime
-    pdir = os.path.join(root, 'patients', 'person')
+    pdir = os.path.join(root, 'patients' if private else 'no-care-folder', 'person')
     os.makedirs(os.path.join(pdir, 'med', '_inbox'))
     with open(os.path.join(pdir, 'profile.md'), 'w', encoding='utf-8') as f:
         f.write('## Identity\n- Private mode %s\n' % ('%s ⟨id-scheme pl-id⟩' % identity.MARK if private else 'none'))
@@ -530,8 +531,8 @@ def _fuller_run(root, private, brk='none'):
     # the user site, which -I hides, so masking would refuse for a missing Pillow that care has.
     cmd = [sys.executable, os.path.abspath(__file__), '--run-broken', brk, '--', '--inbox', os.path.join(pdir, 'med', '_inbox'), '--render',
            os.path.join(root, 'render'), '--work', os.path.join(root, 'work'), '--redacted',
-           os.path.join(root, 'redacted'), '--log', log, '--scheme', SCHEME, '--dob', DOB, '--dpi', str(DPI)]
-    r = _run(cmd + ['--label-token', 'Identity number'])
+           os.path.join(root, 'redacted'), '--log', log, '--scheme', SCHEME, '--dpi', str(DPI)]
+    r = _run(cmd + ['--label-token', 'Identity number'] + ([] if private else ['--dob', DOB]))
     if not os.path.isfile(log):
         raise Setup('the pipeline wrote no run log (exit %d)' % r.returncode)
     doc = json.load(open(log))['documents'][0]

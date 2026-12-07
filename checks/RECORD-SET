@@ -39,7 +39,7 @@ record  docs/strategy/                   # private packaging/licensing/distribut
 # Tooling-SHAPED records: listed as `record` so L19 tolerates them, but EXCLUDED from L20's
 # has_records observable — a tree holding only these is not a records tree (ADR-0050).
 #   NB (2026-09-06, ADR-0050): `checks/publish-skeleton.sh` left this list. It carries no token since
-#   the A2 move and is tracked product now — the flip-time export gate, not a record.
+#   the A2 move and is tracked product now — the release export gate, not a record.
 record  checks/OFFSITE-DEST              # names the operator's cloud ACCOUNT (ADR-0045)
 
 # ── per-instance tooling (untracked; installed, not committed) ────────────────────────────────────

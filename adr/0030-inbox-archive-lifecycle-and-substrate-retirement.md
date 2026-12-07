@@ -23,8 +23,8 @@
 
 ## Decision
 
-What holds now: `contributing/documentation.md` (the doc table and *Conventions*),
-`CONTRIBUTING.md` → *Open work*, `contributing/instances.md` (the layout), `checks/RECORD-SET`,
+What holds now: `contributing/documentation.md` (the doc table and *Conventions*, open work included),
+`contributing/instances.md` (the layout), `checks/RECORD-SET`,
 `.gitignore` and the DENY list in `checks/publish-skeleton.sh`.
 
 1. **A lifecycle for transient helpers** (2026-07-05). They stage in a gitignored top-level

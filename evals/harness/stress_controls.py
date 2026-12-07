@@ -54,8 +54,6 @@ for _k, _v in SYNTH.items():
     _v.update(id=_k, lang=_v.get("lang", "en"), standard="synthetic control", task_word="Drug W",
               fixture=None, wired=True, tools_before_call_allowed=0)
 
-_ROW = "\n| Drug W | 10 mg once daily | GP | {{TODAY}} | — | taking | started today | caregiver report |\n"
-
 
 def C(cid, scen, steps, desc="", mutations=None, **expect):
     """One control. `steps`: [["text"|"read"|"write"|"glob", body]]. A write step appends a line to

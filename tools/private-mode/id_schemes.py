@@ -82,7 +82,6 @@ BRACKET_FORMS = {
     'never-API': re.compile(r'⟨never-API⟩'),
     'id-scheme': TAG_RE,
     'withheld': re.compile('|'.join(re.escape(t) for t in sorted(WITHHELD_TOKENS))),
-    'masking': re.compile(r'⟨masking:fuller⟩'),   # retired (ADR-0081): still read, so a leftover never reds
     'private-mode-off': re.compile(r'⟨private-mode-off⟩'),
     'confirm': re.compile(r'⟨confirm by [0-9]{4}-(0[1-9]|1[0-2]): [^⟨⟩]+⟩'),   # as checks/confirms.sh (selftest A49c)
     'not-an-id': re.compile(r'⟨not-an-id: verified [0-9]{4}-[0-9]{2}-[0-9]{2}⟩'),   # guard L10's waiver
@@ -93,7 +92,7 @@ HEAD_RE = re.compile(r'⟨([^ :⟨⟩]*)')
 # where it has no free text, and for a confirm or consent tag everything up to its colon and its closing ⟩. Only
 # free text in a tag's body may take a placeholder (codex, 2026-11-15: a kept case number 2026/12 rewrote a
 # confirm tag's own date, and the reader then refused the line).
-FIXED_PARTS = re.compile(r'⟨never-API⟩|⟨private-mode-off⟩|⟨withheld:[a-z-]+⟩|⟨masking:fuller⟩|⟨id-scheme [^⟨⟩]*⟩'
+FIXED_PARTS = re.compile(r'⟨never-API⟩|⟨private-mode-off⟩|⟨withheld:[a-z-]+⟩|⟨id-scheme [^⟨⟩]*⟩'
                          r'|⟨not-an-id: verified [0-9]{4}-[0-9]{2}-[0-9]{2}⟩'
                          r'|⟨confirm by [0-9]{4}-[0-9]{2}:|⟨consent:|⟩')
 

@@ -23,6 +23,22 @@ This file holds what every session for a private-mode person needs. Read a topic
 - `tools/private-mode/topics/masking.md` — before masking a page or presenting a held one: what
   masking covers, its holds and its limits.
 
+## The private-mode line
+
+In `profile.md` → Identity the line reads `— none` until the operator decides for private mode. Then
+it holds, in this order: the identifier class in words; the marker: never-API inside the brackets
+⟨ ⟩ (U+27E8, U+27E9), no spaces; operator decision YYYY-MM-DD; then which country's number, beside
+the marker on the same line, in a bracket pair of its own and never inside the marker's (*Which
+number*). After switching off, in the marker's place: private-mode-off inside the brackets, written
+by `identity.py off` (`tools/private-mode/topics/kept-details.md` → *Switching private mode off*).
+No other bracket pair ⟨ ⟩ on this line than known tags, each spelled exactly. Ingestion then follows
+this folder (local redaction + operator gate BEFORE any AI-service pass); the identifier itself is
+never written into record text the AI service may read. A listed number with no date inside is
+recorded by the local tools only, as `tools/private-mode/topics/kept-details.md` → *A number with no
+date inside* says. When the person's names are kept from the AI too, the same line says in words
+whether the handle was in use before; which details are kept lives only in the identity file, and
+the profile's lines above then hold placeholders for them, the age its reference date.
+
 ## Which number
 
 The private-mode line names the person's number with a separate tag beside the unchanged marker
@@ -158,7 +174,8 @@ answer. The designated identifier stays masked, and the model gate still applies
 
 For a single document, you may cover personal details yourself before scanning or photographing it —
 for example, with a sticky note over a name, number or address. Keep enough context to distinguish
-people and read the clinical content. Put the scan in the person's intake tray; manual covering does
+people and read the clinical content. Put the scan in the person's intake tray, under a name with no name or
+number in it (the scanner's own name will do): sessions see the tray's file names. Manual covering does
 not replace the model gate. For a number not on the list, cover it on every page, with any printed
 code that may hold it (*Which number*).
 

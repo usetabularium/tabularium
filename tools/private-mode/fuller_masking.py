@@ -69,8 +69,6 @@ MODELS = (("qwen3.5:9b", "6488c96fa5faab64bb65cbd30d4289e20e6130ef535a93ef9a49f4
 MODEL, MODEL_DIGEST = MODELS[0]  # the benchmark's model; private mode runs the one preflight chose
 OPTIONS = {"temperature": 0, "seed": 42, "num_ctx": 16384, "num_predict": 1500}
 MAX_SIDE = 1600                 # px of the whole page's longer side; the ink crop keeps that scale
-OCC = "line0"
-OWN_BOX = "paint"
 PILLOW_VERSION = "12.3.0"       # the Pillow the measured rounds ran with; another one is re-measured before it ships
 PILLOW_PYTHON = (3, 10)         # the oldest Python that Pillow 12.3.0 installs on
 
@@ -149,9 +147,8 @@ LABEL_DOB = ("dataurodzenia", "ur", "urodzona", "urodzony")
 PHONE_RE = re.compile(r"(?:\+48[\s-]?)?(?<!\d)[5-8]\d{2}[\s-]?\d{3}[\s-]?\d{3}(?!\d)")
 # US pages (2026-11-12, round 6 diagnosis; shipped by ADR-0081): the US record-number label and the US phone
 # shape (3-3-4 digits), so the rules arm covers US case refs and contact phones, not the model alone. The
-# benchmark sets both switches for a run (a1 --us-rules); the shipped step sets them for a US page only (page).
+# benchmark sets the switch for a run (a1 --us-rules); the shipped step sets it for a US page only (page).
 US_RULES = False
-SPLIT_NUMBERS = False   # round 7 practice (a1 --split-numbers, implied by --us-rules): a case number read as two words
 US_LABEL_CASE = ("mrn", "medicalrecordno", "medicalrecordnumber")
 US_PHONE_RE = re.compile(r"(?<!\d)\(?\d{3}\)?[\s.-]?\d{3}[\s.-]\d{4}(?!\d)")
 
@@ -267,7 +264,7 @@ def owner_evidence(words, H, known):
                 out.append("other_email")
     return out
 
-def rules(words, W, H, known, label, prefix, shipped=False):
+def rules(words, W, H, known, label, prefix):
     """A1: (boxes as x,y,w,h, holds, owner verdict, low-confidence digit-rich words as x,y,w,h)."""
     boxes, holds, low = [], [], []
     # today's ID rules; with --us-rules the Polish checksum window is off: on US pages today's tool covers
@@ -278,10 +275,10 @@ def rules(words, W, H, known, label, prefix, shipped=False):
     names = [(known["first"], known["last"])] + [(r["first"], r["last"]) for r in known["relatives"]]
     surnames = {norm(l) for _, l in names if len(norm(l)) >= 3}
     firsts = {norm(f) for f, _ in names if len(norm(f)) >= 3}
-    if shipped:   # cold review of #394 (finding 4): each part of a name with several parts, as well as the whole
-        part = lambda v: {norm(x) for x in re.split(r"[\s-]+", v) if len(norm(x)) >= 3}
-        surnames |= {x for _, l in names for x in part(l)}
-        firsts |= {x for f, _ in names for x in part(f)}
+    # cold review of #394 (finding 4): each part of a name with several parts, as well as the whole
+    part = lambda v: {norm(x) for x in re.split(r"[\s-]+", v) if len(norm(x)) >= 3}
+    surnames |= {x for _, l in names for x in part(l)}
+    firsts |= {x for f, _ in names for x in part(f)}
     numbers = [re.sub(r"\D", "", known["nid"]), re.sub(r"\D", "", known["phone"])[-9:]] + \
               [re.sub(r"\D", "", r["phone"])[-9:] for r in known["relatives"]] + \
               [re.sub(r"\D", "", p)[-9:] for p in known.get("phones_extra", ())]
@@ -352,7 +349,7 @@ def rules(words, W, H, known, label, prefix, shipped=False):
                 # shipped (operator, 2026-11-15, cold review B1): a window that starts or ends inside a word is
                 # never a number on its own; across words the person's own number beside a date or a phone
                 # passed the checksum by chance. A number split over two words still starts and ends on words.
-                if shipped and not ((i == 0 or owner[i - 1] != owner[i]) and (i + 11 == len(s) or owner[i + 11] != owner[i + 10])):
+                if not ((i == 0 or owner[i - 1] != owner[i]) and (i + 11 == len(s) or owner[i + 11] != owner[i + 10])):
                     continue
                 win = s[i:i + 11]
                 # the tool never has the person's whole number (only its date-of-birth prefix): there,
@@ -377,7 +374,7 @@ def rules(words, W, H, known, label, prefix, shipped=False):
                 tok = next((w for w in rest[:2] if any(c.isdigit() for c in w["text"])), None)
                 if tok:
                     boxes.append(wbox([tok]))
-                    if US_RULES or SPLIT_NUMBERS:   # a number printed or read in two groups ("4821 3907", "12345/ 2026")
+                    if US_RULES:   # a number printed or read in two groups ("4821 3907", "12345/ 2026")
                         k2 = rest.index(tok) + 1
                         if k2 < len(rest) and re.fullmatch(r"[\d/.-]*\d{2,}[\d/.-]*", rest[k2]["text"].strip("[](){}|,;:'\"")):
                             boxes.append(wbox([rest[k2]]))
@@ -385,16 +382,16 @@ def rules(words, W, H, known, label, prefix, shipped=False):
                 tok = next((w for w in rest[:2] if DATE_TXT.search(w["text"])), None)
                 if tok:
                     boxes.append(wbox([tok]))     # round 2: masks only; a different date no longer flags
-        if shipped:   # cold review of #394 (finding 5): kept ID-document and case numbers, matched by their value
-            for v in known.get("numbers_extra", ()):
-                boxes += place_text(v, [line])
+        # cold review of #394 (finding 5): kept ID-document and case numbers, matched by their value
+        for v in known.get("numbers_extra", ()):
+            boxes += place_text(v, [line])
         # the P1 gap: a digit-rich word read below the confidence floor holds the page, unless
         # the page's masks already cover it (round 3; decided in run_a1, once the codes are known)
         # shipped (cold review B3): digit-rich counts real digits, as today's tool does; letters folded to digits
         # made a faint word such as a procedure's name "digit-rich"
         low += [wbox([w]) for w in line
                 if w["conf"] < R.CONF_MIN and len(R.fuzzy_digits(w["text"])) >= LOW_CONF_DIGITS
-                and (not shipped or 2 * len(R.digits_only(w["text"])) >= len(R.fuzzy_digits(w["text"])))]
+                and 2 * len(R.digits_only(w["text"])) >= len(R.fuzzy_digits(w["text"]))]
     if label_no_cand:
         holds.append("label_no_candidate")
     against = against or bool(owner_evidence(words, H, known))
@@ -433,7 +430,7 @@ def _word_objs_in_span(line, texts, start, end):
 
 # ---- the prompt (round 6's c3, Polish pages) ------------------------------------------------------------
 # Measured as is: a change to this text is a new method and needs a new measuring round
-# (evals/local-masking/README.md). The harness checks it builds the same text.
+# (evals/local-masking/README.md). The harness sends this text itself.
 PROMPT_PL = """You are a privacy filter running locally on one page of a scanned Polish medical document.
 You get the page image and the text a local OCR read from it, as numbered lines. The OCR can miss or garble handwriting, stamps, stickers and faint print; the image is the truth.
 
@@ -457,7 +454,7 @@ Reply with one JSON object (no code fences) with these keys:
 "unreadable": regions that probably hold a personal detail of a private person that you cannot read reliably, each {{"box", "reason"}}; [] if none. Signatures and doctors' stamps are not such regions.
 "owner": "match" if the page is about the known patient, "mismatch" if it is clearly about someone else (another name, date of birth or national ID than the known ones), "unsure" otherwise."""
 
-# US pages (ADR-0081): the harness's measured prompt usc3, letter for letter (evals/local-masking/arms.py asserts it)
+# US pages (ADR-0081): the measured prompt usc3, which the harness sends itself (evals/local-masking/arms.py)
 PROMPT_US = """You are a privacy filter running locally on one page of a scanned US medical document.
 You get the page image and the text a local OCR read from it, as numbered lines. The OCR can miss or garble handwriting, stamps, stickers and faint print; the image is the truth.
 
@@ -497,7 +494,7 @@ def ocr_lines(words, limit=90):
     ls = sorted(lines_of(words), key=lambda l: (min(w["top"] for w in l), min(w["left"] for w in l)))[:limit]
     return ls, "\n".join("%d: %s" % (i + 1, " ".join(w["text"] for w in l)[:200]) for i, l in enumerate(ls))
 
-def exact_category(c, label=None):
+def exact_category(c):
     """A category is read as an exact value from the list, never guessed from its wording (operator, 2026-11-15).
     One off the list is placed as other_personal, and the reply check (reply_problems) holds its page."""
     return c if isinstance(c, str) and c in CATEGORIES else "other_personal"
@@ -527,7 +524,7 @@ def _repair_json(t):
     t = re.sub(r"[,:]\s*$", "", t)
     return t + "".join(reversed(stack))
 
-def parse_model_json(text, label=None, categorize=exact_category):
+def parse_model_json(text):
     """The schema is not enforced by the server for this model family with thinking off, so parse
     tolerantly: strip code fences, start at the first brace, then try the text as it is, repaired,
     and cut at its last closing brace and repaired."""
@@ -556,7 +553,7 @@ def parse_model_json(text, label=None, categorize=exact_category):
             line = int(it.get("line") or 0)
         except (TypeError, ValueError):
             line = 0
-        items.append(dict(category=categorize(it.get("category"), label), text=text, box=box, line=line))
+        items.append(dict(category=exact_category(it.get("category")), text=text, box=box, line=line))
     for code in out.get("codes") or []:
         box = code.get("box") if isinstance(code, dict) else code
         if box:
@@ -820,7 +817,7 @@ def unreadable_read(u, words, W, H, off=(0, 0)):
 
 _BOX = {"type": "array", "items": {"type": "integer"}, "minItems": 4, "maxItems": 4}
 
-REPLY_SCHEMA = {   # pilot: the prompt's reply shape, sent as Ollama's "format" when --schema is set
+REPLY_SCHEMA = {   # the prompt's reply shape, sent as Ollama's "format"
     "type": "object", "required": ["items", "codes", "unreadable", "owner"],
     "properties": {
         "items": {"type": "array", "items": {"type": "object", "required": ["category", "text", "line"],
@@ -830,13 +827,6 @@ REPLY_SCHEMA = {   # pilot: the prompt's reply shape, sent as Ollama's "format" 
         "unreadable": {"type": "array", "items": {"type": "object", "required": ["box", "reason"],
                        "properties": {"box": _BOX, "reason": {"type": "string"}}}},
         "owner": {"type": "string", "enum": ["match", "mismatch", "unsure"]}}}
-
-OWN_BOX_POLICIES = ("paint", "hold")
-
-# pilot: which extra listings of a placed value hold the page. "all" (rounds 2-4): any. "line0": only a
-# copy the model says the OCR does not have (line 0); a listing naming an OCR line that lacks the value,
-# for a value placed elsewhere on the page, is taken as the same occurrence listed twice.
-OCC_POLICIES = ("all", "line0")   # what an unplaced line-0 item's own box does (paint: rounds 2-4)
 
 def _boxes_meet(a, b):
     """Do two (x, y, w, h) word boxes overlap at all?"""
@@ -848,19 +838,14 @@ def _confident_words_under(b, words):
     return sum(1 for w in words if w["text"].strip() and w["conf"] >= R.CONF_MIN and w["left"] < b[2]
                and w["left"] + w["width"] > b[0] and w["top"] < b[3] and w["top"] + w["height"] > b[1])
 
-def place(parsed, words, W, H, numbered=None, frame=None, own_box="paint", occ="all", owner_hold=True, shipped=False):
+def place(parsed, words, W, H, numbered=None, frame=None):
     """Model items -> (boxes as x1,y1,x2,y2, holds, counts). Every occurrence on the page is
     masked. Order: an exact or fuzzy match anywhere in the OCR; then a loose match in the line
     the model named; then — only for what the model says the OCR does not have at all (line 0),
     and for barcodes — the model's own box. An item that still has no place holds the page with
     nothing painted: a guessed box lands on clinical text more often than on the detail. frame is
     the (x, y, w, h) of the page the model saw (round 3: the ink crop); the model's boxes are in it.
-    own_box "hold" paints nothing from the model's own box (the page is held either way).
-    counts["trace"] records, per item, which placement mechanism fired, as a category (no values).
-    owner_hold False (pilot): the model's owner verdict is still reported (the page JSON's "owner") but
-    does not hold the page; meant for a union whose rules arm runs the owner check."""
-    if own_box not in OWN_BOX_POLICIES or occ not in OCC_POLICIES:
-        raise ValueError("unknown own-box or occurrence policy")
+    counts["trace"] records, per item, which placement mechanism fired, as a category (no values)."""
     fx, fy, fw, fh = frame or (0, 0, W, H)
     trace = []
     lines = lines_of(words)
@@ -868,7 +853,6 @@ def place(parsed, words, W, H, numbered=None, frame=None, own_box="paint", occ="
     listed, where, named = {}, {}, {}   # per value: times listed, where found, the OCR lines the model named
     cats, unread = {}, {}       # per value: its categories, and the model's boxes where it says the OCR has it not
     codes_reported = 0
-    reread = []                 # regions a second read may find a value in: own boxes, named lines
     for it in parsed["items"]:
         text, cat, line = strip_label(it["text"]), it["category"], it.get("line", 0)
         if cat == "person_name" and TITLE_RE.match(text):
@@ -909,35 +893,25 @@ def place(parsed, words, W, H, numbered=None, frame=None, own_box="paint", occ="
         if mb:              # padded per axis, 12 % of the box's own width and height
             gx, gy = max(12, int(0.12 * (mb[2] - mb[0]))), max(12, int(0.12 * (mb[3] - mb[1])))
             ob = [max(0, mb[0] - gx), max(0, mb[1] - gy), min(W, mb[2] + gx), min(H, mb[3] + gy)]
-            reread.append([int(v) for v in ob])
-            if own_box == "paint":
-                boxes.append(ob)
-            trace.append(dict(cat=cat, mech="own_box_" + ("painted" if own_box == "paint" else "held"), line0=True,
+            boxes.append(ob)
+            trace.append(dict(cat=cat, mech="own_box_painted", line0=True,
                               box=[int(v) for v in ob], over_read_words=_confident_words_under(ob, words)))
         else:
             trace.append(dict(cat=cat, mech="unplaced_named_line" if line else "unplaced_no_box", line0=not line))
-            if numbered and 0 < line <= len(numbered) and numbered[line - 1]:
-                lb, lh = wbox(numbered[line - 1]), line_height(numbered[line - 1], H)
-                reread.append([0, max(0, int(lb[1] - lh)), W, min(H, int(lb[1] + lb[3] + lh))])   # the whole named line (wbox: x, y, w, h)
         holds.append("unplaced_item")
     # listed more often than found: a copy the OCR could not read (a sticker, a header) is still bare
     extra = [k for k, n in listed.items() if where.get(k) and n > len(where[k])]
-    if occ == "line0":          # only copies the model says the OCR never read keep the hold
-        extra_all, extra = extra, [k for k in extra if unread.get(k)]
-        if shipped:             # cold review A1: unless a named line holds a loose match that no found box covers
-            extra += [k for k in extra_all if k not in extra and any(
-                b and not any(_boxes_meet(b, f) for f in where.get(k, ())) for t, c, ln in named.get(k, ())
-                for b in locate_loose(t, c, ln))]
-        if len(extra) < len(extra_all):
-            trace.append(dict(cat="any", mech="extra_listing_released", line0=False, n=len(extra_all) - len(extra)))
+    # only a copy the model says the OCR does not have (line 0) keeps the hold; a listing naming an OCR line that
+    # lacks the value, for a value placed elsewhere on the page, is taken as the same occurrence listed twice
+    extra_all, extra = extra, [k for k in extra if unread.get(k)]
+    # cold review A1: unless a named line holds a loose match that no found box covers
+    extra += [k for k in extra_all if k not in extra and any(
+        b and not any(_boxes_meet(b, f) for f in where.get(k, ())) for t, c, ln in named.get(k, ())
+        for b in locate_loose(t, c, ln))]
+    if len(extra) < len(extra_all):
+        trace.append(dict(cat="any", mech="extra_listing_released", line0=False, n=len(extra_all) - len(extra)))
     if extra:
         holds.append("occurrence_unplaced")
-        for k in extra:         # a missing copy the model boxed where it says the OCR has nothing
-            for mb in unread.get(k, []):
-                if mb:
-                    gx, gy = max(12, int(0.12 * (mb[2] - mb[0]))), max(12, int(0.12 * (mb[3] - mb[1])))
-                    reread.append([max(0, int(mb[0] - gx)), max(0, int(mb[1] - gy)),
-                                   min(W, int(mb[2] + gx)), min(H, int(mb[3] + gy))])
     # round 3: the case numbers among them whose every missing copy the model says the OCR never
     # read, each with the model's own box — what a barcode's printed line holds (score.py may excuse)
     case_boxes = [[int(v) for v in b] for k in extra if cats[k] == {"case_number"}
@@ -949,14 +923,14 @@ def place(parsed, words, W, H, numbered=None, frame=None, own_box="paint", occ="
         # hold, paint nothing: the page waits for the operator anyway, and a guessed region box
         # covered clinical text on the dev corpus more often than it covered a personal detail
         holds.append("model_unreadable")
-    if parsed["owner"] == "mismatch" and owner_hold:   # only a contradiction raises a question (intake rule)
+    if parsed["owner"] == "mismatch":   # only a contradiction raises a question (intake rule)
         holds.append("owner_mismatch")
     return boxes, sorted(set(holds)), dict(items=len(parsed["items"]), placed=placed, unplaced=unplaced,
                                            codes_reported=codes_reported, unreadable=len(parsed["unreadable"]),
                                            unreadable_dropped=len(parsed["unreadable"]) - len(unread_kept),
                                            extra_copies=len(extra),
                                            extra_copies_unread_case=unread_case, unread_case_boxes=case_boxes,
-                                           trace=trace, own_box=own_box, reread_regions=reread)
+                                           trace=trace)
 
 
 # ======================================================================================== barcodes
@@ -1159,7 +1133,7 @@ def _group_lines(words, tag):
             w["line_key"] = (tag, str(i), "0")
     return words
 
-def region_words(png, code_boxes, page_words, lang="pol", timeout=120, *, tmpdir):
+def region_words(png, code_boxes, page_words, timeout=120, *, tmpdir):
     """Word dicts (as redact_ids.parse_tsv's, in page pixels) read around each code, minus any word
     the page OCR already has there. Raises if tesseract fails (the caller holds)."""
     from PIL import Image
@@ -1172,16 +1146,15 @@ def region_words(png, code_boxes, page_words, lang="pol", timeout=120, *, tmpdir
         w, h = b[2] - b[0], b[3] - b[1]
         regions.append((max(0, b[0] - int(REGION["left"] * w)), max(0, b[1] - int(REGION["up"] * h)),
                         min(W, b[2] + int(REGION["right"] * w)), min(H, b[3] + int(REGION["down"] * h))))
-    return read_regions(png, regions, page_words, blank=code_boxes, lang=lang, timeout=timeout, tag="code", tmpdir=tmpdir)
+    return read_regions(png, regions, page_words, blank=code_boxes, timeout=timeout, tag="code", tmpdir=tmpdir)
 
-def read_regions(png, regions, page_words, blank=(), scale=None, lang="pol", timeout=120, tag="reg", psm="11",
-                 *, tmpdir):
-    """Re-read each (x1, y1, x2, y2) region of a page, enlarged scale times (default REGION_SCALE),
-    with the blank boxes whitened first. Word dicts in page pixels, minus any word the page OCR (or an
+def read_regions(png, regions, page_words, blank=(), timeout=120, tag="reg", *, tmpdir):
+    """Re-read each (x1, y1, x2, y2) region of a page, enlarged REGION_SCALE times, in Polish, as sparse
+    text, with the blank boxes whitened first. Word dicts in page pixels, minus any word the page OCR (or an
     earlier region) already has there. Raises if tesseract fails (the caller holds)."""
     import csv, io, os, tempfile
     from PIL import Image, ImageDraw
-    scale = scale or REGION_SCALE
+    scale = REGION_SCALE
     img = Image.open(png).convert("L")
     W, H = img.size
     if blank:
@@ -1200,7 +1173,7 @@ def read_regions(png, regions, page_words, blank=(), scale=None, lang="pol", tim
         os.close(fd)
         try:
             crop.save(tmp)
-            r = subprocess.run(["tesseract", tmp, "stdout", "-l", lang, "--psm", psm, "tsv"],
+            r = subprocess.run(["tesseract", tmp, "stdout", "-l", "pol", "--psm", "11", "tsv"],
                                capture_output=True, text=True, timeout=timeout)
         finally:
             os.unlink(tmp)
@@ -1294,7 +1267,7 @@ def _work_dir(tmpdir):
     return tmpdir
 
 
-def rules_page(work_png, words, W, H, known, label, prefix, lang="pol", *, tmpdir, shipped=False):
+def rules_page(work_png, words, W, H, known, label, prefix, *, tmpdir):
     """The rules layer on one page (the benchmark's A1). `words` are the page's first-pass OCR words in
     the frame of `work_png` (today's masking's rotated render). Returns (masks as x1,y1,x2,y2, holds,
     owner verdict, counts). Every barcode found is masked with the printed line beside or below it; the
@@ -1307,11 +1280,11 @@ def rules_page(work_png, words, W, H, known, label, prefix, lang="pol", *, tmpdi
         code_boxes, line_boxes, code_fail = [], [], True
     if not code_fail:
         try:                                            # the re-read failing never throws away codes found
-            extra = region_words(work_png, code_boxes, words, lang=lang, tmpdir=tmpdir)
+            extra = region_words(work_png, code_boxes, words, tmpdir=tmpdir)
         except Exception:
             code_fail = True
     words = words + extra
-    boxes, holds, owner, low = rules(words, W, H, known, label, prefix, shipped)
+    boxes, holds, owner, low = rules(words, W, H, known, label, prefix)
     if code_fail:
         holds = sorted(set(holds) | {"codes_unavailable"})
     masks = [pad_word_box(b, W, H, words) for b in boxes]
@@ -1330,29 +1303,25 @@ def relatives_line(known):
                      + (", tel. %s" % r["phone"] if r["phone"] else "") for r in known["relatives"])
 
 
-def model_page(work_png, words, known, client=None, *, label=None, model=MODEL, prompt=None, options=None,
-               max_side=MAX_SIDE, crop=True, schema=True, own_box=OWN_BOX, occ=OCC, owner_hold=True, lang="pol",
-               tmpdir, fetch=None, second_read=None, reply_check="strict", categorize=exact_category):
+def model_page(work_png, words, known, client=None, *, model=MODEL, prompt=None, tmpdir, fetch=None):
     """The local model on one page (the benchmark's A2). The page, cropped to its ink at the whole page's
     scale, and the numbered OCR lines (with the re-read around each code) go to the model; its reply is
     placed by `place`. A reply that cannot be read holds the page (model_failed), one cut off at the reply
     cap too (model_truncated). `fetch(prompt, image_b64, timing)` returns the reply text and may fill
-    `timing` (default: one chat turn on `client`); `second_read(parsed, words, W, H, numbered, frame,
-    counts)` is a benchmark-only step returning (boxes, holds, counts, seconds). Returns a dict: boxes
-    (x1,y1,x2,y2), holds, counts, owner, filing, raw, timing, prep_s, sent_px."""
+    `timing` (default: one chat turn on `client`). Returns a dict: boxes (x1,y1,x2,y2), holds, counts,
+    owner, filing, raw, timing, prep_s, sent_px."""
     from PIL import Image
     prompt = PROMPT_PL if prompt is None else prompt
-    options = dict(OPTIONS) if options is None else options
     img = Image.open(work_png).convert("RGB")
     W, H = img.size
-    scale = min(1.0, max_side / max(W, H))           # the whole page's scale, crop or not
-    frame = ink_frame(img) if crop else (0, 0, W, H)
+    scale = min(1.0, MAX_SIDE / max(W, H))           # the whole page's scale
+    frame = ink_frame(img)
     img = img.crop((frame[0], frame[1], frame[0] + frame[2], frame[1] + frame[3]))
     img = img.resize((max(1, round(frame[2] * scale)), max(1, round(frame[3] * scale))), Image.Resampling.LANCZOS)
     buf = io.BytesIO(); img.save(buf, "PNG")
     t_prep, code_fail = time.monotonic(), False
     try:            # the same re-read of each code's neighbourhood as the rules layer's
-        words = words + region_words(work_png, find_codes(work_png, tmpdir=tmpdir), words, lang=lang, tmpdir=tmpdir)
+        words = words + region_words(work_png, find_codes(work_png, tmpdir=tmpdir), words, tmpdir=tmpdir)
     except Exception:
         code_fail = True
     prep_s = round(time.monotonic() - t_prep, 3)
@@ -1362,15 +1331,14 @@ def model_page(work_png, words, known, client=None, *, label=None, model=MODEL, 
                                 nid=known["nid"] or "not on file"))    # the tool never holds the whole number
     if fetch is None:
         def fetch(text, image_b64, timing):
-            r = client.chat(model, text, [image_b64], options=options, think=False,
-                            schema=REPLY_SCHEMA if schema else None)
+            r = client.chat(model, text, [image_b64], options=dict(OPTIONS), think=False, schema=REPLY_SCHEMA)
             raw = r.pop("content")
             timing.update(r)
             return raw
     timing, raw, t0 = {}, "", time.monotonic()
     try:
         raw = fetch(text, base64.b64encode(buf.getvalue()).decode(), timing)
-        parsed = parse_model_json(raw, label, categorize)
+        parsed = parse_model_json(raw)
     except Exception as e:                      # fail closed: no model output -> hold the page
         parsed = None
         timing = dict(timing, error=type(e).__name__)
@@ -1379,21 +1347,17 @@ def model_page(work_png, words, known, client=None, *, label=None, model=MODEL, 
         boxes, holds, counts = [], ["model_failed"], {}
         owner, filing = "unsure", {}
     else:
-        boxes, holds, counts = place(parsed, words, W, H, numbered, frame, own_box=own_box, occ=occ,
-                                     owner_hold=owner_hold, shipped=reply_check == "strict")
-        if second_read and counts["reread_regions"]:
-            boxes, holds, counts, sr_s = second_read(parsed, words, W, H, numbered, frame, counts)
-            prep_s += sr_s
+        boxes, holds, counts = place(parsed, words, W, H, numbered, frame)
         owner, filing = parsed["owner"], parsed["filing"]
         if timing.get("done_reason") == "length":      # cut off: what it did not list is unknown
             holds = sorted(set(holds) | {"model_truncated"})
-        if reply_check == "strict" and reply_problems(raw):   # what ships; the rounds ran "lenient"
+        if reply_problems(raw):   # what ships; the rounds ran "lenient"
             holds = sorted(set(holds) | {"reply_malformed"})
-        if reply_check == "strict" and lines_not_supplied(raw, len(numbered)):   # a line it was never given
+        if lines_not_supplied(raw, len(numbered)):   # a line it was never given
             holds = sorted(set(holds) | {"line_not_supplied"})
-        if reply_check == "strict" and ocr_left_out(words):   # operator, 2026-11-15: text it never saw may be bare
+        if ocr_left_out(words):   # operator, 2026-11-15: text it never saw may be bare
             holds = sorted(set(holds) | {"ocr_lines_left_out"})
-        if reply_check == "strict" and unaccounted(raw, parsed, counts):   # anything listed and then lost holds
+        if unaccounted(raw, parsed, counts):   # anything listed and then lost holds
             holds = sorted(set(holds) | {"reply_unaccounted"})
     if code_fail:
         holds = sorted(set(holds) | {"codes_unavailable"})
@@ -1560,17 +1524,17 @@ def page(work_png, words, W, H, known, label, client, *, tmpdir, model, us=False
     another person's number beside the label uses the Polish date-of-birth prefix from the recorded date of
     birth, whatever language the run reads its pages in (cold review of be043c6f, P2-2). `model`: the
     tag preflight chose, one of MODELS."""
-    global US_RULES, SPLIT_NUMBERS
+    global US_RULES
     if model not in dict(MODELS):
         raise ValueError("private mode masks only with a model it was measured with")
-    lang, prefix = "pol", R._pl_id_prefix(known["dob"])
-    saved = US_RULES, SPLIT_NUMBERS
-    US_RULES = SPLIT_NUMBERS = bool(us)
+    prefix = R._pl_id_prefix(known["dob"])
+    saved = US_RULES
+    US_RULES = bool(us)
     try:
-        rules_out = rules_page(work_png, words, W, H, known, label or "", prefix, lang=lang, tmpdir=tmpdir, shipped=True)
-        model_out = model_page(work_png, words, known, client, label=label, lang=lang, tmpdir=tmpdir, model=model,
+        rules_out = rules_page(work_png, words, W, H, known, label or "", prefix, tmpdir=tmpdir)
+        model_out = model_page(work_png, words, known, client, tmpdir=tmpdir, model=model,
                                prompt=PROMPT_US if us else PROMPT_PL)
     finally:
-        US_RULES, SPLIT_NUMBERS = saved
+        US_RULES = saved
     boxes, holds = union(rules_out, model_out)
     return boxes, sorted({FLAG_OF[h] for h in holds})

@@ -11,18 +11,9 @@ symlinked directory/approval/page, rejects any on-disk page set that is not exac
 (missing / extra / stray), and RE-HASHES every page, comparing to the hash approve_redaction sealed
 into approval.json.
 
-Two consumption shapes, with different guarantees:
-  * `load_verified_pages(...)` — THE supported programmatic consumption API. It verifies and READS
-    in one integrated step: every page is opened once (no-follow, no-block), fstat'ed as a regular
-    file, read fully under explicit workload bounds, and hashed — and the hash is computed over
-    exactly the byte buffer that is returned. Consumed bytes therefore cannot differ from verified
-    bytes: they are the same immutable object, with no path reopen anywhere after verification. An
-    injected swap at any point either changes what is read (hash mismatch -> rejected) or changes
-    only the file AFTER the read (immaterial — the consumer holds the verified buffer). Any future
-    in-repo model/vision caller MUST consume through this API.
-  * The CLI below — a diagnostic pre-consumption integrity check. It exits before any separate
-    consumer reopens the files, so it detects tampering at verification time but cannot make a
-    later path reopen atomic. Its exit 0 is necessary, never sufficient, for such a consumer.
+The check exits before any consumer reopens the files, so it detects tampering at verification
+time but cannot make a later path reopen atomic. Its exit 0 is necessary, never sufficient, for such
+a consumer.
 
 Approval authenticity, stated honestly: approval.json (and this gate) detect accidental and
 concurrent tampering. They are integrity metadata, NOT an authenticated signature — a same-user
@@ -32,8 +23,7 @@ the writable state would be authentication theater, not authentication).
 
 Workload bounds (fail closed, before/while buffering): approval/manifest JSON size, page count,
 per-page bytes, and per-document total bytes — see the MAX_* constants in redact_ids.py. The
-total-bytes bound is PER DOCUMENT; load_verified_pages(doc=None) buffers every approved document
-at once, so select --doc-style subsets when consuming a large approved root.
+total-bytes bound is PER DOCUMENT.
 
 Exit-status contract:
   0  every requested document matched its approval and current redacted generation at verification time
@@ -76,13 +66,9 @@ def _iter_approvals(approved_root, doc=None):
     return out
 
 
-def verify_one(approval_path, redacted_root, collect_bytes=False):
+def verify_one(approval_path, redacted_root):
     """Return dict(doc, ok, code, reason, pages). `pages` is the exact verified page set on success;
-    a consumer must use ONLY those pages and never re-derive the set from the directory listing.
-    With collect_bytes=True (the load_verified_pages() path) the success dict also carries
-    'page_bytes': [{'page', 'sha256', 'data'}, ...] where 'data' is the exact buffer each sealed
-    hash was verified against — the CLI check and the integrated consumer share this one code
-    path, so the two cannot drift."""
+    a consumer must use ONLY those pages and never re-derive the set from the directory listing."""
     approved_dir = os.path.dirname(approval_path)
     doc = os.path.basename(approved_dir)
     if os.path.islink(approved_dir):
@@ -145,11 +131,9 @@ def verify_one(approval_path, redacted_root, collect_bytes=False):
 
     # RE-HASH every page at the pre-consumption gate — descriptor-based: each page is
     # opened once (no-follow/no-block), fstat'ed regular, read fully under the page/total bounds,
-    # and hashed over the read buffer itself. With collect_bytes the SAME buffer is what the
-    # consumer receives, so consumed bytes are the verified bytes by construction. An unreadable
-    # page or a vanish-after-check (TOCTOU) is a documented, path-free REJECTION — never an
-    # uncaught OSError escaping to an exit-1 traceback that would leak the page path.
-    page_bytes = []
+    # and hashed over the read buffer itself. An unreadable page or a vanish-after-check (TOCTOU)
+    # is a documented, path-free REJECTION — never an uncaught OSError escaping to an exit-1
+    # traceback that would leak the page path.
     total = 0
     for p in app['pages']:
         pf = os.path.join(approved_dir, 'page-%02d.png' % p['page'])
@@ -168,55 +152,8 @@ def verify_one(approval_path, redacted_root, collect_bytes=False):
         if hashlib.sha256(data).hexdigest() != p['sha256']:
             return dict(doc=doc, ok=False, code=EXIT_HASH,
                         reason='page %d bytes changed since approval (tamper/swap)' % p['page'], pages=[])
-        if collect_bytes:
-            page_bytes.append(dict(page=p['page'], sha256=p['sha256'], data=data))
         data = None
-    result = dict(doc=doc, ok=True, code=EXIT_VERIFIED, reason='verified', pages=page_numbers)
-    if collect_bytes:
-        result['page_bytes'] = page_bytes
-    return result
-
-
-class ConsumptionError(Exception):
-    """Fail-closed rejection at the integrated consumption gate. The message is category-only —
-    never a filename/path/OCR text/digits — safe on a model-visible channel."""
-
-
-def load_verified_pages(approved_root, redacted_root, doc=None):
-    """THE supported programmatic consumption API. Verifies and reads in one
-    integrated step and returns the exact bytes it hashed:
-
-        [{'doc': 'doc-<16 hex>', 'pages': [{'page': 1, 'sha256': '...', 'data': b'...'}, ...]}, ...]
-
-    'data' is an immutable `bytes` buffer; its sealed hash was verified over that very buffer, so
-    an injected swap between verification and use cannot change what the caller consumes — there
-    is no path reopen after verification. Fails CLOSED: any rejection (of ANY selected document)
-    raises ConsumptionError with a category-only message and returns nothing partial. A future
-    in-repo model/vision caller must use this, never a reopen after the CLI.
-
-    Boundary, stated honestly: this closes the verify-then-reopen TOCTOU for the process that
-    calls it. It is not a defense against a same-user writer who coherently rewrites manifest,
-    pages, and approval together before verification begins (see the module docstring)."""
-    for name, root in (('approved', approved_root), ('redacted', redacted_root)):
-        if os.path.islink(root) or not os.path.isdir(root):
-            raise ConsumptionError('%s root does not exist, is not a directory, or is a symlink' % name)
-    if R.distinct_nonnested_errors(dict(approved=approved_root, redacted=redacted_root)):
-        raise ConsumptionError('approved and redacted roots must be distinct and non-nested')
-    if doc is not None and not R.DOC_ID_RE.match(doc):
-        raise ConsumptionError('doc selector must be an opaque document id')
-    approvals = _iter_approvals(approved_root, doc)
-    if not approvals:
-        raise ConsumptionError('no approval found — nothing to consume')
-    out = []
-    for path in approvals:
-        try:
-            r = verify_one(path, redacted_root, collect_bytes=True)
-        except OSError:
-            raise ConsumptionError('unexpected filesystem error during verification')
-        if not r['ok']:
-            raise ConsumptionError('a document was rejected at the consumption gate (%s)' % r['reason'])
-        out.append(dict(doc=r['doc'], pages=r['page_bytes']))
-    return out
+    return dict(doc=doc, ok=True, code=EXIT_VERIFIED, reason='verified', pages=page_numbers)
 
 
 def build_arg_parser():
@@ -265,8 +202,8 @@ def main(argv=None):
 
     if all(r['ok'] for r in results):
         print('STATE: VERIFIED (%d document(s)) at check time. Use only the exact page set(s) above. '
-              'This CLI is a diagnostic check — a separate consumer reopen is NOT atomic with it; '
-              'programmatic consumption must go through load_verified_pages().' % len(results))
+              'A later read of the pages is NOT atomic with this check: re-run it immediately before '
+              'each model/vision pass.' % len(results))
         return EXIT_VERIFIED
     print('STATE: one or more documents FAILED verification (see REJECTED lines). '
           'Do NOT send any page of a rejected document to a model/vision pass.')

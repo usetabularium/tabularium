@@ -15,13 +15,13 @@ and the SOP (README.md) for the same note.
 
 Coverage:
   * SchemeTests / DetectionTests — the original pure-logic coverage (DOB->prefix, checksum,
-    detect() rules, date exclusion, rules-toggle, strong_hits), semantics unchanged.
+    detect() rules, date exclusion, strong_hits), semantics unchanged.
   * PixelBurnTest — the ImageMagick rectangle-burn geometry probe; auto-skipped with an explicit
     reason if ImageMagick is absent (the one permitted skip — it needs a real binary; every
     failure-path test below runs with subprocess entirely mocked, so it never skips).
   * RunCheckedTests — fault injection at the checked-external-command layer: nonzero exit,
     missing/empty/stale expected output, executable not found.
-  * CliValidationTests — malformed DOB, empty/unknown rules, non-positive dpi/max-iters,
+  * CliValidationTests — malformed DOB, non-positive dpi,
     overlapping/nested/aliased directories, pre-existing --log path, missing executables.
   * PromotionTests — atomic directory promotion: fresh promote, superseding a stale prior set
     (never merged, never deleted, unreachable from the live path afterward).
@@ -125,8 +125,8 @@ def reasons(hits):
     return sorted({h['reason'] for h in hits})
 
 
-def detect(words, rules=R.DEFAULT_RULES, label_token=LABEL):
-    return R.detect(words, 2000, 2000, PREFIX, rules=rules, label_token=label_token)
+def detect(words, label_token=LABEL):
+    return R.detect(words, 2000, 2000, PREFIX, label_token=label_token)
 
 
 # ---------------------------------------------------------------------------
@@ -204,10 +204,6 @@ class DetectionTests(unittest.TestCase):
         h, lab, lnc = detect([W('01020312340', 100, 100, width=260)])
         self.assertTrue(any(x.startswith('id-prefix') for x in reasons(h)))
 
-    def test_rules_toggle_no_checksum(self):
-        h, lab, lnc = detect([W('44051401359', 500, 500, width=260)], rules=('prefix', 'label'))
-        self.assertFalse(h)
-
     # A83: an identifier split across two OCR lines — the prefix rule joins neighbouring lines
     def test_identifier_split_across_lines_on_one_row(self):
         h, lab, lnc = detect([W('010203', 100, 100, line=('1', '1', '1')),
@@ -242,8 +238,6 @@ class DetectionTests(unittest.TestCase):
     def test_fuzzy_checksum_negatives(self):
         self.assertFalse(detect([W('44O5l4OI359', 500, 500, width=260)])[0])  # four confusables
         self.assertFalse(detect([W('SOlOSOlOSOl', 500, 500, width=260)])[0])  # no digit read at all
-        self.assertFalse(detect([W('44O5l4O1359', 500, 500, width=260)],
-                                rules=('prefix', 'label', 'lowconf'))[0])     # checksum rule off
         h, lab, lnc = detect([W('44051401359', 500, 500, width=260)])
         self.assertEqual(reasons(h), ['id-checksum'], 'a clean read stays the strict rule only')
 
@@ -271,11 +265,6 @@ class DetectionTests(unittest.TestCase):
         for token in ('IIlIlIllII', '1901-02-03', '12345678', '13.5', 'mg/dl'):
             h, lab, lnc = detect([W(token, 500, 500, width=260, conf=15)])
             self.assertFalse(h, f'{token!r} must not be held: {reasons(h)}')
-
-    def test_low_confidence_rule_off_ignores_them(self):
-        h, lab, lnc = detect([W('01020312340', 500, 500, width=260, conf=20)],
-                             rules=('prefix', 'checksum', 'label'))
-        self.assertFalse(h)
 
 
 class PixelBurnTest(unittest.TestCase):
@@ -384,8 +373,7 @@ class RunCheckedTests(unittest.TestCase):
 def _args(**over):
     d = dict(inbox='/tmp/x', render='/tmp/r', work='/tmp/w', redacted='/tmp/x2',
              log='/tmp/nonexistent-log.json', dob='1901-02-03', scheme='pl-id',
-             label_token=None, rules=('prefix', 'checksum', 'label'), dpi=300,
-             lang='pol', max_iters=5)
+             label_token=None, dpi=300, lang='pol')
     d.update(over)
     return argparse_namespace(d)
 
@@ -412,7 +400,7 @@ class CliValidationTests(unittest.TestCase):
     def _base(self, **over):
         d = dict(inbox=self.inbox, render=self.render, work=self.work, redacted=self.redacted,
                  log=self.log, dob='1901-02-03', scheme='pl-id', label_token=None,
-                 rules=('prefix', 'checksum', 'label'), dpi=300, lang='pol', max_iters=5)
+                 dpi=300, lang='pol')
         d.update(over)
         return argparse_namespace(d)
 
@@ -431,21 +419,9 @@ class CliValidationTests(unittest.TestCase):
         for e in errs:
             self.assertNotIn('1750-01-01', e)  # DOB value itself never echoed
 
-    def test_empty_rules_rejected(self):
-        errs = R.validate_args(self._base(rules=()))
-        self.assertTrue(any('rules' in e for e in errs))
-
-    def test_unknown_rule_token_rejected(self):
-        errs = R.validate_args(self._base(rules=('prefix', 'bogus')))
-        self.assertTrue(any('unknown' in e for e in errs))
-
     def test_nonpositive_dpi_rejected(self):
         errs = R.validate_args(self._base(dpi=0))
         self.assertTrue(any('dpi' in e for e in errs))
-
-    def test_nonpositive_max_iters_rejected(self):
-        errs = R.validate_args(self._base(max_iters=-1))
-        self.assertTrue(any('max-iters' in e for e in errs))
 
     def test_overlapping_directories_rejected(self):
         errs = R.validate_args(self._base(render=self.work))
@@ -650,7 +626,7 @@ class PipelineOrchestrationTests(unittest.TestCase):
     def _args(self, **over):
         d = dict(inbox=self.inbox, render=self.render, work=self.work, redacted=self.redacted,
                  dob='1901-02-03', scheme='pl-id', label_token=None,
-                 rules=R.DEFAULT_RULES, dpi=300, lang='pol', max_iters=3,
+                 dpi=300, lang='pol',
                  prefix=PREFIX)
         d.update(over)
         return argparse_namespace(d)
@@ -1038,7 +1014,7 @@ class PipelineOrchestrationTests(unittest.TestCase):
         router.set('tesseract', _default_tesseract(words=many_words + [strong]))
         router.set('identify', _default_identify())
         router.set('convert', _default_convert())
-        results, run_id, code, run_result = self._run(router, max_iters=2)
+        results, run_id, code, run_result = self._run(router)
         self.assertEqual(run_result, 'HOLD')
         pg = results[0]['pages'][0]
         self.assertIn('MASK_VERIFY_FAILED', pg['flags'])
@@ -1413,12 +1389,6 @@ class PipelineOrchestrationTests(unittest.TestCase):
         results, _, _, run_result = self._run(self._faint_router(lambda png: '_dark' in png))
         self.assertEqual(run_result, 'HOLD')
         self.assertEqual(sorted(results[0]['pages'][0]['flags']), ['LOW_CONFIDENCE_CANDIDATE', 'MASK_VERIFY_FAILED'])
-
-    def test_the_darkened_read_goes_with_the_lowconf_rule(self):
-        router = self._faint_router(lambda png: '_dark' in png)
-        results, _, _, run_result = self._run(router, rules=('checksum', 'label', 'prefix'))
-        self.assertEqual(run_result, 'CLEAN')
-        self.assertFalse(any('-level' in c for c in router.calls))
 
     def test_a_darkened_read_that_fails_fails_the_page(self):
         ok = _default_convert()
@@ -1855,7 +1825,7 @@ class CalendarDobTests(unittest.TestCase):
     def _base(self, **over):
         d = dict(inbox=self.inbox, render=self.render, work=self.work, redacted=self.redacted,
                  log=self.log, dob='1901-02-03', scheme='pl-id', label_token=None,
-                 rules=('prefix', 'checksum', 'label'), dpi=300, lang='pol', max_iters=5)
+                 dpi=300, lang='pol')
         d.update(over); return argparse_namespace(d)
 
     @mock.patch('shutil.which', return_value='/usr/bin/fake')
@@ -2379,80 +2349,91 @@ class VerifyApprovedTests(unittest.TestCase):
 # HO-09 item 3 — opaque doc ids: zero source-name residue on model-visible surfaces
 # ---------------------------------------------------------------------------
 class DobFromIdentity(unittest.TestCase):
-    """Masking for a person who keeps their date of birth from the AI: the tool reads it itself, so no session
-    writes it. The rest of the walk: StrangerWalk in test_identity.py."""
+    """Masking for a person who keeps their date of birth from the AI: in a care folder the tool reads it from the
+    identity file of the person whose tray it is, so no session writes it, and refuses it on the command line. The
+    rest of the walk: StrangerWalk in test_identity.py."""
     DOB = '1901-02-03'                                  # gives PREFIX
+    NOT_LISTED = '## Identity\n- Private mode ⟨never-API⟩ ⟨id-scheme pl-id⟩\n'   # what setUp writes
+    CARE_ONLY = 'in a care folder masking reads the person\'s date of birth and number from their identity file'
 
-    def setUp(self):
-        self.tmp = tempfile.TemporaryDirectory(); self.addCleanup(self.tmp.cleanup)
-        for n in ('inbox', 'render', 'work', 'redacted'):
-            setattr(self, n, os.path.join(self.tmp.name, n)); os.makedirs(getattr(self, n))
-        self.log = os.path.join(self.tmp.name, 'run-log.json')
-        with open(os.path.join(self.inbox, 'doc1.pdf'), 'wb') as f:
-            f.write(b'%PDF-FAKE')
-        self.person = os.path.join(self.tmp.name, 'patients', 'szt-kept')
-        os.makedirs(self.person)
-        with open(os.path.join(self.person, 'profile.md'), 'w', encoding='utf-8') as f:
-            f.write('- Private mode: synthetic ⟨never-API⟩\n')
+    def setUp(self):                                    # patients/person/med/_inbox, the owner's identity file
+        CoveredByHandTests.setUp(self)                  # records DOB (_identity)
+        self.idp = os.path.join(self.tmp.name, 'person', R.IDENTITY_FILE)
 
-    def _record_dob(self):
-        import identity
-        data = identity.empty()
-        data['classes']['dob'] = [{'value': self.DOB, 'since': '2026-10-01'}]
-        identity.write(self.person, data)
+    def _profile(self, text):                           # CoveredByHandTests is defined further down
+        CoveredByHandTests._profile(self, text)
 
-    def _main(self, *dob_args):
-        router = ToolRouter()
-        router.set('pdftoppm', _default_pdftoppm(n_pages=1))
-        self.reads = 0
+    def _identity(self, **kw):
+        CoveredByHandTests._identity(self, **kw)
 
-        def tesseract(cmd):
-            if cmd[2] == 'stdout':
-                return subprocess.CompletedProcess(cmd, 0, 'Rotate: 0\nOrientation confidence: 5.0\n', '')
-            self.reads += 1
-            extra = [W('01020312340', 100, 2000, line=('99', '1', '1'))] if self.reads == 1 else []
-            _write_tsv(cmd[2] + '.tsv', _clean_page_words() + extra)
-            return subprocess.CompletedProcess(cmd, 0, '', '')
-        router.set('tesseract', tesseract)
-        router.set('identify', _default_identify())
-        router.set('convert', _default_convert())
-        self.router = router
-        buf = io.StringIO()
-        with mock.patch('redact_ids.subprocess.run', side_effect=router), \
-             mock.patch('redact_ids.shutil.which', side_effect=lambda n: '/usr/bin/' + n if n in ('pdftoppm', 'tesseract') else None), \
-             mock.patch('redact_ids._im', return_value={'convert': ['convert'], 'identify': ['identify']}), \
-             contextlib.redirect_stdout(buf):
-            code = R.main(['--inbox', self.inbox, '--render', self.render, '--work', self.work,
-                           '--redacted', self.redacted, '--log', self.log, '--scheme', 'pl-id'] + list(dob_args))
-        return code, buf.getvalue()
+    def _main(self, *argv, **kw):
+        self.log = tempfile.mktemp(suffix='.json', dir=self.tmp.name)    # a fresh run log for each run
+        with _number_list(self.table):
+            return CoveredByHandTests._main(self, '--scheme', 'pl-id', *argv,
+                                            extra=[W('01020312340', 100, 2000, line=('99', '1', '1'))], **kw)
 
     def test_the_tool_uses_the_recorded_date_and_prints_it_nowhere(self):
-        self._record_dob()
-        argv = ['--dob-from-identity', self.person]
-        code, stdout = self._main(*argv)
-        self.assertEqual(code, R.EXIT_OK_AWAITING_OPERATOR)
+        code, stdout = self._main()
+        self.assertEqual(code, R.EXIT_OK_AWAITING_OPERATOR, stdout)
         docs = [x for x in os.listdir(self.redacted) if x.startswith('doc-')]
         with open(os.path.join(self.redacted, docs[0], 'manifest.json')) as f:
             manifest = f.read()
         self.assertIn('id-prefix', manifest)            # only the recorded date could have given this prefix
         with open(self.log) as f:
             log_text = f.read()
-        tool_lines = '\n'.join(' '.join(c) for c in self.router.calls)
-        for text in (stdout, log_text, manifest, tool_lines, ' '.join(argv)):
+        for text in (stdout, log_text, manifest, '\n'.join(' '.join(c) for c in self.router.calls)):
             self.assertNotIn(self.DOB, text)
             self.assertNotIn(PREFIX, text)
 
     def test_no_identity_file_stops_before_any_tool_runs(self):
-        code, stdout = self._main('--dob-from-identity', self.person)
-        self.assertEqual(code, R.EXIT_INVALID_INVOCATION)
+        # the line a person never in private mode meets; a marked person with no recorded date is refused by private
+        # mode's own set-up first (PrivateMaskingTests; the owner's file without one: the test below)
+        os.unlink(self.idp)
+        self._profile('## Identity\n- Private mode none\n')
+        code, stdout = self._main()
+        self.assertEqual(code, R.EXIT_INVALID_INVOCATION, stdout)
         self.assertIn('no date of birth is recorded', stdout)
+        self.assertIn('masking is for a person in private mode', stdout)
+        self.assertIn('no page was read', stdout)
         self.assertEqual(self.router.calls, [])
 
-    def test_exactly_one_source_for_the_date(self):
-        self._record_dob()
-        for argv in ([], ['--dob', self.DOB, '--dob-from-identity', self.person]):
-            with self.assertRaises(SystemExit), contextlib.redirect_stderr(io.StringIO()):
-                self._main(*argv)
+    def test_the_command_line_never_carries_them_in_a_care_folder(self):
+        for argv in (('--dob', self.DOB), ('--number-from-identity', os.path.dirname(self.idp))):
+            code, stdout = self._main(*argv)
+            self.assertEqual(code, R.EXIT_INVALID_INVOCATION, argv)
+            self.assertIn(self.CARE_ONLY, stdout)
+            self.assertIn('run again without --dob and --number-from-identity', stdout)
+            self.assertNotIn(self.DOB, stdout)
+            self.assertEqual(self.router.calls, [], 'no tool runs')
+            self.assertFalse(os.path.exists(self.log), 'no run log either')
+
+    def test_only_the_tray_owners_identity_file_counts(self):
+        # the other half of the gap: no path on the command line can point the run at someone else's file, and
+        # another person's file under the same care folder is never read for this tray
+        other = os.path.join(self.tmp.name, 'other')
+        os.makedirs(os.path.join(other, 'med', '_inbox'))
+        with open(os.path.join(other, 'profile.md'), 'w', encoding='utf-8') as f:
+            f.write('## Identity\n- Private mode ⟨never-API⟩ ⟨id-scheme pl-id,us-ssn⟩\n')
+        self._identity(handle='other')     # a date of birth and a number, both recorded
+        os.unlink(self.idp)
+        self._identity(dob=None, numbers={})   # the owner's file records neither
+        code, stdout = self._main()
+        self.assertEqual(code, R.EXIT_INVALID_INVOCATION, stdout)    # the other person's date would have run
+        self.assertEqual(self.router.calls, [])
+        self._profile('## Identity\n- Private mode ⟨never-API⟩ ⟨id-scheme us-ssn⟩\n')
+        with _number_list(self.table):
+            code, stdout = CoveredByHandTests._main(self, '--scheme', 'us-ssn', extra=row('SSN:', SSN))
+        self.assertEqual(code, R.EXIT_INVALID_INVOCATION, stdout)
+        self.assertIn('none is recorded for us-ssn', stdout)
+        self.assertEqual(self.router.calls, [])
+        self.assertNotIn(SSN_BARE, stdout)
+
+    def test_outside_a_care_folder_a_sliding_scheme_needs_dob(self):
+        with mock.patch.object(R, 'PATIENTS', os.path.join(self.tmp.name, 'absent')):    # a development tree
+            code, out = self._main()
+        self.assertEqual(code, ('usage', 2))
+        self.assertIn('the argument --dob is required for --scheme pl-id outside a care folder', out)
+        self.assertEqual(self.router.calls, [])
 
 
 class SanitizedObservabilityTests(unittest.TestCase):
@@ -2707,7 +2688,7 @@ class SymlinkInputTests(unittest.TestCase):
     def _args(self, **over):
         d = dict(inbox=self.inbox, render=self.render, work=self.work, redacted=self.redacted,
                  dob='1901-02-03', scheme='pl-id', label_token=None,
-                 rules=('prefix', 'checksum', 'label'), dpi=300, lang='pol', max_iters=3, prefix=PREFIX)
+                 dpi=300, lang='pol', prefix=PREFIX)
         d.update(over); return argparse_namespace(d)
 
     def test_symlinked_input_pdf_rejected(self):
@@ -2740,7 +2721,7 @@ class SymlinkInputTests(unittest.TestCase):
         a = NS()
         for k, v in dict(inbox=link, render=self.render, work=self.work, redacted=self.redacted,
                          log=self.log, dob='1901-02-03', scheme='pl-id', label_token=None,
-                         rules=('prefix', 'checksum', 'label'), dpi=300, lang='pol', max_iters=5).items():
+                         dpi=300, lang='pol').items():
             setattr(a, k, v)
         errs = R.validate_args(a)
         self.assertTrue(any('symlink' in e for e in errs))
@@ -2836,7 +2817,7 @@ class InputSnapshotTests(unittest.TestCase):
         a = argparse_namespace(dict(
             inbox=self.inbox, render=self.render, work=self.work, redacted=self.redacted,
             dob='1901-02-03', scheme='pl-id', label_token=None,
-            rules=('prefix', 'checksum', 'label'), dpi=300, lang='pol', max_iters=3,
+            dpi=300, lang='pol',
             prefix=PREFIX))
         return a
 
@@ -2936,42 +2917,26 @@ class InputSnapshotTests(unittest.TestCase):
         self.assertEqual(results[0]['error_type'], 'ValueError')
 
 
-class IntegratedConsumptionTests(unittest.TestCase):
-    """load_verified_pages() verifies and reads in one step — consumed bytes
-    are the verified bytes by construction — under explicit workload bounds, failing closed."""
+class VerifyApprovedBoundTests(unittest.TestCase):
+    """verify_one re-hashes every page under explicit workload bounds, failing closed."""
 
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory(); self.addCleanup(self.tmp.cleanup)
         self.redacted = os.path.join(self.tmp.name, 'redacted')
         self.approved = os.path.join(self.tmp.name, 'approved')
 
-    def _approve(self, label='doc1', npages=1):
-        d = stage_valid_doc(self.redacted, label=label, npages=npages)
+    def _approve(self, npages=1):
+        d = stage_valid_doc(self.redacted, npages=npages)
         r = A.approve_one(os.path.join(d, 'manifest.json'), self.approved, accept_flagged=False)
         self.assertTrue(r['ok'], r)
         return os.path.join(self.approved, os.path.basename(d))
 
-    def test_returns_exact_verified_bytes(self):
-        ad = self._approve(npages=2)
-        docs = V.load_verified_pages(self.approved, self.redacted)
-        self.assertEqual(len(docs), 1)
-        self.assertEqual([p['page'] for p in docs[0]['pages']], [1, 2])
-        for p in docs[0]['pages']:
-            self.assertIsInstance(p['data'], bytes)
-            self.assertEqual(hashlib.sha256(p['data']).hexdigest(), p['sha256'])
-            with open(os.path.join(ad, 'page-%02d.png' % p['page']), 'rb') as f:
-                self.assertEqual(p['data'], f.read())
-
-    def test_cli_verify_one_shape_unchanged_without_collect(self):
-        ad = self._approve()
-        r = V.verify_one(os.path.join(ad, 'approval.json'), self.redacted)
-        self.assertTrue(r['ok'])
-        self.assertNotIn('page_bytes', r)   # the diagnostic CLI path never buffers page bytes
+    def _verify(self, ad):
+        return V.verify_one(os.path.join(ad, 'approval.json'), self.redacted)
 
     def test_injected_swap_between_validation_and_read_rejects(self):
-        """The core case: a writer swaps a page AFTER the artifact-set validation but
-        BEFORE the would-be consumer read. The consumed bytes must be the verified bytes or the
-        operation must reject — here the read hashes the swapped bytes and rejects."""
+        """A writer swaps a page AFTER the artifact-set validation but BEFORE the re-hash read:
+        the read hashes the swapped bytes and rejects."""
         ad = self._approve()
         target = os.path.join(ad, 'page-01.png')
         real_validate = R._validate_dir_artifacts
@@ -2983,53 +2948,9 @@ class IntegratedConsumptionTests(unittest.TestCase):
             return errs
 
         with mock.patch.object(R, '_validate_dir_artifacts', side_effect=swap_after_validation):
-            with self.assertRaises(V.ConsumptionError) as cm:
-                V.load_verified_pages(self.approved, self.redacted)
-        self.assertIn('tamper/swap', str(cm.exception))
-
-    def test_mutation_after_read_cannot_change_consumed_bytes(self):
-        ad = self._approve()
-        docs = V.load_verified_pages(self.approved, self.redacted)
-        page = docs[0]['pages'][0]
-        with open(os.path.join(ad, 'page-01.png'), 'wb') as f:
-            f.write(b'MUTATED-AFTER-CONSUMPTION')
-        self.assertEqual(hashlib.sha256(page['data']).hexdigest(), page['sha256'])
-
-    def test_no_reopen_after_verification_negative_control(self):
-        """THE snapshot-consumption property, bitten directly (red-team finding 1): every page path is
-        read exactly once, and the returned buffer is the bytes of that one read. The wrapper
-        poisons each page file immediately after its first read, so ANY reopen-after-verify
-        implementation fails — a reopen through the bounded reader re-reads poisoned bytes (hash
-        mismatch -> rejects, first assert fires), and a reopen through any other channel returns
-        poisoned buffers (second/third asserts fire). The shipped implementation passes because
-        the verified buffer IS the returned buffer."""
-        ad = self._approve(npages=2)
-        first_read = {}
-        real_read = R._read_page_bytes
-
-        def read_then_poison(path):
-            data = real_read(path)
-            if path not in first_read:
-                first_read[path] = data
-                with open(path, 'wb') as f:
-                    f.write(b'POISONED-IMMEDIATELY-AFTER-FIRST-READ')
-            return data
-
-        with mock.patch.object(R, '_read_page_bytes', side_effect=read_then_poison):
-            docs = V.load_verified_pages(self.approved, self.redacted)
-        self.assertEqual(len(first_read), 2)          # each page path read exactly once
-        for p in docs[0]['pages']:
-            path = os.path.join(ad, 'page-%02d.png' % p['page'])
-            self.assertEqual(p['data'], first_read[path])                      # the one read's bytes
-            self.assertEqual(hashlib.sha256(p['data']).hexdigest(), p['sha256'])  # still the sealed hash
-
-    def test_any_rejected_document_fails_the_whole_call(self):
-        self._approve(label='doc1')
-        ad2 = self._approve(label='doc2')
-        with open(os.path.join(ad2, 'page-01.png'), 'wb') as f:
-            f.write(b'TAMPERED')
-        with self.assertRaises(V.ConsumptionError):
-            V.load_verified_pages(self.approved, self.redacted)
+            r = self._verify(ad)
+        self.assertEqual(r['code'], V.EXIT_HASH)
+        self.assertIn('tamper/swap', r['reason'])
 
     def test_fifo_page_rejects_without_blocking(self):
         if not hasattr(os, 'mkfifo'):
@@ -3038,45 +2959,34 @@ class IntegratedConsumptionTests(unittest.TestCase):
         pf = os.path.join(ad, 'page-01.png')
         os.remove(pf); os.mkfifo(pf)
         with _Alarm():   # a lost O_NONBLOCK would HANG here; the alarm reds it instead
-            with self.assertRaises(V.ConsumptionError):
-                V.load_verified_pages(self.approved, self.redacted)
-
-    def test_unreadable_page_rejects_category_only(self):
-        if hasattr(os, 'geteuid') and os.geteuid() == 0:
-            self.skipTest('permission bits do not bind as root')
-        ad = self._approve()
-        pf = os.path.join(ad, 'page-01.png')
-        os.chmod(pf, 0o000)
-        self.addCleanup(os.chmod, pf, 0o600)
-        with self.assertRaises(V.ConsumptionError) as cm:
-            V.load_verified_pages(self.approved, self.redacted)
-        self.assertNotIn(self.tmp.name, str(cm.exception))   # category-only, no path leak
+            r = self._verify(ad)
+        self.assertEqual(r['code'], V.EXIT_ARTIFACT)
 
     def test_page_bytes_bound_rejects(self):
-        self._approve()
+        ad = self._approve()
         with mock.patch.object(R, 'MAX_PAGE_BYTES', 4):
-            with self.assertRaises(V.ConsumptionError) as cm:
-                V.load_verified_pages(self.approved, self.redacted)
-        self.assertIn('workload bound', str(cm.exception))
+            r = self._verify(ad)
+        self.assertEqual(r['code'], V.EXIT_ARTIFACT)
+        self.assertIn('workload bound', r['reason'])
 
     def test_total_bytes_bound_rejects(self):
-        self._approve(npages=2)   # each synthetic page ~21 bytes; total > 30
+        ad = self._approve(npages=2)   # each synthetic page ~21 bytes; total > 30
         with mock.patch.object(R, 'MAX_TOTAL_PAGE_BYTES', 30):
-            with self.assertRaises(V.ConsumptionError) as cm:
-                V.load_verified_pages(self.approved, self.redacted)
-        self.assertIn('workload bound', str(cm.exception))
+            r = self._verify(ad)
+        self.assertEqual(r['code'], V.EXIT_ARTIFACT)
+        self.assertIn('workload bound', r['reason'])
 
     def test_state_json_bound_rejects(self):
-        self._approve()
+        ad = self._approve()
         with mock.patch.object(R, 'MAX_STATE_JSON_BYTES', 16):
-            with self.assertRaises(V.ConsumptionError):
-                V.load_verified_pages(self.approved, self.redacted)
+            r = self._verify(ad)
+        self.assertEqual(r['code'], V.EXIT_SCHEMA)
 
     def test_manifest_page_count_bound_rejects(self):
-        self._approve(npages=2)
+        ad = self._approve(npages=2)
         with mock.patch.object(R, 'MAX_PAGES_PER_DOC', 1):
-            with self.assertRaises(V.ConsumptionError):
-                V.load_verified_pages(self.approved, self.redacted)
+            r = self._verify(ad)
+        self.assertEqual(r['code'], V.EXIT_SCHEMA)
         # and the canonical validator reports it as a schema error directly
         d = os.path.join(self.redacted, os.listdir(self.approved)[0])
         with open(os.path.join(d, 'manifest.json')) as f:
@@ -3084,20 +2994,6 @@ class IntegratedConsumptionTests(unittest.TestCase):
         with mock.patch.object(R, 'MAX_PAGES_PER_DOC', 1):
             errs = R.validate_document_manifest(man, d)
         self.assertTrue(any('workload bound' in e for e in errs))
-
-    def test_invalid_roots_and_selectors_reject(self):
-        self._approve()
-        link = os.path.join(self.tmp.name, 'approved-link')
-        os.symlink(self.approved, link)
-        with self.assertRaises(V.ConsumptionError):
-            V.load_verified_pages(link, self.redacted)                    # symlinked root
-        with self.assertRaises(V.ConsumptionError):
-            V.load_verified_pages(self.approved, self.approved)           # aliased roots
-        with self.assertRaises(V.ConsumptionError):
-            V.load_verified_pages(self.approved, self.redacted, doc='../evil')  # raw-path selector
-        empty = os.path.join(self.tmp.name, 'empty'); os.makedirs(empty)
-        with self.assertRaises(V.ConsumptionError):
-            V.load_verified_pages(empty, self.redacted)                   # nothing to consume
 
 
 
@@ -3141,9 +3037,9 @@ def row(*texts, top=500, left=100, conf=95, line=('1', '1', '1'), gap=15):
     return out
 
 
-def tdetect(words, scheme, dob=None, rules=R.DEFAULT_RULES, label_boxes=None, label_token=None):
+def tdetect(words, scheme, dob=None, label_boxes=None, label_token=None):
     prefix = R._pl_id_prefix(dob) if dob and 'pl-id' in scheme.split(',') else (PREFIX if 'pl-id' in scheme else None)
-    return R.detect(words, 2000, 2000, prefix, rules=rules, label_token=label_token, scheme=scheme,
+    return R.detect(words, 2000, 2000, prefix, label_token=label_token, scheme=scheme,
                     label_boxes=label_boxes, dob=dob)
 
 
@@ -3319,14 +3215,8 @@ class TokenSchemeSharedTests(unittest.TestCase):
         self.assertEqual(reasons(h), ['id-low-confidence'])
         self.assertEqual(reasons(tdetect([W('9876S432l', 100, 500, width=220, conf=15)], 'us-ssn')[0]),
                          ['id-low-confidence'])                               # nine, identifier-shaped
-        self.assertFalse(tdetect([W(SSN, 100, 500, width=220, conf=20)], 'us-ssn',
-                                 rules=('prefix', 'checksum', 'label'))[0])
         for t in ('13.5', 'mg/dl', '123456', 'IIlIlIllII'):
             self.assertFalse(tdetect([W(t, 100, 500, conf=15)], 'us-ssn')[0], t)
-
-    def test_rules_toggle(self):
-        self.assertFalse(tdetect(row(SSN), 'us-ssn', rules=('checksum', 'label', 'lowconf'))[0])
-        self.assertFalse(tdetect(row('SSN', '4321'), 'us-ssn', rules=('prefix', 'checksum'))[1])
 
     def test_label_boxes_carry_strong_labels_only(self):
         boxes = []
@@ -3345,8 +3235,8 @@ class TokenSchemeSharedTests(unittest.TestCase):
 
 
 
-def kdetect(words, known=SSN_BARE, scheme='us-ssn', rules=R.DEFAULT_RULES, label_boxes=None):
-    return R.detect(words, 2000, 2000, None, rules=rules, scheme=scheme, label_boxes=label_boxes,
+def kdetect(words, known=SSN_BARE, scheme='us-ssn', label_boxes=None):
+    return R.detect(words, 2000, 2000, None, scheme=scheme, label_boxes=label_boxes,
                     known={'us-ssn': known} if known else None)
 
 
@@ -3384,9 +3274,7 @@ class KnownNumberTests(unittest.TestCase):
         h, _, _ = kdetect([W(SSN, 100, 500, width=220, conf=20)] + FILLER)
         self.assertIn('id-low-confidence', reasons(h))
 
-    def test_no_rules_override_drops_it_and_the_scheme_gates_it(self):
-        for rules in (('checksum', 'label', 'lowconf'), ('label',)):
-            self.assertIn('id-known', reasons(kdetect(row(SSN) + FILLER, rules=rules)[0]), rules)
+    def test_the_scheme_gates_it(self):
         h, _, _ = R.detect(row(SSN) + FILLER, 2000, 2000, PREFIX, scheme='pl-id', known={'us-ssn': SSN_BARE})
         self.assertNotIn('id-known', reasons(h), 'a number for a scheme not in the run is not searched')
 
@@ -3453,10 +3341,23 @@ class CoveredByHandTests(unittest.TestCase):
         with open(os.path.join(self.inbox, 'doc1.pdf'), 'wb') as f:
             f.write(b'%PDF-FAKE')
         self.table = os.path.join(self.tmp.name, 'id-schemes.tsv')
+        CoveredByHandTests._identity(self)        # the classes below borrow this setUp
 
     def _profile(self, text):
         with open(self.profile, 'w', encoding='utf-8') as f:
             f.write(text)
+
+    def _identity(self, handle='person', dob='1901-02-03', numbers=None, off=None):
+        """The identity file of the person `handle`: in a care folder masking reads the date of birth and the
+        number from the tray owner's file, never from the command line."""
+        import identity
+        data = identity.empty()
+        if dob:
+            data['classes']['dob'] = [{'value': dob, 'since': '2026-10-01'}]
+        data['numbers'] = {'us-ssn': SSN_BARE} if numbers is None else numbers
+        if off:
+            data['off'] = off
+        identity.write(os.path.join(self.tmp.name, handle), data)
 
     def _main(self, *argv, extra=(), langs=ALL_LANGS, step=None):
         # ADR-0081: every run for a marked person takes private mode's masking step; here it is stubbed (the
@@ -3555,9 +3456,8 @@ class CoveredByHandTests(unittest.TestCase):
 
     def test_beside_a_scheme_the_tagged_number_is_still_masked(self):
         self._profile('## Identity\n- Private mode ⟨never-API⟩ ⟨id-scheme us-ssn,unlisted⟩\n')
-        with _number_list(self.table), mock.patch('identity.recorded_numbers', return_value={'us-ssn': SSN_BARE}):
-            code, out = self._main('--scheme', 'us-ssn', '--number-from-identity', self.tmp.name,
-                                   '--covered-by-hand', extra=row('SSN:', SSN))
+        with _number_list(self.table):              # the number: the tray owner's identity file (setUp)
+            code, out = self._main('--scheme', 'us-ssn', '--covered-by-hand', extra=row('SSN:', SSN))
         self.assertNotEqual(code, R.EXIT_INVALID_INVOCATION)
         self.assertNotIn('masked= 0', out)
         self.assertIn('note: covered by hand', out)
@@ -3596,6 +3496,7 @@ class PrivateMaskingTests(unittest.TestCase):
     BOTH = '## Identity\n- Private mode ⟨never-API⟩ ⟨id-scheme pl-id,us-ssn⟩\n'
     NOT_LISTED = PL                     # what setUp writes first
     setUp, _profile = CoveredByHandTests.setUp, CoveredByHandTests._profile
+    _identity = CoveredByHandTests._identity
 
     def _run(self, *argv, step=None, **kw):
         self.log = tempfile.mktemp(suffix='.json', dir=self.tmp.name)
@@ -3619,7 +3520,7 @@ class PrivateMaskingTests(unittest.TestCase):
             return json.load(f)
 
     def test_a_polish_line_runs_the_step_on_polish_papers(self):
-        code, out = self._run('--scheme', 'pl-id', '--dob', '1901-02-03', '--label-token', 'IDLABELX', step=self._step())
+        code, out = self._run('--scheme', 'pl-id', '--label-token', 'IDLABELX', step=self._step())
         self.assertNotEqual(code, R.EXIT_INVALID_INVOCATION, out)
         self.assertTrue(self.page.called)
         self.assertFalse(self.page.call_args.kwargs['us'])
@@ -3637,19 +3538,15 @@ class PrivateMaskingTests(unittest.TestCase):
 
     def test_a_us_line_runs_the_us_path_in_its_language(self):
         self._profile(self.US)
-        with mock.patch('identity.recorded_numbers', return_value={'us-ssn': SSN_BARE}):
-            code, out = self._run('--scheme', 'us-ssn', '--number-from-identity', self.tmp.name,
-                                  '--label-token', 'SSN:', step=self._step())
+        code, out = self._run('--scheme', 'us-ssn', '--label-token', 'SSN:', step=self._step())
         self.assertNotEqual(code, R.EXIT_INVALID_INVOCATION, out)
         self.assertTrue(self.page.call_args.kwargs['us'])
 
     def test_both_numbers_need_the_operators_papers(self):
         self._profile(self.BOTH)
-        argv = ('--scheme', 'pl-id,us-ssn', '--dob', '1901-02-03', '--label-token', 'IDLABELX')
-        with mock.patch('identity.recorded_numbers', return_value={'us-ssn': SSN_BARE}):
-            argv += ('--number-from-identity', self.tmp.name)
-            self._refused(*self._run(*argv, step=self._step()), 'private mode needs --papers pl or --papers us')
-            code, out = self._run(*argv + ('--papers', 'us'), step=self._step())
+        argv = ('--scheme', 'pl-id,us-ssn', '--label-token', 'IDLABELX')
+        self._refused(*self._run(*argv, step=self._step()), 'private mode needs --papers pl or --papers us')
+        code, out = self._run(*argv + ('--papers', 'us'), step=self._step())
         self.assertNotEqual(code, R.EXIT_INVALID_INVOCATION, out)
         self.assertTrue(self.page.call_args.kwargs['us'])
 
@@ -3663,46 +3560,28 @@ class PrivateMaskingTests(unittest.TestCase):
         self.assertFalse(self.page.call_args.kwargs['us'])
 
     def test_papers_against_the_line_are_refused(self):
-        self._refused(*self._run('--scheme', 'pl-id', '--dob', '1901-02-03', '--label-token', 'X', '--papers', 'us',
+        self._refused(*self._run('--scheme', 'pl-id', '--label-token', 'X', '--papers', 'us',
                                  step=self._step()), 'their papers are pl')
-        code, out = self._run('--scheme', 'pl-id', '--dob', '1901-02-03', '--label-token', 'X', '--papers', 'pl',
+        code, out = self._run('--scheme', 'pl-id', '--label-token', 'X', '--papers', 'pl',
                               step=self._step())
         self.assertNotEqual(code, R.EXIT_INVALID_INVOCATION, out)
 
     def test_another_language_is_refused(self):
-        self._refused(*self._run('--scheme', 'pl-id', '--dob', '1901-02-03', '--label-token', 'X', '--lang', 'pol+eng',
+        self._refused(*self._run('--scheme', 'pl-id', '--label-token', 'X', '--lang', 'pol+eng',
                                  step=self._step()), 'private mode reads pl papers in pol')
 
     def test_the_printed_label_is_needed(self):
-        self._refused(*self._run('--scheme', 'pl-id', '--dob', '1901-02-03', step=self._step()),
+        self._refused(*self._run('--scheme', 'pl-id', step=self._step()),
                       'private mode needs --label-token')
-
-    def test_every_rule_runs(self):
-        # operator, 2026-11-17: masks stay; a mask is freed by the operator's report, never a rerun
-        self._refused(*self._run('--scheme', 'pl-id', '--dob', '1901-02-03', '--label-token', 'X',
-                                 '--rules', 'prefix,label,lowconf', step=self._step()), 'private mode masks with every rule')
-
-    def test_the_retired_options_are_gone(self):
-        for opt in (('--fuller-masking', self.tmp.name), ('--number-only',)):
-            code, _ = self._run('--scheme', 'pl-id', '--dob', '1901-02-03', '--label-token', 'X', *opt, step=self._step())
-            self.assertEqual(code, ('usage', 2), opt)
-
-    def test_a_retired_tag_changes_nothing(self):
-        self._profile(self.PL.replace('⟩\n', '⟩ ⟨masking:fuller⟩\n'))
-        code, out = self._run('--scheme', 'pl-id', '--dob', '1901-02-03', '--label-token', 'X', step=self._step())
-        self.assertNotEqual(code, R.EXIT_INVALID_INVOCATION, out)
-        self.assertTrue(self.page.called)
 
     def test_the_readings_language_data_is_checked_before_any_page(self):
         # cold review of be043c6f (P3): Polish papers for a us-ssn,unlisted tag, and the Polish re-reads on US pages
         self._profile('## Identity\n- Private mode ⟨never-API⟩ ⟨id-scheme us-ssn,unlisted⟩\n')
-        with mock.patch('identity.recorded_numbers', return_value={'us-ssn': SSN_BARE}):
-            for papers in ('pl', 'us'):
-                with self.subTest(papers=papers):
-                    self._refused(*self._run('--scheme', 'us-ssn', '--number-from-identity', self.tmp.name,
-                                             '--covered-by-hand', '--papers', papers, '--label-token', 'X',
-                                             step=self._step(), langs=('eng', 'osd')),
-                                  "tesseract's language data (pol) is not installed")
+        for papers in ('pl', 'us'):
+            with self.subTest(papers=papers):
+                self._refused(*self._run('--scheme', 'us-ssn', '--covered-by-hand', '--papers', papers,
+                                         '--label-token', 'X', step=self._step(), langs=('eng', 'osd')),
+                              "tesseract's language data (pol) is not installed")
 
     def test_a_lost_marker_beside_an_identity_file_is_refused_never_number_only(self):
         # cold review of be043c6f (P2-1): the marker removed by an ordinary edit, the identity file still there
@@ -3714,22 +3593,28 @@ class PrivateMaskingTests(unittest.TestCase):
         for text in ('## Identity\n- Private mode: none\n',
                      '## Identity\n- Private mode: ⟨private-mode-off⟩ (written by hand, no day recorded)\n'):
             self._profile(text)
-            self._refused(*self._run('--scheme', 'pl-id', '--dob', '1901-02-03', step=self._step()),
+            self._refused(*self._run('--scheme', 'pl-id', step=self._step()),
                           'no private-mode marker, but their identity file is still here')
         with open(idp, 'w') as f:
             f.write('{"off": "2026-02-30"}')       # not a real calendar day: not off (id_schemes.private_state)
-        self._refused(*self._run('--scheme', 'pl-id', '--dob', '1901-02-03', step=self._step()),
+        self._refused(*self._run('--scheme', 'pl-id', step=self._step()),
                       'no private-mode marker, but their identity file is still here')
-        with open(idp, 'w') as f:
-            f.write('{"off": "2026-11-17"}')
-        code, out = self._run('--scheme', 'pl-id', '--dob', '1901-02-03', step=self._step())
+        os.unlink(idp)
+        self._identity(off='2026-11-17')          # switched off: the file keeps the date of birth the run reads
+        code, out = self._run('--scheme', 'pl-id', step=self._step())
         self.assertNotEqual(code, R.EXIT_INVALID_INVOCATION, out)
         self.assertFalse(self.page.called, 'switched off by identity.py off: nothing new is masked')
 
     def test_a_person_without_the_marker_takes_no_step(self):
-        for text in ('## Identity\n- Private mode: none\n', '## Identity\n- Private mode: ⟨private-mode-off⟩ off\n'):
+        # never in private mode: no identity file, so a number that needs neither a date of birth nor the person's
+        # own number; switched off: the file stays, with the date of birth the Polish number is searched by
+        os.unlink(os.path.join(self.tmp.name, 'person', R.IDENTITY_FILE))
+        for text, scheme in (('## Identity\n- Private mode: none\n', 'xa-test'),
+                             ('## Identity\n- Private mode: ⟨private-mode-off⟩ off\n', 'pl-id')):
             self._profile(text)
-            code, out = self._run('--scheme', 'pl-id', '--dob', '1901-02-03', step=self._step())
+            if scheme == 'pl-id':
+                self._identity(off='2026-11-17')
+            code, out = self._run('--scheme', scheme, step=self._step())
             self.assertNotEqual(code, R.EXIT_INVALID_INVOCATION, out)
             self.assertFalse(self.page.called, text)
 
@@ -3738,7 +3623,7 @@ class PrivateMaskingTests(unittest.TestCase):
 
         def broken(*a, **k):
             raise F.IdentityUnreadable('the identity file is not valid JSON')
-        code, out = self._run('--scheme', 'pl-id', '--dob', '1901-02-03', '--label-token', 'X',
+        code, out = self._run('--scheme', 'pl-id', '--label-token', 'X',
                               step=self._step(known=broken))
         self._refused(code, out, 'identity file cannot be used (the identity file is not valid JSON)')
         self.assertIn('repairs it, or restores it from a backup', out)
@@ -3748,7 +3633,7 @@ class PrivateMaskingTests(unittest.TestCase):
 
         def none_kept(*a, **k):
             raise F.NoKnownDetails("this person's identity file records no name or no date of birth")
-        code, out = self._run('--scheme', 'pl-id', '--dob', '1901-02-03', '--label-token', 'X',
+        code, out = self._run('--scheme', 'pl-id', '--label-token', 'X',
                               step=self._step(known=none_kept))
         self._refused(code, out, "compares each page with the person's name and date of birth")
         self.assertIn('through the identity form', out)
@@ -3759,7 +3644,7 @@ class PrivateMaskingTests(unittest.TestCase):
         def moved(*a, **k):
             raise F.Unavailable('this Mac has weights under qwen3.5:9b-q4_K_M that private mode was not measured '
                                 'with; pulling again does not change them', installable=False)
-        code, out = self._run('--scheme', 'pl-id', '--dob', '1901-02-03', '--label-token', 'X',
+        code, out = self._run('--scheme', 'pl-id', '--label-token', 'X',
                               step=self._step(preflight=moved))
         self._refused(code, out, 'pulling again does not change them; private mode cannot mask on this Mac until a '
                                  'measured model is installed')
@@ -3770,7 +3655,7 @@ class PrivateMaskingTests(unittest.TestCase):
 
         def silent(*a, **k):
             raise F.Unavailable('Ollama is not running on this Mac, or not installed')
-        code, out = self._run('--scheme', 'pl-id', '--dob', '1901-02-03', '--label-token', 'X',
+        code, out = self._run('--scheme', 'pl-id', '--label-token', 'X',
                               step=self._step(preflight=silent))
         self._refused(code, out, 'private mode cannot mask on this Mac now: Ollama is not running')
         self.assertIn('check-setup.sh', out)
@@ -3780,7 +3665,7 @@ class PrivateMaskingTests(unittest.TestCase):
     def test_the_person_is_the_trays_own(self):
         seen = []
         known = lambda person, *a, **k: seen.append(person) or {'first': 'X', 'dob': '1901-02-03'}  # noqa: E731
-        self._run('--scheme', 'pl-id', '--dob', '1901-02-03', '--label-token', 'X', step=self._step(known=known))
+        self._run('--scheme', 'pl-id', '--label-token', 'X', step=self._step(known=known))
         self.assertEqual(seen, [os.path.join(self.tmp.name, 'person')])
 
 
@@ -3789,11 +3674,12 @@ class SchemesCoverTagTests(unittest.TestCase):
     2026-11-10): a key left out leaves that number unmasked. Exact tokens only (ADR-0077)."""
     NOT_LISTED = '## Identity\n- Private mode ⟨never-API⟩ ⟨id-scheme us-ssn⟩\n'
     setUp, _profile, _main = CoveredByHandTests.setUp, CoveredByHandTests._profile, CoveredByHandTests._main
+    _identity = CoveredByHandTests._identity
     REFUSED = 'the run leaves out a number this person\'s profile tag names'
 
     def _ssn(self, *argv, keys=tuple(_FIXTURE_ROWS)):
         self.log = tempfile.mktemp(suffix='.json', dir=self.tmp.name)    # a fresh run log for each run
-        with _number_list(self.table, keys), mock.patch('identity.recorded_numbers', return_value={'us-ssn': SSN_BARE}):
+        with _number_list(self.table, keys):     # the number: the tray owner's identity file (setUp)
             return self._main(*argv, extra=row('SSN:', SSN))
 
     def _refused(self, code, out):
@@ -3804,29 +3690,28 @@ class SchemesCoverTagTests(unittest.TestCase):
         self.assertEqual(self.router.calls, [], 'no page is read')
 
     def test_a_scheme_the_tag_does_not_name_is_refused(self):
-        code, out = self._ssn('--scheme', 'pl-id', '--dob', '1901-02-03')
+        code, out = self._ssn('--scheme', 'pl-id')
         self._refused(code, out)
         self.assertIn(self.REFUSED + ' (or the profile or its tag cannot be read): us-ssn;', out)   # the key left out
         self.assertIn('tools/private-mode/numbers/<key>.md', out)
 
     def test_a_tagged_key_left_out_is_refused_before_the_number_is_asked_for(self):
         self._profile('## Identity\n- Private mode ⟨never-API⟩ ⟨id-scheme pl-id,us-ssn⟩\n')
-        self._refused(*self._ssn('--scheme', 'pl-id', '--dob', '1901-02-03'))
+        self._refused(*self._ssn('--scheme', 'pl-id'))
 
     def test_no_tag_needs_every_row_of_the_list(self):
         self._profile('## Identity\n- Private mode ⟨never-API⟩\n')
         two = ('pl-id', 'us-ssn')
-        code, out = self._ssn('--scheme', 'us-ssn', '--number-from-identity', self.tmp.name, keys=two)
+        code, out = self._ssn('--scheme', 'us-ssn', keys=two)
         self._refused(code, out)
         self.assertIn('cannot be read): pl-id;', out)
-        code, out = self._ssn('--scheme', 'pl-id,us-ssn', '--dob', '1901-02-03',
-                              '--number-from-identity', self.tmp.name, keys=two)
+        code, out = self._ssn('--scheme', 'pl-id,us-ssn', keys=two)
         self.assertNotEqual(code, R.EXIT_INVALID_INVOCATION, out)
 
     def test_unlisted_is_named_by_covered_by_hand(self):
         self._profile('## Identity\n- Private mode ⟨never-API⟩ ⟨id-scheme us-ssn,unlisted⟩\n')
-        self._refused(*self._ssn('--scheme', 'us-ssn', '--number-from-identity', self.tmp.name))
-        code, out = self._ssn('--scheme', 'us-ssn', '--number-from-identity', self.tmp.name, '--covered-by-hand')
+        self._refused(*self._ssn('--scheme', 'us-ssn'))
+        code, out = self._ssn('--scheme', 'us-ssn', '--covered-by-hand')
         self.assertNotEqual(code, R.EXIT_INVALID_INVOCATION, out)
         self.assertIn('note: covered by hand', out)
 
@@ -3838,7 +3723,7 @@ class SchemesCoverTagTests(unittest.TestCase):
                 os.unlink(self.profile)
             else:
                 self._profile(text)
-            code, out = self._ssn('--scheme', 'us-ssn', '--number-from-identity', self.tmp.name)
+            code, out = self._ssn('--scheme', 'us-ssn')
             if text is None:
                 self._refused(code, out)
                 self.assertIn('cannot be read); pass in', out, 'no key is printed when the tag cannot be read')
@@ -3850,8 +3735,8 @@ class SchemesCoverTagTests(unittest.TestCase):
                 self.assertEqual(self.router.calls, [], 'no page is read')
 
     def test_every_tagged_key_runs_and_an_extra_one_only_masks_more(self):
-        for argv in (('--scheme', 'us-ssn'), ('--scheme', 'pl-id,us-ssn', '--dob', '1901-02-03')):
-            code, out = self._ssn(*argv, '--number-from-identity', self.tmp.name)
+        for argv in (('--scheme', 'us-ssn'), ('--scheme', 'pl-id,us-ssn')):
+            code, out = self._ssn(*argv)
             self.assertNotEqual(code, R.EXIT_INVALID_INVOCATION, out)
             self.assertNotIn('masked= 0', out)
 
@@ -3875,7 +3760,7 @@ class SchemesCoverTagTests(unittest.TestCase):
             paths.append(upper)
         for path in paths:
             self.inbox = path
-            self._refused(*self._ssn('--scheme', 'pl-id', '--dob', '1901-02-03'))
+            self._refused(*self._ssn('--scheme', 'pl-id'))
         self._profile('## Identity\n- Private mode ⟨never-API⟩ ⟨id-scheme unlisted⟩\n')
         for path in paths:
             self.inbox = path
@@ -3886,7 +3771,7 @@ class SchemesCoverTagTests(unittest.TestCase):
     def test_an_unlistable_care_folder_refuses_and_a_missing_one_compares_nothing(self):
         # Codex review 2026-11-10, pass 4: any listing error read as "no people"
         with mock.patch('redact_ids.os.listdir', side_effect=PermissionError):
-            self._refused(*self._ssn('--scheme', 'us-ssn', '--number-from-identity', self.tmp.name))
+            self._refused(*self._ssn('--scheme', 'us-ssn'))
         with mock.patch.object(R, 'PATIENTS', os.path.join(self.tmp.name, 'absent')):
             code, out = self._ssn('--scheme', 'pl-id', '--dob', '1901-02-03')
         self.assertNotIn(self.REFUSED, out)
@@ -3899,7 +3784,7 @@ class SchemesCoverTagTests(unittest.TestCase):
         os.symlink(os.path.dirname(scans), os.path.join(self.inbox, 'scanner-link'))
         for path in (scans, os.path.join(self.inbox, 'scanner-link', '2026-11')):   # elsewhere; a link out of the tray
             self.inbox = path
-            for argv in (('--scheme', 'pl-id', '--dob', '1901-02-03'), ('--covered-by-hand', '--lang', 'eng')):
+            for argv in (('--scheme', 'pl-id'), ('--covered-by-hand', '--lang', 'eng')):
                 code, out = self._ssn(*argv)
                 self.assertEqual(code, R.EXIT_INVALID_INVOCATION, out)
                 self.assertIn("--inbox is not a person's intake tray in this care folder", out)
@@ -3913,7 +3798,7 @@ class SchemesCoverTagTests(unittest.TestCase):
             f.write('## Identity\n- Private mode ⟨never-API⟩ ⟨id-scheme pl-id⟩\n')
         os.symlink(self.inbox, os.path.join(other, '_inbox'))
         self._profile('## Identity\n- Private mode ⟨never-API⟩ ⟨id-scheme pl-id,unlisted⟩\n')
-        self._refused(*self._ssn('--scheme', 'pl-id', '--dob', '1901-02-03'))
+        self._refused(*self._ssn('--scheme', 'pl-id'))
 
     def test_an_unreadable_tray_refuses(self):
         batch = os.path.join(self.inbox, '2026-11'); os.makedirs(batch)
@@ -3925,7 +3810,7 @@ class SchemesCoverTagTests(unittest.TestCase):
                 raise PermissionError
             return real_stat(path, *a, **k)
         with mock.patch('redact_ids.os.stat', side_effect=stat):
-            self._refused(*self._ssn('--scheme', 'us-ssn', '--number-from-identity', self.tmp.name))
+            self._refused(*self._ssn('--scheme', 'us-ssn'))
 
     def test_the_care_folder_is_found_through_a_linked_tool_folder(self):
         # Codex review 2026-11-10, pass 4: a linked tools/private-mode chose the folders above the link
@@ -3938,7 +3823,8 @@ class SchemesCoverTagTests(unittest.TestCase):
 
     def test_a_profile_without_the_marker_compares_nothing(self):
         self._profile('## Identity\n- ⟨id-scheme us-ssn⟩\n')
-        code, out = self._ssn('--scheme', 'pl-id', '--dob', '1901-02-03')
+        os.unlink(os.path.join(self.tmp.name, 'person', R.IDENTITY_FILE))   # never in private mode: no file
+        code, out = self._ssn('--scheme', 'xa-test')            # so a number that needs no date of birth
         self.assertNotIn(self.REFUSED, out)
         self.assertNotEqual(code, R.EXIT_INVALID_INVOCATION, out)
 
@@ -3953,8 +3839,7 @@ class ShippedListTests(unittest.TestCase):
 
     def _run(self, *argv):
         self.log = tempfile.mktemp(suffix='.json', dir=self.tmp.name)    # a fresh run log for each run
-        with mock.patch('identity.recorded_numbers', return_value={'us-ssn': SSN_BARE}):
-            return self._main(*argv, extra=row('SSN:', SSN))
+        return self._main(*argv, extra=row('SSN:', SSN))      # the number: the tray owner's identity file (setUp)
 
     def test_the_shipped_rows_and_their_languages(self):
         table = R.id_schemes.load()
@@ -3966,14 +3851,14 @@ class ShippedListTests(unittest.TestCase):
     def test_an_entry_without_its_row_is_refused(self):
         for key in _FIXTURE_SCHEMES:
             with mock.patch.dict(R.SCHEMES, _FIXTURE_SCHEMES):
-                code, out = self._run('--scheme', key, '--dob', '1990-01-02')
+                code, out = self._run('--scheme', key)
             self.assertEqual(code, R.EXIT_INVALID_INVOCATION, key)
             self.assertIn('not in the private-mode number list', out)
             self.assertEqual(self.router.calls, [], 'no page is read')
 
     def test_a_tagged_person_runs_on_their_own_number(self):
-        for tag, argv in (('pl-id', ('--scheme', 'pl-id', '--dob', '1901-02-03')),
-                          ('us-ssn', ('--scheme', 'us-ssn', '--number-from-identity', self.tmp.name))):
+        for tag, argv in (('pl-id', ('--scheme', 'pl-id')),
+                          ('us-ssn', ('--scheme', 'us-ssn'))):
             self._profile('## Identity\n- Private mode ⟨never-API⟩ ⟨id-scheme %s⟩\n' % tag)
             code, out = self._run(*argv)
             self.assertNotEqual(code, R.EXIT_INVALID_INVOCATION, out)
@@ -3981,12 +3866,11 @@ class ShippedListTests(unittest.TestCase):
 
     def test_an_untagged_person_needs_every_listed_number(self):
         self._profile('## Identity\n- Private mode ⟨never-API⟩\n')
-        code, out = self._run('--scheme', 'pl-id', '--dob', '1901-02-03')
+        code, out = self._run('--scheme', 'pl-id')
         self.assertEqual(code, R.EXIT_INVALID_INVOCATION, out)
         self.assertIn(self.REFUSED, out)
         self.assertEqual(self.router.calls, [], 'no page is read')
-        code, out = self._run('--scheme', 'pl-id,us-ssn', '--dob', '1901-02-03',
-                              '--number-from-identity', self.tmp.name)
+        code, out = self._run('--scheme', 'pl-id,us-ssn')
         self.assertNotEqual(code, R.EXIT_INVALID_INVOCATION, out)
 
 
@@ -4004,7 +3888,7 @@ class TokenSchemeCliTests(unittest.TestCase):
     def _ns(self, **over):
         d = dict(inbox=self.inbox, render=self.render, work=self.work, redacted=self.redacted,
                  log=self.log, dob=None, scheme='us-ssn', label_token=None,
-                 rules=R.DEFAULT_RULES, dpi=300, lang='eng', max_iters=3)
+                 dpi=300, lang='eng')
         d.update(over)
         return argparse_namespace(d)
 
@@ -4114,11 +3998,16 @@ class TokenSchemeCliTests(unittest.TestCase):
             self.assertEqual(R.validate_args(self._ns()), [])
             self.assertEqual(R.validate_args(self._ns(scheme='xa-test,xb-test')), [])
             self.assertEqual(R.validate_args(self._ns(scheme='xa-test', dob='1990-01-02')), [])
-            self.assertTrue(any('YYYY-MM-DD' in e for e in R.validate_args(self._ns(scheme='pl-id,us-ssn'))))
+            self.assertEqual(R.validate_args(self._ns(scheme='pl-id,us-ssn')), [], 'its absence is main\'s to refuse')
+            self.assertIn('--dob must be in the form YYYY-MM-DD',
+                          R.validate_args(self._ns(scheme='pl-id,us-ssn', dob='1990/01/02')))
             errs = R.validate_args(self._ns(scheme='xb-test', dob='1990-02-30'))
-            self.assertTrue(any('real calendar date' in e for e in errs))
-        with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
+            self.assertIn('--dob is not a real calendar date', errs)
+        err = io.StringIO()
+        with contextlib.redirect_stderr(err), self.assertRaises(SystemExit), \
+                mock.patch.object(R, 'PATIENTS', os.path.join(self.tmp.name, 'absent')):   # a development tree
             self._main('--scheme', 'us-ssn,pl-id')
+        self.assertIn('the argument --dob is required for --scheme pl-id outside a care folder', err.getvalue())
 
 
 class TokenSchemePipelineTests(unittest.TestCase):
@@ -4134,8 +4023,8 @@ class TokenSchemePipelineTests(unittest.TestCase):
     def _run(self, plain, dark=(), scheme='us-ssn', dob=None):
         router = _token_router(plain, dark)
         a = argparse_namespace(dict(inbox=self.inbox, render=self.render, work=self.work, redacted=self.redacted,
-                                    dob=dob, scheme=scheme, label_token=None, rules=R.DEFAULT_RULES, dpi=300,
-                                    lang='eng', max_iters=3, prefix=None))
+                                    dob=dob, scheme=scheme, label_token=None, dpi=300, lang='eng',
+                                    prefix=None))
         with mock.patch('redact_ids.subprocess.run', side_effect=router), \
              mock.patch('redact_ids.shutil.which', return_value=None):
             results, _, code, run_result = R.run_pipeline(a)

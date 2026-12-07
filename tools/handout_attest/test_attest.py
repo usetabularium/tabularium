@@ -122,19 +122,16 @@ class L15Tests(unittest.TestCase):
                    "patient/2026-06-08__handout-patient__old.pdf",
                    "patient/archive/2026-04-01__handout-patient__x.pdf")
 
-    def _legacy_lane(self, freeze=True, version=2):
-        """version=2 writes the byte-bound inventory (ADR-0039 A6); version=1 the superseded
-        names-only shape, kept as a fixture so the migration path stays testable."""
+    def _legacy_lane(self, freeze=True):
+        """Writes the lane and, with freeze, its byte-bound inventory (ADR-0039 A6)."""
         self.t.write("med/handouts/patient/2026-06-08__handout-patient__old.md", "old\n")
         self.t.write("med/handouts/patient/2026-06-08__handout-patient__old.pdf", b"%PDF-old")
         self.t.write("med/handouts/patient/archive/2026-04-01__handout-patient__x.pdf", b"%PDF-x")
         if freeze:
-            self.t.write("med/handouts/" + V.LEGACY_FREEZE, self._freeze_body(version))
+            self.t.write("med/handouts/" + V.LEGACY_FREEZE, self._freeze_body())
 
-    def _freeze_body(self, version=2, keys=None):
+    def _freeze_body(self, keys=None):
         keys = self.LEGACY_KEYS if keys is None else keys
-        if version == 1:
-            return "# frozen queue\n" + "".join(k + "\n" for k in keys)
         lines = ["# frozen queue", V.LEGACY_FREEZE_MARKER]
         for k in keys:
             with open(os.path.join(self.t.hout, k), "rb") as f:
@@ -157,22 +154,11 @@ class L15Tests(unittest.TestCase):
         self.assertIn("legacy-bytes-changed", cats)
         self.assertNotIn("legacy-lane-new-file", cats)   # the name is still inventoried
 
-    def test_legacy_v1_inventory_reds_until_migrated(self):
-        self._legacy_lane(version=1)
-        self.assertIn("legacy-freeze-unversioned", self.cats())
-
-    def test_legacy_v1_reds_even_though_names_all_match(self):
-        """The v1 red is about the FORMAT, not about lane contents — otherwise an unmigrated
-        inventory would keep passing and the mechanism would go unadopted."""
-        self._legacy_lane(version=1)
-        cats = self.cats()
-        self.assertEqual(cats, ["legacy-freeze-unversioned"])
-
     def test_legacy_v2_bare_line_is_a_downgrade_and_reds(self):
         """A single bare line inside a v2 inventory would let one file escape hashing. The version
         comes from the marker, so a bare entry is malformed — never a per-line fallback to v1."""
         self._legacy_lane()
-        body = self._freeze_body(2).replace(
+        body = self._freeze_body().replace(
             "  " + self.LEGACY_KEYS[1] + "\n", "  " + self.LEGACY_KEYS[1] + "\n").splitlines()
         body = [ln for ln in body if not ln.endswith(self.LEGACY_KEYS[1])]
         body.append(self.LEGACY_KEYS[1])          # re-add it in the v1 (bare) shape
@@ -182,14 +168,14 @@ class L15Tests(unittest.TestCase):
 
     def test_legacy_v2_conflicting_duplicate_entry_reds(self):
         self._legacy_lane()
-        body = self._freeze_body(2)
+        body = self._freeze_body()
         body += "%s  %s\n" % ("0" * 64, self.LEGACY_KEYS[0])
         self.t.write("med/handouts/" + V.LEGACY_FREEZE, body)
         self.assertIn("legacy-freeze-conflicting-entry", self.cats())
 
     def test_legacy_marker_after_entries_still_reds(self):
-        """Marker placement must not create a window: entries above a late marker parse as v1 and
-        the whole inventory is then malformed under v2, never silently half-bound."""
+        """Marker placement must not create a window: entries above a late marker are malformed,
+        never silently half-bound."""
         self._legacy_lane()
         keys = "".join(k + "\n" for k in self.LEGACY_KEYS)
         self.t.write("med/handouts/" + V.LEGACY_FREEZE,
@@ -222,65 +208,6 @@ class L15Tests(unittest.TestCase):
         self.t.write("med/handouts/" + self.LEGACY_KEYS[0], "edited\n")
         self.assertIn("legacy-bytes-changed", self.cats())
 
-    def test_migrate_legacy_v1_to_v2_binds_current_bytes(self):
-        self._legacy_lane(version=1)
-        args = types.SimpleNamespace(root=self.t.root, handle="testperson")
-        self.assertEqual(CLI._cmd_migrate_legacy(args), 0)
-        frozen = V.read_freeze(self.t.hout)
-        self.assertEqual(frozen.version, 2)
-        self.assertEqual(sorted(frozen.entries), sorted(self.LEGACY_KEYS))
-        self.assertEqual(self.cats(), [])
-        self.t.write("med/handouts/" + self.LEGACY_KEYS[1], b"%PDF-EDITED-AFTER-MIGRATION")
-        self.assertIn("legacy-bytes-changed", self.cats())
-
-    def test_migrate_legacy_refuses_an_already_bound_inventory(self):
-        """Re-hashing a v2 inventory would re-bless mutated bytes — the laundering command the
-        closed lane exists to prevent."""
-        self._legacy_lane()
-        args = types.SimpleNamespace(root=self.t.root, handle="testperson")
-        with open(os.path.join(self.t.hout, V.LEGACY_FREEZE), "rb") as f:
-            before = f.read()
-        self.t.write("med/handouts/" + self.LEGACY_KEYS[0], "mutated\n")
-        self.assertEqual(CLI._cmd_migrate_legacy(args), 2)
-        with open(os.path.join(self.t.hout, V.LEGACY_FREEZE), "rb") as f:
-            self.assertEqual(f.read(), before)     # untouched
-        self.assertIn("legacy-bytes-changed", self.cats())   # and the mutation still reds
-
-    def test_migrate_legacy_never_admits_a_new_path(self):
-        self._legacy_lane(version=1)
-        self.t.write("med/handouts/patient/2026-07-20__handout-patient__sneaked.pdf", b"%PDF-new")
-        args = types.SimpleNamespace(root=self.t.root, handle="testperson")
-        self.assertEqual(CLI._cmd_migrate_legacy(args), 0)
-        frozen = V.read_freeze(self.t.hout)
-        self.assertEqual(sorted(frozen.entries), sorted(self.LEGACY_KEYS))
-        self.assertIn("legacy-lane-new-file", self.cats())   # the post-adoption write still reds
-
-    def test_migrate_legacy_drops_entries_absent_from_disk(self):
-        self._legacy_lane(version=1)
-        os.remove(os.path.join(self.t.hout, self.LEGACY_KEYS[2]))
-        args = types.SimpleNamespace(root=self.t.root, handle="testperson")
-        self.assertEqual(CLI._cmd_migrate_legacy(args), 0)
-        frozen = V.read_freeze(self.t.hout)
-        self.assertEqual(sorted(frozen.entries), sorted(self.LEGACY_KEYS[:2]))
-        self.assertEqual(self.cats(), [])
-
-    def test_migrate_legacy_refuses_noncontained_and_symlinked_entries(self):
-        outside = os.path.join(self.t.root, "outside-legacy.pdf")
-        with open(outside, "wb") as f:
-            f.write(b"%PDF-outside")
-        self._legacy_lane(version=1)
-        args = types.SimpleNamespace(root=self.t.root, handle="testperson")
-        # (a) a traversal key must never be hashed (it would bless a file outside the lane)
-        self.t.write("med/handouts/" + V.LEGACY_FREEZE,
-                     "# frozen queue\n../../../outside-legacy.pdf\n")
-        self.assertEqual(CLI._cmd_migrate_legacy(args), 2)
-        # (b) a symlinked lane entry must not be migrated into a binding either
-        self.t.write("med/handouts/" + V.LEGACY_FREEZE, self._freeze_body(1))
-        link = os.path.join(self.t.hout, self.LEGACY_KEYS[1])
-        os.remove(link)
-        os.symlink(outside, link)
-        self.assertEqual(CLI._cmd_migrate_legacy(args), 2)
-
     def test_legacy_archive_entry_bytes_changed_red(self):
         """The archive sub-lane is byte-bound too — every other mutation bite edits a FLAT file, so
         without this one the binding could be disabled for archive/** with the suite green
@@ -290,11 +217,10 @@ class L15Tests(unittest.TestCase):
         self.assertIn("legacy-bytes-changed", self.cats())
 
     def test_legacy_v2_garbled_line_reds_via_the_per_line_check(self):
-        """A short/non-hex digest never reaches `entries`, so the trailing all-hashed sweep cannot
-        see it — this is the per-line branch's unique coverage (red-team 2026-08-09)."""
+        """A short/non-hex digest reds on its own line, even when its path names no lane file."""
         self._legacy_lane()
         self.t.write("med/handouts/" + V.LEGACY_FREEZE,
-                     self._freeze_body(2) + "abc123  patient/whatever.pdf\n")
+                     self._freeze_body() + "abc123  patient/whatever.pdf\n")
         self.assertIn("legacy-freeze-malformed", self.cats())
 
     def test_legacy_unreadable_inventory_reds_as_its_own_category(self):
@@ -345,52 +271,6 @@ class L15Tests(unittest.TestCase):
         # the lane is therefore still repairable: a clean re-run succeeds
         self.assertEqual(CLI._cmd_freeze_legacy(args), 0)
         self.assertEqual(self.cats(), [])
-
-    def test_migrate_legacy_torn_write_leaves_the_v1_inventory_intact(self):
-        """Negative control for the temp-file + os.replace shape: writing in place would leave a
-        truncated inventory here (red-team 2026-08-09 — the atomicity claim had no bite)."""
-        self._legacy_lane(version=1)
-        fpath = os.path.join(self.t.hout, V.LEGACY_FREEZE)
-        with open(fpath, "rb") as f:
-            before = f.read()
-        args = types.SimpleNamespace(root=self.t.root, handle="testperson")
-        with mock.patch("os.fsync", side_effect=OSError("EIO")):
-            self.assertEqual(CLI._cmd_migrate_legacy(args), 2)
-        with open(fpath, "rb") as f:
-            self.assertEqual(f.read(), before)          # untouched v1, never a torn file
-        self.assertEqual(V.read_freeze(self.t.hout).version, 1)
-        self.assertFalse(os.path.exists(os.path.join(self.t.hout, ".legacy-frozen.migrating")))
-        self.assertEqual(CLI._cmd_migrate_legacy(args), 0)   # and migration is still possible
-
-    def test_migrate_legacy_post_commit_failure_reports_the_truth(self):
-        """If only the durability barrier fails AFTER os.replace landed, the message must not claim
-        the old inventory survived — that steers the operator onto the one re-bless path."""
-        self._legacy_lane(version=1)
-        args = types.SimpleNamespace(root=self.t.root, handle="testperson")
-        real_fsync = os.fsync
-
-        def fail_on_dir(fd):
-            if stat.S_ISDIR(os.fstat(fd).st_mode):
-                raise OSError("EINVAL")
-            return real_fsync(fd)
-
-        buf = io.StringIO()
-        with mock.patch("os.fsync", side_effect=fail_on_dir), contextlib.redirect_stdout(buf):
-            rc = CLI._cmd_migrate_legacy(args)
-        self.assertEqual(rc, 2)
-        out = buf.getvalue()
-        self.assertIn("WAS applied", out)
-        self.assertNotIn("existing inventory retained", out)
-        self.assertEqual(V.read_freeze(self.t.hout).version, 2)   # the state the message describes
-        self.assertEqual(self.cats(), [])
-
-    def test_migrate_legacy_refuses_missing_or_malformed_inventory(self):
-        self._legacy_lane(freeze=False)
-        args = types.SimpleNamespace(root=self.t.root, handle="testperson")
-        self.assertEqual(CLI._cmd_migrate_legacy(args), 2)       # nothing to migrate
-        self.t.write("med/handouts/" + V.LEGACY_FREEZE,
-                     V.LEGACY_FREEZE_MARKER + "\nnot-a-hashed-line\n")
-        self.assertEqual(CLI._cmd_migrate_legacy(args), 2)       # structurally untrustworthy
 
     def test_legacy_lane_without_freeze_red(self):
         # fail closed: a legacy lane with no frozen inventory cannot be told from new writes

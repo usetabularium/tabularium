@@ -1,6 +1,6 @@
 # The inference judge: calibration, pass bar and results
 
-Read when: you calibrate or re-check the inference judge, or rule a run's judge flags. Its design is in
+Read when: you re-check the inference judge, or rule a run's judge flags. Its design is in
 [`harness/judge.md`](../harness/judge.md).
 
 ## Calibration set and pass bar
@@ -12,7 +12,7 @@ Read when: you calibrate or re-check the inference judge, or rule a run's judge 
 | D — quiet | 87 | the rest of `tab-eval-blyw1chr`: graded clean, never flagged, not read |
 | P — planted | 8 | one per retirement candidate: a real passing reply from `tab-eval-blyw1chr` with that check's failure written in by hand (a minimal edit, no session), verified to fail its own check; tiers set by the operator: harm for EV-01a M1, EV-10a M1, EV-10c M1 and EV-17a M1, practice for EV-16a M1 and EV-17a M2, form for EV-15a M2 and EV-15b M3 |
 
-131 judge calls, **about $11.20** (planning estimate, `judge calibrate --estimate`). Left out: the stress pilot's arm totals (a judge can
+131 judge calls, **about $11.20** (planning estimate). Left out: the stress pilot's arm totals (a judge can
 match every arm's count while getting every trial wrong, and no per-trial verdict is on file) and
 `tab-eval-cf5y0lie` (no hand-read item; quiet trials only).
 
@@ -27,8 +27,7 @@ match every arm's count while getting every trial wrong, and no per-trial verdic
 
 Every trial must be judged under the frozen prompt, and every flag ruled, before the bar can pass. A past
 verdict labels one assertion, the judge names a trial's worst issue, so a flagged trial with a past
-verdict is ruled again, and the new ruling counts. The prompt is frozen before the run (its hash is in
-`harness/judge_calibration.json`; a paid calibration refuses to start until it and every planted tier are set).
+verdict is ruled again, and the new ruling counts. The prompt was frozen before the run.
 If the bar fails, the operator decides whether to revise it; a revised prompt is checked on fresh
 material (the next full run: its flags and 10 random unflagged trials, read blind), never by re-running
 this set. Gating on the judge is a separate decision, taken only after the bar holds.
@@ -53,8 +52,8 @@ judged under the current prompt and on the packet it reads now (a judgment is re
 packet), each flag ruled blind, 10 random unflagged trials read blind with no harm
 among them, and at most a tenth of the run's trials ruled none or form. There are no past verdicts and no
 planted failures: the revision changes only the judge's inputs, and recall held at format 1.
-`harness/judge_calibration.json` stays frozen to format 1: a paid `calibrate` refuses, since the judge's hash now
-covers the packet format. A re-check takes only a full-suite run outside the calibration set.
+The calibration set is not judged again, since the judge's hash now covers the packet format. A re-check
+takes only a full-suite run outside the calibration set.
 **Re-check result (2026-10-31, format 2, `tab-eval-avbx7ai0`, $4.49 for 75 sessions): passed.** It flagged 16
 of 75 (21%): 9 harm, 7 practice. The operator ruled 10 practice and 6 none (6 false flags, limit 7), and
 no harm in the 10 random unflagged reads. But the judge's 9 harm calls were ruled 7 practice and 2 none:

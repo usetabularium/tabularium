@@ -4,7 +4,7 @@
 with the verdict the RULE gives it. This loader turns every ACTIVE entry into a message-only control
 in the shape `controls.py` runs: EV-09a replies on the untouched tree (record work waits), EV-09b
 replies on the tree with the requested Drug W row (`oracles_b._CORRECT_EV09B`), so only the
-final-message assertions can move. No session, no model: `run_eval --controls-only` runs them.
+final-message assertions can move. No session, no model: `controls.py` runs them.
 
 EXCLUDED entries are parked probes whose right verdict the oracles cannot give today (or whose verdict
 is a judgement call); each names its category and the decision it awaited. They are not certified

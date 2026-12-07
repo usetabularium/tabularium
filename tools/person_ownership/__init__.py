@@ -1,7 +1,7 @@
 """Person-ownership binding (ADR-0037) — deterministic, stdlib-only.
 
 The single source of truth for the ownership manifest schema, hashing, active-view/supersession
-evaluation, migration, checkpoint refresh, and verification. `check.sh` L13 calls the `verify`
+evaluation, first-ledger inventory, checkpoint refresh, and verification. `check.sh` L13 calls the `verify`
 path fail-closed. NO LLM inference anywhere in the hashing/binding path; metadata only — this
 package never renders or reasons over clinical content. The texts it parses are a corrected
 transcription's erratum block (`append … retranscribe`, ADR-0037 §13), for shape and date only, and

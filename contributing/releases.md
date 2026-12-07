@@ -49,7 +49,7 @@ tag message is not a tracked file, so no other sweep sees it. **A release that i
 to the public copy word for word**, so a public adopter reads it too.
 
 Which release goes public, and when, is the operator's call, and a release is exported only after it is cut:
-`checks/topics/relay-and-export.md` → *The flip-time export* (ADR-0066). The release in use by care is
+`checks/topics/relay-and-export.md` → *The release export* (ADR-0066). The release in use by care is
 unaffected either way.
 
 **Cutting it — in the main checkout**, which has the render environment. No hook tests what a tag

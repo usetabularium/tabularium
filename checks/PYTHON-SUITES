@@ -11,6 +11,7 @@ evals/harness/test_scores.py
 evals/harness/test_stress.py
 tools/claude-hooks/test_context_health.py
 tools/claude-hooks/test_registry_guard.py
+tools/claude-plugin/test_claude_plugin.py
 tools/handout_attest/test_attest.py
 tools/interview_capture/test_interview_capture.py
 tools/original_view/test_view.py

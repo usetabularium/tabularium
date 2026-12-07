@@ -50,7 +50,7 @@ grammar — comments, quoting, line joins, nested substitutions — is specified
 exception while deciding denies when the raw input names a protected file, a pointer or the registry,
 and a command that cannot be tokenised is denied when it does.
 
-## A private-mode person's originals (ADR-0029 point 12)
+## A private-mode person's originals (ADR-0082 point 13)
 
 The same hook keeps a **private-mode person's unredacted originals** out of every session. A person
 is in scope when their `profile.md` carries the private-mode marker (a profile that exists but cannot
@@ -63,10 +63,10 @@ the pipeline's id-to-file-name map, `.never-api-source-map.json`, is never read 
 person's identity file of kept details or its fill-in form — any file whose name ends in
 `.never-api-identity.json`, anywhere, existing or not yet (a copy and a read of the copy can share one
 line), snapshot copies included, and any existing file whose name holds `never-api-identity`, an
-editor's backup or copy of either (ADR-0029 control C1). A word that only mentions that marker names no file. A grep-family search pattern is data, never a file, so
+editor's backup or copy of either (ADR-0082 point 13). A word that only mentions that marker names no file. A grep-family search pattern is data, never a file, so
 naming a protected path there runs. Why it exists: the keystone's profile-first rule alone does not
 stop a session reading a new scan in the same step as the profile, before it sees the marker
-(ADR-0029 point 12).
+(ADR-0082 point 13).
 
 - **Denied** — a read that could hand an original to the model:
   - `Read` of an original; a content-mode `Grep` over one, over a lane, over the person's folder or
@@ -108,7 +108,7 @@ stop a session reading a new scan in the same step as the profile, before it see
   folder above one (the person's folder or `med/`, or a `patients/` folder holding a marked person); a
   glob pattern that matches one on disk; or a variable assigned on the line that holds one. A session
   can check its own command against that class without reading anything protected.
-- **The handouts of a person with kept details** (ADR-0029 control C1; an identity file in their folder): in their
+- **The handouts of a person with kept details** (ADR-0082 point 13; an identity file in their folder): in their
   `med/handouts/`, a final render — the sealed PDF, or any output other than Markdown, the attestation
   and `*.draft.pdf`/`*.draft.txt` — carries their details, filled in at the seal, and is refused like
   an original (a folder search too, unless a positive glob keeps it to Markdown). The draft shows the

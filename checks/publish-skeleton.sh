@@ -2,14 +2,12 @@
 # publish-skeleton.sh — build a PII-free public export of the reusable system skeleton and
 # (optionally) push it to a remote the operator names EXPLICITLY. Run from the repo root.
 #
-# WHAT THIS IS, SINCE ADR-0050 (2026-09-06). This was the export half of a firewall that also ran at
-# every session (guards L9/L12/L18) because the product and the family's records shared one tree.
-# They no longer do: DEV holds the product and never a record, CARE holds the records and is never
-# developed. Those three guards are retired; THIS script survives, slimmed, as the **flip-time gate**
-# — the one moment ADR-0013's identity-AND-clinical-fingerprint control still has something to do,
-# because a public flip must not carry an authoring accident out of any tree it is run from. It is
-# tracked product now (it holds no token — the classes live outside every work tree, ADR-0050 A2),
-# so git supplies the history and conflict detection the old tracked digest sidecar stood in for.
+# WHAT THIS IS (ADR-0050). DEV holds the product and never a record; CARE holds the records and is
+# never developed. This script is the **release export gate** — the one place ADR-0013's
+# identity-AND-clinical-fingerprint control still has something to do, because a public release must not
+# carry an authoring accident out of any tree it is run from. It is tracked product (it holds no
+# token — the classes live outside every work tree, ADR-0050 A2), so git supplies its history and
+# conflict detection.
 #
 # SAFETY MODEL:
 #  - Exports an ALLOW-LIST only — never a push of the local repo. Publishing is always an export carrying
@@ -22,8 +20,7 @@
 #    export: without a tag there is no commit, no tag and nothing to push, only the scan.
 #  - The public copy's history is its releases: the first is a root commit, each later one APPENDS one
 #    commit to the public main. Nothing is force-pushed, and DEV's own history never enters it.
-#  - Pushes only with --push, and only to an EXPLICIT $REMOTE — there is deliberately NO default remote
-#    (an old default pointed at a torn-down repository; stale-narrative fix 2026-07-04).
+#  - Pushes only with --push, and only to an EXPLICIT $REMOTE — there is deliberately NO default remote.
 #  - NEVER touches the local repo or its .git.
 #
 # Usage:
@@ -36,8 +33,8 @@ set -euo pipefail
 # re-target every `git` below at the REAL repo: `git init -q` re-initialises it (core.bare flip),
 # `git add -A` replaces the in-flight index, and the export commit + `git branch -M main` land on the
 # live branch — the header promise ("NEVER touches the local repo or its .git") holds only with these
-# unset. Same hazard + same line as retire-worktree.sh (2026-07-19 pinned cause); re-found in the
-# publisher by the 2026-08-23 technical audit (the selftest runs this script under the pre-commit hook).
+# unset. Same hazard + same line as retire-worktree.sh (the selftest runs this script under the
+# pre-commit hook).
 unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_COMMON_DIR GIT_PREFIX GIT_OBJECT_DIRECTORY
 SRC="$(cd "$(dirname "$0")/.." && pwd)"
 REMOTE="${REMOTE:-}"
@@ -165,7 +162,7 @@ ALLOW=(
   # Shows the private-mode identifier file in Finder at intake (a number page's setup, tools/private-mode/numbers/).
   checks/reveal-private-id.sh
   checks/setup-mac.sh
-  # The care-side release notice (ADR-0055 companion, accepted 2026-10-25): the shipped installer wires
+  # The care-side release notice (ADR-0055 companion): the shipped installer wires
   # its adapter and the /update skill into every care instance.
   checks/release-notice.sh
   checks/publish-skeleton.sh
@@ -191,21 +188,31 @@ ALLOW=(
   # FILE, not the directory, on the claude-hooks precedent: a future skill must be promoted
   # deliberately, never swept in by a directory entry.
   tools/claude-skills/architect/SKILL.md
-  # The private-mode session declaration (ADR-0029 point 10) — same reasoning, same
+  # The private-mode session declaration (tools/private-mode/README.md) — same reasoning, same
   # file-not-directory rule.
   tools/claude-skills/private/SKILL.md
-  # The guard-admission skill (ADR-0059 point 4; promoted to ship by the operator on
-  # 2026-10-11): CONTRIBUTING.md names it as the first step for any new or tightened control, so an
+  # The guard-admission skill (ADR-0059 point 4): CONTRIBUTING.md names it as the first step for any
+  # new or tightened control, so an
   # export without it would carry a dangling pointer. The installer puts it in development trees only.
   tools/claude-skills/guard-admission/SKILL.md
-  # The update skill (ADR-0055 companion, accepted 2026-10-25): the release notice points to it, and
+  # The update skill (ADR-0055 companion): the release notice points to it, and
   # the installer puts it in care trees only. Same file-not-directory rule.
   tools/claude-skills/update/SKILL.md
   # The skills folder's own README: one line per skill and how to install them.
   tools/claude-skills/README.md
+  # The essence plugin, for questions only, and the marketplace file that lists it. Named file by
+  # file, on the claude-hooks precedent: a new plugin file is promoted deliberately.
+  .claude-plugin/marketplace.json
+  tools/claude-plugin/README.md
+  tools/claude-plugin/essence.md
+  tools/claude-plugin/.claude-plugin/plugin.json
+  tools/claude-plugin/hooks/hooks.json
+  tools/claude-plugin/hooks/essence.sh
+  tools/claude-plugin/agents/fact-checker.md
+  tools/claude-plugin/test_claude_plugin.py
   reference-library/README.md
   _shared/README.md
-  # --- evals/ (ADR-0049 publish posture, decided 2026-09-06) -----------------------------------
+  # --- evals/ (ADR-0049 publish posture) -----------------------------------
   # The behavioral suite ships: a recipient adapting this skeleton should be able to eval their own
   # adaptation, and the cases are synthetic by construction (`evalperson-*`, `Drug X`, `LAB-KFN`).
   # `evals/results/` (the run ledgers and score file) is tracked in DEV and never ships: no ALLOW entry, and deny-listed below.
@@ -231,24 +238,20 @@ ALLOW=(
 )
 readonly ALLOW
 # `readonly` + exactly one consumer loop below: the array cannot be replaced between its declaration
-# and the copy, so what a reader sees above is what ships. Until 2026-09-06 the block's exact bytes
-# were also digest-checkpointed in a tracked sidecar, because this script was UNTRACKED and a
-# clobber that silently dropped a required path would otherwise have been invisible (ADR-0036 D3).
-# ADR-0050 makes the script tracked product: git now carries its history and detects the conflict,
-# the sidecar (`checks/firewall-registry.sha`) and its refresh tool are deleted, and this preflight
-# is the copy loop's own fail-closed check — every ALLOW entry must exist and be nonempty.
-# SELF-SCAN (new since this file joined its own ALLOW list): the export now contains this script, so
-# the scans below read its own bytes. Its prose therefore has to stay token-free, exactly as every
-# other shipped file does — that is the whole reason the class-maintenance history was moved out
-# rather than merely trimmed. Two shapes to be careful of when editing: a registry atom quoted in a
-# comment (the old failure), and two brand words landing ADJACENT in the wrapped-brand awk's own
-# source, which it would then flag in itself. Both are caught by running a dry export.
+# and the copy, so what a reader sees above is what ships. The script is tracked product (ADR-0050):
+# git carries its history and detects a conflicting edit, and this preflight is the copy loop's own
+# fail-closed check — every ALLOW entry must exist and be nonempty.
+# SELF-SCAN: the export contains this script, so the scans below read its own bytes. Its prose
+# therefore has to stay token-free, exactly as every other shipped file does. Two shapes to be
+# careful of when editing: a registry atom quoted in a comment, and two brand words landing ADJACENT
+# in the wrapped-brand awk's own source, which it would then flag in itself. Both are caught by
+# running a dry export.
 # --- DENY-LIST: must never appear in the export (belt to the allow-list's braces) ---
 # docs/strategy = private packaging/licensing notes; docs/ as a whole is not exported (the rest
 # of it is local to DEV's main checkout, never tracked).
 # _archive = transient-helper cold storage (ADR-0030), PII-laden operational history — never ships.
-# NB this script itself is no longer denied: it carries no token (ADR-0050 A2) and IS product now, so
-# the self-reference trap that kept it out of its own export is over. Nothing may be in both lists.
+# NB this script itself is not denied: it carries no token (ADR-0050 A2) and IS product. Nothing may
+# be in both lists.
 # evals/results = the eval run ledgers, their sidecars and the score file: tracked in DEV, never an
 # ALLOW entry, and denied here as a belt, because `evals/harness` IS allow-listed and a sibling
 # `results/` is exactly the kind of directory a future ALLOW edit could sweep in by widening one entry to `evals`.
@@ -257,7 +260,7 @@ DENY=( patients _shared/med _shared/nmed reference-library/index.md reference-li
 # A release build goes into an empty folder: a folder that already holds a build would merge its files, and
 # its .git would keep an unpublished commit under the new one.
 # DEST is overridable (PUBLISH_DEST) so the selftest bite-test can pin the export inside its own
-# fixture and reap it; unset (every real run) it is identical to before — a fresh mktemp dir.
+# fixture and reap it; unset (every real run) it is a fresh mktemp dir.
 DEST="${PUBLISH_DEST:-$(mktemp -d)/tabularium}"; DEST="${DEST%/}"; mkdir -p "$DEST"
 if [ -n "$TAG" ]; then
   _dest_list="$(ls -A "$DEST")" || { echo "ABORT: cannot list PUBLISH_DEST; failing closed." >&2; exit 1; }
@@ -268,7 +271,6 @@ fi
 #   output. Without it a trailing-slash PUBLISH_DEST makes $_NOTICE ".../export//NOTICE.md" (double slash)
 #   which no longer matches ".../export/NOTICE.md" — a fail-CLOSED false positive (top-level NOTICE would
 #   abort), never a leak. Unreachable on real runs (default DEST has no trailing slash) but cheap to harden.
-#   (Firewall red-team nit, 2026-07-06.)
 for p in "${ALLOW[@]}"; do
   _srcp="$BUILD_SRC/$p"
   if [ -L "$_srcp" ]; then
@@ -305,7 +307,7 @@ done
 
 # --- prune OS/editor cruft (cp -a bypasses .gitignore, so .DS_Store et al. ride along) ---
 # These carry no PII (firewall passes them) but would ship in the published skeleton — strip them.
-# Host-portable: BSD find + bash 3.2 (ADR-0020). Mirrors the .gitignore entries (cc-prompt 009).
+# Host-portable: BSD find + bash 3.2 (ADR-0020). Mirrors the .gitignore entries.
 find "$DEST" \( -name .DS_Store -o -name '._*' -o -name Thumbs.db -o -name '*.pyc' \) -delete
 find "$DEST" -type d -name __pycache__ -prune -exec rm -rf {} \; 2>/dev/null || true
 
@@ -317,20 +319,18 @@ find "$DEST" -type d -name __pycache__ -prune -exec rm -rf {} \; 2>/dev/null || 
 #
 # THE CLASSES ARE NOT DESCRIBED HERE, AND MUST NOT BE. This file is tracked product and ships in the
 # export it builds; the token set lives in ONE file outside every work tree (ADR-0050 A2) and this
-# script sources it below. The maintenance history that used to sit here — which atom was widened
-# when, which prose look-alike it collided with, which case dates joined — named those atoms in
-# plain text and was removed with the ADR-0050 Part B retirement (2026-09-06). It survives where it
-# belongs: in the registry file's own comments, in ADR-0013/0027 abstractly, and in the operator's
-# CARE instance. If a class needs changing, edit the registry, not this script.
+# script sources it below. Notes on the classes belong in the registry file's own comments and,
+# abstractly, in ADR-0013/0027 — never here, where they would name atoms in plain text. If a class
+# needs changing, edit the registry, not this script.
 #
 # Upkeep rule (ADR-0013 point 5), stated abstractly because it is the
 # rule that keeps the enumerated-token model honest: before a relay or an export, the operator adds
 # the handles, identifying particulars and newly distinctive clinical tokens of
 # everything filed since the registry last changed (private-mode tokens join their own file at
-# intake). A token never ADDED is invisible to every scan here; that limit is the reason the flip
+# intake). A token never ADDED is invisible to every scan here; that limit is the reason a release
 # is also an eyeball, not only a script.
 # ---- firewall token registry (ADR-0050 Part A2) ----------------------------------------------
-# The PII_* class lines used to live here. They now live in ONE file outside every git work
+# The PII_* class lines live in ONE file outside every git work
 # tree, named by the untracked one-line config checks/FIREWALL-REGISTRY (the checks/OFFSITE-DEST
 # pattern) — so a session running in this repository cannot print them. checks/relay-scan.sh,
 # checks/install-instance.sh and checks/snapshot.sh resolve it exactly the same way.
@@ -390,7 +390,7 @@ export LC_ALL="$FW_LC"
 
 PII_REST="$PII_CLINICAL|$PII_BRAND"
 echo "== PII firewall scan =="
-# --- symlink guard (Tier-S red-team 2026-07-08, MUST-FIX): cp -a preserves symlinks WITHOUT
+# --- symlink guard: cp -a preserves symlinks WITHOUT
 # dereferencing, and a symlink is invisible to every scan layer — the content greps do not follow
 # links, the binary loop below walks -type f only, and the filename scan sees the link's own name
 # but never its TARGET path; yet `git add -A` commits the link as a blob whose content IS that
@@ -404,10 +404,9 @@ if [ -n "$_SL" ]; then
   echo "ABORT: symlink(s) in export (above) — link targets are unscannable by the firewall; failing closed. Ship real files instead." >&2
   rm -rf "$DEST"; exit 1
 fi
-# --- binary allowlist (firewall audit 2026-07-08): every content scan below runs with -I, which
+# --- binary allowlist: every content scan below runs with -I, which
 # SKIPS binary files wholesale — safe only while the ONLY binaries shipped are the OFL woff/woff2
-# fonts (no readable text; ADR-0032). That caveat was prose ("revisit if…"); this makes it
-# executable: any OTHER binary in the export (a PDF, an image, a .docx — containers that can carry
+# fonts (no readable text; ADR-0032). So any OTHER binary in the export (a PDF, an image, a .docx — containers that can carry
 # text the -I scans would never read) ABORTS. The arbiter is grep's own classifier — exactly the
 # files the -I scans will skip are the files asserted here, so the two cannot drift apart. A file
 # grep cannot READ (rc≥2) also lands in the abort branch unless it is a vetted font — fail closed.
@@ -423,20 +422,18 @@ while IFS= read -r _bf; do
   fi
 done < <(find "$DEST" -type f)
 # Identity class: the TOP-LEVEL NOTICE.md and CITATION.cff ONLY are exempt — the operator's own name
-# there is a deliberate, operator-chosen SELF-disclosure (LICENSING-NOTES 2026-07-04; ADR-0013 point 3;
+# there is a deliberate, operator-chosen SELF-disclosure (LICENSING-NOTES; ADR-0013 point 3;
 # ADR-0035 point 3). Every OTHER file still aborts on an identity token; and
 # both files are still scanned for every other class (clinical/brand/consent). The exemption is
 # anchored to the EXACT paths $DEST/NOTICE.md and $DEST/CITATION.cff (see $_NOTICE and $_CITATION below),
 # NOT a basename --exclude: a basename match would also exempt any NESTED file that merely shares a name
 # (e.g. adr/NOTICE.md) and let an identity token ride out inside it. Full-path anchored, so only the two
-# export-root files are exempt and every same-named nested file still aborts (firewall red-team 2026-07-06).
+# export-root files are exempt and every same-named nested file still aborts.
 # -I on every scan grep: skip BINARY files (the bundled woff/woff2 fonts, ADR-0032). A coincidental byte
 # match inside a font would otherwise print "Binary file … matches" and ABORT a legitimate export; the fonts
-# carry no readable PII, and every TEXT file is still fully scanned (Part A step 4 / cc-prompts/029). CAVEAT:
-# today the ALLOW-list ships only OFL font binaries (no readable PII); if it ever adds a binary that could
-# carry TEXT PII — a PDF, an image, a .docx — revisit this, since -I would skip that file's PII too.
-# rc CAPTURED, never swallowed (cc-prompts/031 finding 5; the check.sh L9 per-path-rc lesson applied
-# at publish time): rc=1 = scanned clean; rc≥2 = the scan itself ERRORED (invalid ERE from a clobbered
+# carry no readable PII, and every TEXT file is still fully scanned. Any other binary aborts in the
+# binary allowlist above, because -I would skip its text too.
+# rc CAPTURED, never swallowed: rc=1 = scanned clean; rc≥2 = the scan itself ERRORED (invalid ERE from a clobbered
 # registry, unreadable file) — NOTHING was verified, so fail CLOSED and abort. Never echo the pattern.
 _fwrc=0
 FW_HITS="$(grep -rIniE "$PII_REST" "$DEST")" || _fwrc=$?
@@ -521,13 +518,12 @@ if [ "$_brand_wrapped_hit" -ne 0 ]; then
   echo "ABORT: PII tokens found in the export (wrapped brand phrase; locator withheld). Genericize the source, then retry." >&2
   rm -rf "$DEST"; exit 1
 fi
-# Identity scan. The render helper's month-array CARVE-OUT (2026-07-06) was retired 2026-09-29: the
-# helper prints a numeric footer date and carries no month names (ADR-0032 points 8 and 10), so it
-# is scanned like every other file. The top-level NOTICE.md and CITATION.cff below are the ONLY content
-# carve-outs left; keep it that way.
+# Identity scan. The render helper prints a numeric footer date and carries no month names (ADR-0032
+# points 8 and 10), so it is scanned like every other file. The top-level NOTICE.md and CITATION.cff
+# below are the ONLY content carve-outs; keep it that way.
 # TOP-LEVEL carve-outs, full-path anchored (NOT `--exclude=NOTICE.md`, a BASENAME match that
 # would also exempt any nested file named NOTICE.md — e.g. adr/NOTICE.md — and let an identity token
-# escape the scan; firewall red-team 2026-07-06). Exact-path anchored: only the export-root files
+# escape the scan). Exact-path anchored: only the export-root files
 # match, so a same-named nested file is scanned normally and still aborts.
 _NOTICE="$DEST/NOTICE.md"
 _CITATION="$DEST/CITATION.cff"
@@ -537,12 +533,9 @@ _id_scan(){
   grep -rIniE "$PII_IDENTITY" "$DEST" | while IFS= read -r _l; do
     [ -z "$_l" ] && continue
     # Exemptions anchor on the PATH FIELD (text before the first ':'), never the whole hit line — a
-    # case glob `*` crosses ':' too, so the old whole-line shapes were CONTENT-FORGEABLE (red-team
-    # 2026-08-09: `index.html: © <token>` inside ANY site source satisfied the © carve-out and the
-    # token would have shipped). That site arm retired with `site/` on 2026-09-07 (ADR-0051); the
-    # anchoring rule it taught still governs the arm below. The second field must be a pure
-    # line number, or nothing is exempt —
-    # a filename containing ':' (legal in POSIX names) can no longer smuggle a fake path field.
+    # case glob `*` crosses ':' too, so a whole-line shape is CONTENT-FORGEABLE: a file's own text
+    # could mimic an exempt path. The second field must be a pure line number, or nothing is exempt —
+    # a filename containing ':' (legal in POSIX names) cannot smuggle a fake path field.
     _lp="${_l%%:*}"
     _ln="${_l#*:}"; _ln="${_ln%%:*}"
     case "$_ln" in ''|*[!0-9]*) _lp="" ;; esac
@@ -553,7 +546,7 @@ _id_scan(){
   done
   # Surface the SCAN grep's rc explicitly: pipefail alone is MASKABLE here — worse, a broken ERE
   # emits ZERO lines, the while runs zero iterations and exits 0, so the pipeline reports SUCCESS on
-  # a scan error (red-team 2026-07-08). Return 0 = scan completed (hits, if any, already printed);
+  # a scan error. Return 0 = scan completed (hits, if any, already printed);
   # ≥2 = the scan itself errored. PIPESTATUS must be read as the VERY NEXT statement after `done` —
   # inserting anything (even an echo) between them silently resets it to that new command's status.
   _idgrc="${PIPESTATUS[0]}"
@@ -587,14 +580,14 @@ if [ -n "$CG" ]; then
   echo "ABORT: PII tokens found in the export — consent-gated attribute without a consent marker (above)." >&2
   rm -rf "$DEST"; exit 1
 fi
-# --- filename scan (firewall audit 2026-07-08): the content scans above read file BODIES only —
+# --- filename scan: the content scans above read file BODIES only —
 # a token embedded in a file or directory NAME (the source-file naming convention embeds dates +
 # descriptions) would otherwise ship unscanned; the manifest eyeball was the only gate. Paths are
 # scanned RELATIVE to $DEST: the absolute prefix is not part of the export and may legitimately
 # carry a registry token (a local folder's own name; a selftest PUBLISH_DEST pinned
 # inside a fixture tree) — scanning absolute paths would false-abort every real run. Two steps
-# (enumerate, then grep the captured list) so each rc surfaces separately (cc-prompts/031
-# finding-5 lesson): a failed enumeration or a grep rc≥2 aborts — never "clean by silence".
+# (enumerate, then grep the captured list) so each rc surfaces separately: a failed enumeration or
+# a grep rc≥2 aborts — never "clean by silence".
 # NO carve-outs here: the two exempt FILES (top-level NOTICE.md, CITATION.cff) carry no token in their NAMES,
 # and a consent marker cannot live in a filename — a token-bearing path fails
 # closed and is renamed at the source. This block deliberately runs AFTER the content scans: the
@@ -633,7 +626,7 @@ echo "firewall: clean"
 for d in "${DENY[@]}"; do
   [ -e "$DEST/$d" ] && { echo "ABORT: denied path present in export: $d" >&2; rm -rf "$DEST"; exit 1; }
 done
-# STRUCTURAL belt to that literal one (WP8, 2026-09-06): every DENY entry names a path at the export
+# STRUCTURAL belt to that literal one: every DENY entry names a path at the export
 # ROOT, so a record directory NESTED under an allow-listed one — a `patients/` inside `_templates/`,
 # a `_shared/` inside `adr/` — is invisible to the loop above and to the filename scan (which greps
 # names for TOKENS, not for record shapes). `find` catches it by name wherever it sits. The export
@@ -718,14 +711,12 @@ if [ -n "$TAG" ] && [ -n "$REMOTE" ]; then
   fi
 fi
 git add -A
-# --- COMMIT-vs-MANIFEST parity (drift sweep 2026-08-01) ---------------------------------------
+# --- COMMIT-vs-MANIFEST parity ---------------------------------------
 # Everything above this line reasons about the FILESYSTEM the allow-copy built; `git add -A` then
-# applies the SHIPPED .gitignore, which can silently refuse a file the manifest just printed. That
-# is not hypothetical: on 2026-07-31 an unanchored `_inbox/` pattern matched the nested
-# `_templates/person/med/_inbox/` and dropped its README from the export COMMIT while leaving it in
-# the staging TREE — invisible locally (tracked-overrides-ignore) and invisible to the manifest,
-# caught only by the published clone's CI. The instance was fixed by anchoring; THIS is the detector,
-# and it covers every present and future ignore pattern rather than the one that bit us.
+# applies the SHIPPED .gitignore, which can silently refuse a file the manifest just printed (an
+# unanchored `_inbox/` also matches the nested `_templates/person/med/_inbox/`) — invisible locally
+# (tracked-overrides-ignore) and invisible to the manifest. THIS is the detector, and it covers
+# every present and future ignore pattern.
 # Fails CLOSED: any divergence in either direction aborts before the commit exists.
 _m_fs="$(find . -type f -not -path './.git/*' | sed 's|^\./||' | sort)"
 _m_git="$(git ls-files | sort)"

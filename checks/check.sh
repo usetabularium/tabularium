@@ -19,7 +19,7 @@
 #         a bite-test in checks/selftest.sh.
 set -uo pipefail
 # SELF_ROOT = the repo THIS check.sh belongs to — resolved from $0 BEFORE any cd ($0 may be a
-# relative path, which silently re-anchors to the linted tree after `cd "$ROOT"`; found 2026-07-17).
+# relative path, which silently re-anchors to the linted tree after `cd "$ROOT"`).
 # L13/L15 load their verifier packages from here, whatever tree is being linted.
 SELF_ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 # The release-name shape, defined once: `vMAJOR.MINOR.PATCH`, optionally `-slug` (the historical
@@ -32,9 +32,8 @@ is_release_name(){ case "$1" in ''|*[!A-Za-z0-9.-]*) return 1 ;; esac
 if [ "${1:-}" = "--release-name" ]; then is_release_name "${2:-}"; exit $?; fi
 # `--instance-mode` answers ONE question — what checkout family is this tree in, and what does that
 # family assert — and exits. It is how `checks/git-hooks/pre-push` and `checks/install-instance.sh`
-# get the answer instead of each carrying its own copy of the derivation (ADR-0050 point 7,
-# 2026-09-10: the same rule written three times is what made the worktree fix cost three fixes, and
-# what let the three copies disagree about one tree). No guard runs on this path.
+# get the answer instead of each carrying its own copy of the derivation (ADR-0050 point 7: three
+# copies of one rule can disagree about one tree). No guard runs on this path.
 IM_ONLY=0
 if [ "${1:-}" = "--instance-mode" ]; then IM_ONLY=1; shift; fi
 ROOT="${1:-$SELF_ROOT}"
@@ -120,8 +119,8 @@ loc_detail(){
 # read, or the roster itself cannot be listed. Run once patients/ is known to be a real directory.
 loc_scan(){
   local d
-  # A quoted glob, as L10 enumerates people: a folder name holding a line break reads as itself (the
-  # find-and-split this replaced misread one; review 2026-10-25). Dot-prefixed folders are included —
+  # A quoted glob, as L10 enumerates people: a folder name holding a line break reads as itself.
+  # Dot-prefixed folders are included —
   # L0 rejects them right after, but the locator rule must already know about them.
   { [ -r patients ] && [ -x patients ]; } || { LOC_ANY_PRIVATE=1; return; }
   for d in patients/*/ patients/.[!.]*/ patients/..?*/; do
@@ -149,25 +148,30 @@ loc_first(){
 # instance is therefore a property of the CHECKOUT FAMILY: one repository, one instance. This is the
 # only place that is worked out; L20 below, `checks/git-hooks/pre-push` and
 # `checks/install-instance.sh` all consume THIS answer (the hook and the installer via
-# `check.sh --instance-mode`). Three copies of one rule is what made the first version of this fix
-# cost three fixes and still let the copies disagree about the same tree.
+# `check.sh --instance-mode`). One copy, so the consumers cannot disagree about the same tree.
 #
 # It reports; it never decides. Every red, block and refusal stays with the caller — which is how the
 # asymmetry is kept: the CARE side (records to protect) reds hard, and DEV-side ambiguity is loud and
-# proceeds, because a wrong answer there costs a rerun, not a record (operator, 2026-09-10).
+# proceeds, because a wrong answer there costs a rerun, not a record.
 #
 # ONE outcome for every family we cannot verify — bare repository, `--separate-git-dir`, main tree
 # gone, unreadable marker: `status=unverifiable`, nothing inherited, said out loud, and the tree's own
-# marker governs exactly as it does in a plain clone. That collapse is deliberate. The version this
-# replaced asked `core.bare` first and let a `true` end the family read, so ONE config bit — a bit
-# this repository has already flipped by accident once (2026-07-06) and which can also arrive from
-# the environment with no file written — silently restored the pre-fix state in all three copies
-# (Tier-S red-team round 2, N1). No git config is consulted here at all now, and the exotic layouts
-# that round found (N2) land in the same harmless branch instead of being detected one by one.
+# marker governs exactly as it does in a plain clone. That collapse is deliberate. No git config is
+# consulted here at all: ONE config bit (`core.bare`, which can be flipped by accident or arrive from
+# the environment with no file written) must not end the family read, and the exotic layouts land in
+# the same harmless branch instead of being detected one by one.
 #
 # Locator discipline: `family=` IS an absolute path, because the callers need it to read a file. It
 # must never reach guard output — a directory name can carry a person handle (the L10/L20 rule).
-fam_git(){ env -u GIT_DIR -u GIT_WORK_TREE -u GIT_INDEX_FILE -u GIT_COMMON_DIR -u GIT_PREFIX -u GIT_OBJECT_DIRECTORY git "$@"; }
+# git, with the inherited git environment STRIPPED. check.sh runs from the ADR-0022 pre-commit hook,
+# which exports GIT_DIR/GIT_INDEX_FILE; those OVERRIDE discovery, so an unstripped `git` in a linted
+# FIXTURE tree would answer about the REAL repository (and a write through them can flip core.bare).
+l20_git(){ env -u GIT_DIR -u GIT_WORK_TREE -u GIT_INDEX_FILE -u GIT_COMMON_DIR -u GIT_PREFIX -u GIT_OBJECT_DIRECTORY git "$@"; }
+# read_one_line FILE -> ONE_LINE (its first non-blank line, trimmed, CRs dropped) and ONE_LINE_N (how
+# many non-blank lines it holds): the one-line read of the instance marker and the care release pin.
+read_one_line(){ local raw; raw="$(tr -d '\r' < "$1" | sed '/^[[:space:]]*$/d')"
+  ONE_LINE_N="$(printf '%s\n' "$raw" | sed '/^[[:space:]]*$/d' | wc -l | tr -d '[:space:]')"
+  ONE_LINE="$(printf '%s\n' "$raw" | head -1 | sed 's/^[[:space:]]*//; s/[[:space:]]*$//')"; }
 FAM_KIND=""      # main | worktree | nogit
 FAM_STATUS=""    # ok (a verified main work tree) | unverifiable | n/a (not a worktree)
 FAM_PATH=""      # the family's main work tree, absolute; empty unless status=ok
@@ -178,14 +182,13 @@ FAM_REASON=""    # one short phrase for the loud line; never a path
 # Exactly the stance L20 takes on a local marker: never followed through a link, a regular readable
 # file, exactly one line.
 fam_read_marker(){
-  local mm="$1/.tabularium-instance" mraw
+  local mm="$1/.tabularium-instance"
   [ -e "$mm" ] || [ -L "$mm" ] || { FAM_MSTATE="absent"; return 0; }
   if [ -L "$mm" ] || [ ! -f "$mm" ] || [ ! -r "$mm" ]; then
     FAM_MSTATE="bad"; FAM_REASON="the family's marker is not a readable regular file"; return 0
   fi
-  mraw="$(tr -d '\r' < "$mm" | sed '/^[[:space:]]*$/d')"
-  FAM_MARKER="$(printf '%s\n' "$mraw" | head -1 | sed 's/^[[:space:]]*//; s/[[:space:]]*$//')"
-  if [ "$(printf '%s\n' "$mraw" | sed '/^[[:space:]]*$/d' | wc -l | tr -d '[:space:]')" = "1" ]; then
+  read_one_line "$mm"; FAM_MARKER="$ONE_LINE"
+  if [ "$ONE_LINE_N" = "1" ]; then
     FAM_MSTATE="ok"
   else
     FAM_MSTATE="bad"; FAM_MARKER=""; FAM_REASON="the family's marker does not hold exactly one line"
@@ -197,11 +200,11 @@ family_resolve(){
   FAM_KIND="nogit"; FAM_STATUS="n/a"; FAM_PATH=""; FAM_MARKER=""; FAM_MSTATE="absent"; FAM_REASON=""
   command -v git >/dev/null 2>&1 || { FAM_REASON="git is not installed"; return 0; }
   [ -e .git ] || { FAM_REASON="no .git at this root"; return 0; }
-  fam_git rev-parse --is-inside-work-tree >/dev/null 2>&1 || { FAM_REASON="not a git work tree"; return 0; }
-  [ -z "$(fam_git rev-parse --show-prefix 2>/dev/null)" ] || { FAM_REASON="not at the top level of the work tree"; return 0; }
+  l20_git rev-parse --is-inside-work-tree >/dev/null 2>&1 || { FAM_REASON="not a git work tree"; return 0; }
+  [ -z "$(l20_git rev-parse --show-prefix 2>/dev/null)" ] || { FAM_REASON="not at the top level of the work tree"; return 0; }
   local gd gc
-  gd="$(fam_git rev-parse --git-dir 2>/dev/null)" || gd=""
-  gc="$(fam_git rev-parse --git-common-dir 2>/dev/null)" || gc=""
+  gd="$(l20_git rev-parse --git-dir 2>/dev/null)" || gd=""
+  gc="$(l20_git rev-parse --git-common-dir 2>/dev/null)" || gc=""
   if [ -z "$gd" ] || [ -z "$gc" ]; then FAM_REASON="git cannot name this tree's git directory"; return 0; fi
   if [ "$gd" = "$gc" ]; then                                  # a main checkout IS its own family
     FAM_KIND="main"; FAM_PATH="$(pwd)"; fam_read_marker "$FAM_PATH"; return 0
@@ -220,11 +223,11 @@ family_resolve(){
   # any linked worktree) whose common dir is this same family, and the family's git directory must
   # be that tree's own `.git`. Anything else is `unverifiable` — including a bare repository, whose
   # parent is not a work tree at all, and a separate git directory, which git itself cannot map back
-  # to its work tree (round 2, N2: the mapping is one-way, so do not pretend to invert it).
+  # to its work tree (the mapping is one-way, so do not pretend to invert it).
   cand="$(dirname "$fam")"
   if [ ! -d "$cand" ]; then FAM_REASON="the family's main work tree is missing"; return 0; fi
-  cgd="$(fam_git -C "$cand" rev-parse --git-dir 2>/dev/null)" || cgd=""
-  cgc="$(fam_git -C "$cand" rev-parse --git-common-dir 2>/dev/null)" || cgc=""
+  cgd="$(l20_git -C "$cand" rev-parse --git-dir 2>/dev/null)" || cgd=""
+  cgc="$(l20_git -C "$cand" rev-parse --git-common-dir 2>/dev/null)" || cgc=""
   if [ -z "$cgd" ] || [ "$cgd" != "$cgc" ]; then FAM_REASON="no main work tree beside the family's git directory"; return 0; fi
   case "$cgc" in
     /*) cabs="$(cd "$cgc" 2>/dev/null && pwd)" || cabs="" ;;
@@ -235,8 +238,8 @@ family_resolve(){
   if [ "$fam" != "$cand/.git" ]; then FAM_REASON="the family's git directory is not that tree's own .git"; return 0; fi
   # Every git-level test above passes for a git directory that merely SITS in a container directory
   # (`--separate-git-dir <box>/.git`): git reads `<box>` as a checkout root of the family while the
-  # real work tree is elsewhere, so the marker would be read from a directory that holds none
-  # (round 2, N2 / shape S4). A main checkout of THIS repository necessarily satisfies L0's own
+  # real work tree is elsewhere, so the marker would be read from a directory that holds none.
+  # A main checkout of THIS repository necessarily satisfies L0's own
   # precondition, so require it — the cheapest test that tells a work tree from a box.
   if [ ! -f "$cand/CLAUDE.md" ] || [ ! -d "$cand/checks" ]; then
     FAM_REASON="the tree beside the family's git directory is not a checkout of this repository"; return 0; fi
@@ -282,8 +285,8 @@ fi
 # HOST-PORTABILITY (ADR-0020): every "${CANON[@]}" loop below uses the ${CANON[@]+"${CANON[@]}"} form,
 # because on bash 3.2 (the macOS host) `set -u` treats an EMPTY array's "${arr[@]}" as an *unbound
 # variable* and aborts. CANON is empty on a patient-free tree (the published skeleton, or a fresh repo) —
-# the plain form crashed check.sh there instead of letting it pass green. Masked locally (real patients
-# keep CANON non-empty); only a patient-free tree exposes it. Regression: selftest.sh case "skeleton-safe".
+# the plain form would crash check.sh there instead of letting it pass green, and a tree whose
+# patients have a canonical document never shows it. Regression: selftest.sh case "skeleton-safe".
 CANON=()
 for p in patients/*/; do
   [ -f "${p}profile.md" ] && CANON+=("${p}profile.md")
@@ -319,9 +322,8 @@ done
 # Shared surname is NOT a trigger — we match each folder's basename as a whole word (grep -w).
 # Discovery is HOST-PORTABLE: a glob + parameter-expansion basename (no bash-4-only builtins, no
 # GNU-only find flags — the operator's host is macOS bash 3.2 / BSD userland). Portability is
-# lint-guarded in selftest.sh; see ADR-0020. (Earlier this used a Linux-sandbox-only construct that
-# ran red on the host — and a naive half-fix would have left this list empty, silently disabling the
-# highest-severity guard. Hence the tripwire below.)
+# lint-guarded in selftest.sh; see ADR-0020. (A discovery that enumerates nothing would silently
+# disable the highest-severity guard — hence the tripwire below.)
 PT=()
 for d in patients/*/; do
   [ -d "$d" ] || continue                 # no match → literal glob → skip
@@ -377,7 +379,7 @@ if [ "${#PT[@]}" -gt 0 ]; then
         hits="$(printf '%s\n' "$hits" | LC_ALL=C grep -av '^patients/[^:]*/med/sources/')"
         if [ -n "$hits" ] && { [ "$(loc "patients/$p")" != "patients/$p" ] || [ "$LOC_ANY_PRIVATE" -eq 1 ]; }; then
           # a hit line carries a file name and text; while any person is in private mode either can
-          # carry the identifier, so only the count prints (review 2026-10-25)
+          # carry the identifier, so only the count prints
           err L5 "'$(loc_detail "patients/$q" "$q")' referenced inside $(loc "patients/$p") — separation breach in $(printf '%s\n' "$hits" | grep -c .) line(s); lines withheld under the locator rule"
         elif [ -n "$hits" ]; then
           err L5 "'$q' referenced inside patients/$p/ — separation breach:"; echo "$hits" | sed 's/^/        /'
@@ -398,7 +400,7 @@ if [ "${#PT[@]}" -gt 0 ]; then
         err L5 "grep failed (rc=$rc) matching handle '$(loc_detail "patients/$q" "$q")' inside reference-library/ — L5 blinded for the shared library"
       elif [ "$rc" -eq 0 ] && [ -n "$hits" ] && [ "$LOC_ANY_PRIVATE" -eq 1 ]; then
         # the hit lines name a library file and quote it; while any person is in private mode either
-        # can carry the identifier, so only the count prints (review 2026-10-25)
+        # can carry the identifier, so only the count prints
         err L5 "'$(loc_detail "patients/$q" "$q")' referenced inside the shared reference-library/ in $(printf '%s\n' "$hits" | grep -c .) line(s) — file names and lines withheld while private mode is in use; name no person there (a note about one person belongs in their med/analysis/)"
       elif [ "$rc" -eq 0 ] && [ -n "$hits" ]; then
         err L5 "'$q' referenced inside the shared reference-library/ — name no person there (a note about one person belongs in their med/analysis/):"
@@ -410,78 +412,64 @@ fi
 
 # ---- L4: citation integrity ----
 # WARNS, NEVER REDS (ADR-0048 point 10, operator decision): every finding below prints
-# `WARN [L4] …` and leaves the exit code alone. Where the comments in this section say "reds" or
-# "fails closed", read "warns" — the checks themselves are unchanged.
+# `WARN [L4] …` and leaves the exit code alone; "fail closed" in this section means a loud warning.
 #
 # A clinical doc (profile/medications/handout markdown) may NOT cite an identifier that lives
 # only under "## Candidates — PENDING VERIFICATION" in the reference library. Catches the
 # wrong-paper / unvetted-citation class (a review cited by a wrong id). index.md itself is exempt.
 # Comparison is CANONICAL ID vs CANONICAL ID — the same extractor runs on both the Candidates
-# section and each scanned doc. The old form (mangled candidate substring searched in de-spaced
-# doc text) was FAIL-OPEN: a trailing comma on the index line, a markdown-link DOI, or "PMID N"
-# vs "PMID: N" spacing made the candidate unmatchable against a cleanly-cited id (ADR-0021).
+# section and each scanned doc, so a trailing comma on the index line, a markdown-link DOI, or
+# "PMID N" vs "PMID: N" spacing cannot make a candidate unmatchable against a cleanly-cited id (ADR-0021).
 #
 # ADR-0048 — closed-world Vetted membership (does NOT touch link/guideline
 # rot — that half needs a per-entry verified-date mark and stays open, offline-unreachable by design).
-# Blocking known-Candidate ids (above) is necessary but not sufficient: a hallucinated identifier that
-# appears in NO library entry at all — never listed as a Candidate either — passed before this. Every
-# citation id found in a clinical doc must now RESOLVE to a "## Vetted" entry; anything else reds,
-# whether or not it happens to also be a named Candidate.
+# Blocking known-Candidate ids (above) is necessary but not sufficient: a hallucinated identifier may
+# appear in NO library entry at all. Every citation id found in a clinical doc must RESOLVE to a
+# "## Vetted" entry; anything else warns, whether or not it happens to also be a named Candidate.
 #
-# Recognised forms (enumerated from reference-library/README.md's bar + what the live corpus actually
-# emits — not invented): PMID, DOI, PMC — l4_ids() below. A "recognised guideline body" citation
+# Recognised forms (from reference-library/README.md's bar and what the live corpus emits): PMID,
+# DOI, PMC — l4_ids() below. A "recognised guideline body" citation
 # (NICE/USPSTF/ESC/PTK-PTND-and-other-Polish-society-guidelines/Cochrane/WHO, per README.md's bar) is
 # never identifier-less: the bar's "Traceable: a working DOI or PMID" clause is unconditional, so
-# there is no fourth, id-less parsing form to build. The live corpus proves the boundary case rather
-# than needing one invented: a live classification monograph (a defining standard-setting text,
-# admitted under the guideline-body clause) is Vetted via DOI ALONE — "book chapter — no PMID; not
-# PubMed-indexed" (reference-library/index.md) — which is simply the existing DOI form with an empty
-# PMID slot; l4_ids() already extracts a DOI-only or PMID-only entry correctly with no special-casing.
-# PMC is recognised/parsed because the original Candidate-side extractor already parsed it; no live
-# Vetted entry is PMC-keyed today, so a citation using ONLY a paper's PMC id (when the library recorded
-# that same paper's PMID/DOI instead) has no path to Vetted membership and would red — a documented
-# residual (no cross-identifier PMID<->PMC<->DOI resolution is attempted; this is an offline closed-
-# world check, not a live lookup), not a defect: it hasn't occurred in the live corpus.
+# there is no fourth, id-less parsing form. A Vetted entry with a DOI ALONE (a book chapter with no
+# PMID, admitted under the guideline-body clause) is the existing DOI form with an empty PMID slot;
+# l4_ids() extracts a DOI-only or PMID-only entry with no special-casing.
+# Accepted gap: a citation using ONLY a paper's PMC id, when the library recorded that same paper's
+# PMID/DOI instead, has no path to Vetted membership and warns — no cross-identifier
+# PMID<->PMC<->DOI resolution is attempted; this is an offline closed-world check, not a live lookup.
 l4_ids(){ # stdin (raw text) → canonical citation ids, one per line
   # extraction runs on RAW text (spaces still delimit DOIs); ']'/'}'/')' stop a DOI so a
   # markdown-link candidate yields the clean id; then lowercase, strip trailing punctuation,
   # drop the pmid colon — identical canonical form on both sides. bash-3.2/BSD-safe.
   #
-  # ADR-0048 hardening (found running the closed-world check against the LIVE library — the
-  # original Candidate-only use of this extractor never exercised these two shapes):
-  #  (1) a DOI immediately closed by markdown bold ("**DOI 10.1000/xyz123.**" in shape, the live
-  #      reference-library/index.md house style) is not bounded by the stop-class below — "." and
-  #      "*" are not markdown-STRUCTURAL delimiters the way "]"/")"/"{"/"}" are, so the old
-  #      extraction silently trailed a literal ".**" into the "id", which then could never equal
-  #      the same DOI extracted cleanly from a handout's markdown-link form. Stripped in the
-  #      trailing-punctuation pass below (added "*" alongside the existing [.,;:]).
+  # Three shapes of the live library and handouts (bites in checks/selftest.sh; adr/0048-*.md):
+  #  (1) a DOI closed by markdown bold ("**DOI 10.1000/xyz123.**" in shape, the
+  #      reference-library/index.md house style): "." and "*" are not markdown-STRUCTURAL
+  #      delimiters the way "]"/")"/"{"/"}" are, so the stop-class does not bound it; the
+  #      trailing-punctuation pass strips "*" alongside [.,;:], or the id would trail ".**" and
+  #      never equal the same DOI extracted from a handout's markdown-link form.
   #  (2) a DOI whose own real suffix contains a parenthesised segment (shaped "S0000-
-  #      0000(25)00000-X", a shape real DOIs carry) hit the stop-class's ")" at the
-  #      FIRST internal close-paren and truncated to "...0000(25" — worse than cosmetic: two
-  #      DIFFERENT real DOIs sharing a year ("(25)", "(26)", …) truncate to the SAME wrong prefix,
-  #      an actual collision risk for a fabrication check, not merely an ugly id. "(" now joins the
-  #      stop-class, with a single-level "\([^()]*\)" escape hatch so exactly one balanced
-  #      parenthesised group is consumed as part of the id — enough for the live shape without
-  #      accepting nested/unbalanced parens (which would just re-open the same ambiguity).
-  # (1) and (2) were verified against a working library: no id lost or changed except the intended
-  # repairs (checks/selftest.sh; the validation run is recorded in adr/0048-*.md).
-  #  (3) a DOI closed by an autolink's ">" ("<https://doi.org/10.…>"), a code span's
-  #      backtick or an ASCII quote kept that character, so a Vetted DOI written that way read as
-  #      uncatalogued. They join the trailing pass, not the stop-class: a SICI-style DOI carries "<"
-  #      and ">" inside its suffix, and stripping only at the end keeps it whole on both sides. A
-  #      quote with more text glued after it (an HTML href="…">) still sticks; no live handout is HTML.
+  #      0000(25)00000-X"): stopping at the FIRST internal close-paren would truncate two DIFFERENT
+  #      real DOIs sharing a year ("(25)", "(26)", …) to the SAME wrong prefix — a collision risk
+  #      for a fabrication check. "(" is in the stop-class, with a single-level "\([^()]*\)" escape
+  #      hatch so exactly one balanced parenthesised group is consumed as part of the id; nested or
+  #      unbalanced parens are not accepted (they would re-open the same ambiguity).
+  #  (3) a DOI closed by an autolink's ">" ("<https://doi.org/10.…>"), a code span's backtick or an
+  #      ASCII quote: these are stripped in the trailing pass, not the stop-class, because a
+  #      SICI-style DOI carries "<" and ">" inside its suffix, and stripping only at the end keeps
+  #      it whole on both sides. A quote with more text glued after it (an HTML href="…">) still
+  #      sticks; no live handout is HTML.
   grep -oiE 'PMC[0-9]+|10\.[0-9]{4,9}/([^] (){}]|\([^()]*\))+|PMID:? *[0-9]+' \
   | tr -d ' ' | tr '[:upper:]' '[:lower:]' \
   | sed -E "s/[*.,;:\"'\`>]+\$//; s/^pmid:/pmid/" | sort -u
 }
 # Vetted-side extraction strips "*(...)*" italicized parenthetical asides before running l4_ids()
-# (ADR-0048 finding, red-team style: don't assume the boundary is clean, test it). The library
+# (ADR-0048). The library
 # legitimately discusses a WRONG/mis-cited id as a caveat inside an otherwise-Vetted entry's own
 # commentary — e.g. an italic aside naming the mis-cited review id an entry replaces sits inside
 # that Vetted bullet. Left unstripped, that id earns accidental Vetted membership by mere mention,
 # defeating the closed-world check for exactly the wrong-paper class it exists to catch. A Vetted
-# citation's OWN id sits in **bold**, never inside an italic aside — verified against a working
-# index.md (reference-library/index.md): stripping removed only non-citation mentions. This is a
+# citation's OWN id sits in **bold**, never inside an italic aside. This is a
 # boundary-drawing judgment call, not a completeness proof — see the ADR.
 l4_strip_asides(){ # stdin (raw text) → same text, asides removed
   # count nested parentheses instead of stopping at the first ")". Keep the
@@ -511,8 +499,8 @@ l4_strip_asides(){ # stdin (raw text) → same text, asides removed
 
 # BOTH depths (ADR-0039): depth-2 = legacy flat handouts (handouts/<audience>/file.md); depth-3 =
 # sealed encounter units (handouts/<audience>/<YYYY-MM-DD-slug>/file.md) AND legacy archive/ files.
-# The depth-2-only glob would silently match ZERO sealed handouts — L4 fail-open on the exact docs
-# a clinician receives (10-agent panel finding, 2026-07-17); regression bite in selftest.sh.
+# A depth-2-only glob would silently match ZERO sealed handouts — L4 blind on the exact docs
+# a clinician receives; regression bite in selftest.sh.
 # L4_TARGETS is walked twice below (a coverage count, then the real scan) — computed once, reused,
 # rather than trusting two separately-typed globs to stay in sync.
 L4_TARGETS=()
@@ -527,28 +515,25 @@ done
 # for them is blinded ⇒ loud, not silent). A missing/symlinked/non-regular/empty reference-library
 # index while a clinical doc CITES SOMETHING is not "feature absent" the way an absent
 # patients/ is for L10 (nothing there yet, nothing claimed) — it means Vetted membership cannot
-# be established for a claim that already exists, which is worse than any single red. Judgment call
-# (flagged for the arbiter): this treats "library missing" as categorically different from "library
-# present but has nothing new to say" — precedent is L15's stance on its own discovery roots, not a
-# byte-identical guard, since reference-library/ has no sibling guard that already set this norm.
+# be established for a claim that already exists. So "library missing" is categorically different
+# from "library present but has nothing new to say" (precedent: L15's stance on its own discovery
+# roots).
 #
 # Gate is on L4_CITING (a doc containing >=1 well-formed id), NOT on "${#L4_TARGETS[@]}" (every
 # scanned doc) — profile.md/medications.md are IN L4_TARGETS (so a stray citation there still gets
 # checked below) but never cite PubMed literature in this system's own design (they cite med/
-# sources/ evidence instead); gating on mere doc-existence made every OTHER guard's synthetic
-# profile-only fixture spuriously trip L4 the instant it lacked a reference-library/ of its own
-# (found running the full selftest suite — 30+ unrelated assert_pass bites went red; a real
-# regression caught by exercising the whole board, not just the new bites in isolation).
+# sources/ evidence instead); gating on mere doc-existence would make every OTHER guard's synthetic
+# profile-only fixture trip L4 whenever it lacks a reference-library/ of its own.
 L4_CITING=0
 for f in ${L4_TARGETS[@]+"${L4_TARGETS[@]}"}; do
-  # a doc L4 cannot open is not "citing nothing" — it is unexamined (2026-08-23 audit).
+  # a doc L4 cannot open is not "citing nothing" — it is unexamined.
   # Readability is tested explicitly: l4_ids ends in a pipefail pipeline whose grep returns 1 on a
   # citation-free doc, so its rc cannot distinguish "nothing cited" from "could not read".
   [ -r "$f" ] || { warn L4 "cannot read $(loc "$f") — L4 blinded for this doc (fail closed)"; continue; }
   [ -n "$(l4_ids < "$f")" ] && L4_CITING=$((L4_CITING+1))
 done
 
-# The trust gate runs BEFORE any extraction (the L18 precedent: a flagged symlink is never read
+# The trust gate runs BEFORE any extraction (a flagged symlink is never read
 # through, not just flagged-and-trusted-anyway — a symlinked index could otherwise vouch for
 # whatever an attacker/accident points it at while still nominally "having a Vetted section"; CAND/
 # VETTED are only ever populated from a path that passed this gate, so a distrusted index behaves
@@ -586,19 +571,17 @@ for f in ${L4_TARGETS[@]+"${L4_TARGETS[@]}"}; do
   [ -z "$DOC_IDS" ] && continue
   while IFS= read -r cid; do
     [ -z "$cid" ] && continue
-    # VETTED is checked FIRST (arbiter red-team item 1, 2026-08-16): a "## Candidates" bullet may
-    # legitimately mention an ALREADY-Vetted id in its own editorial prose (e.g. "cf. the already-
-    # Vetted PMID NNNNN finding above") — CAND's extraction sweeps that mention in exactly the same
-    # way it sweeps a genuine pending id (by design, mirroring VETTED's own boundary-only extraction).
-    # Checking CAND first made a handout's CORRECT citation of that Vetted id red as "unverified
-    # candidate" — a live-plausible false positive, not a hypothetical. Vetted membership now wins
-    # outright, even when the same id is also textually present in Candidates. Accepted consequence
-    # (documented, not silently absorbed): an id truly listed in BOTH sections — e.g. promoted to
-    # Vetted but sloppily left in Candidates — now passes too; the guard cannot mechanically tell
-    # "incidental mention" from "stale duplicate entry" apart, and passing is the safe direction for
-    # that ambiguity (the id IS genuinely vetted either way). This is a library-hygiene state, not
-    # handout fabrication; a future "no id in both sections" lint on reference-library/index.md
-    # itself would catch the staleness case without touching this guard.
+    # VETTED is checked FIRST: a "## Candidates" bullet may legitimately mention an ALREADY-Vetted
+    # id in its own editorial prose (e.g. "cf. the already-Vetted PMID NNNNN finding above"), and
+    # CAND's extraction sweeps that mention in exactly the same way it sweeps a genuine pending id
+    # (by design, mirroring VETTED's own boundary-only extraction). Checked the other way round, a
+    # handout's CORRECT citation of that Vetted id would warn as "unverified candidate". So Vetted
+    # membership wins outright, even when the same id is also textually present in Candidates.
+    # Accepted consequence: an id truly listed in BOTH sections — e.g. promoted to Vetted but left
+    # in Candidates — passes too; the guard cannot mechanically tell "incidental mention" from
+    # "stale duplicate entry", and passing is the safe direction for that ambiguity (the id IS
+    # vetted either way). This is a library-hygiene state, not handout fabrication; a "no id in
+    # both sections" lint on reference-library/index.md itself would catch it without touching this guard.
     if [ -n "$VETTED" ] && printf '%s\n' "$VETTED" | grep -qxF "$cid"; then
       :   # Vetted wins
     elif [ -n "$CAND" ] && printf '%s\n' "$CAND" | grep -qxF "$cid"; then
@@ -610,12 +593,12 @@ for f in ${L4_TARGETS[@]+"${L4_TARGETS[@]}"}; do
 done
 
 # ---- L6: source-file naming (YYYY-MM-DD__source__desc.ext, plus README/CAPTURE-GUIDE/.ocr.md/.gitkeep) ----
-# fail-closed enumeration (L6; 2026-08-23 audit): `< <(find … 2>/dev/null)` discarded find's exit status,
-# so a subtree find could not enter (mode bits dropped by a restore/rsync/cloud client, operator chmod)
-# contributed zero entries and zero errors — a mis-named file inside it read as green. Enumerate only
-# the dirs that exist (an absent sources/ is a legitimate scaffold state, not an error), capture
-# rc, and red the guard when the walk failed.
-# A mis-named file is a WARN (2026-10-04: housekeeping must never block care); a walk that could not
+# fail-closed enumeration: `< <(find … 2>/dev/null)` would discard find's exit status, so a subtree
+# find cannot enter (mode bits dropped by a restore/rsync/cloud client, operator chmod) would add zero
+# entries and zero errors — a mis-named file inside it reading as green. Enumerate only the dirs that
+# exist (an absent sources/ is a legitimate scaffold state, not an error), capture rc, and red the
+# guard when the walk failed.
+# A mis-named file is a WARN (housekeeping must never block care); a walk that could not
 # enumerate the tree stays a FAIL.
 _l6_list=""; _l6_n=0; _l6_dirs=()
 for _d in patients/*/med/sources; do [ -d "$_d" ] && { _l6_dirs+=("$_d"); _l6_n=$((_l6_n+1)); }; done
@@ -640,8 +623,8 @@ done <<< "$_l6_list"
 # OPT-IN per doc: a canonical doc that declares an open-items block (the OPEN-ITEMS markers around the
 # profile's `## Open items` table) subjects itself to L7; a doc WITHOUT the block is untouched. On an
 # adopting doc L7 asserts: NO bare future date (YYYY-MM-DD, strictly > today, as defined below) in the LIVE body —
-# moving dates live only in the table, and elsewhere an item is referred to in words. This is the
-# rule the incident violated (a future date copied onto the wrong condition row).
+# moving dates live only in the table, and elsewhere an item is referred to in words, so a future
+# date cannot be copied onto the wrong condition row.
 # The block must hold a markdown table (a header row, then a separator row). An intact EMPTY table is
 # green — it is what the profile template ships; a BEGIN without its END, or a block with no table,
 # is a loud fail, never a silent skip (ADR-0021).
@@ -716,11 +699,11 @@ tab_checkchar(){ # $1 = PPP+NNN (6 uppercase Crockford chars) → echo the expec
 # be well-formed (Crockford PPP + 3-digit NNN + Crockford check char [+ optional .rN]) AND the check
 # character must validate — a typo'd ID on a document handed to a clinician is the exact read-aloud failure
 # the check char exists to catch. Fail-closed: a present-but-unparseable segment reds, never passes silently.
-# fail-closed enumeration (L8; 2026-08-23 audit): `< <(find … 2>/dev/null)` discarded find's exit status,
-# so a subtree find could not enter (mode bits dropped by a restore/rsync/cloud client, operator chmod)
-# contributed zero entries and zero errors — a mis-named file inside it read as green. Enumerate only
-# the dirs that exist (an absent handouts/ is a legitimate scaffold state, not an error), capture
-# rc, and red the guard when the walk failed.
+# fail-closed enumeration: `< <(find … 2>/dev/null)` would discard find's exit status, so a subtree
+# find cannot enter (mode bits dropped by a restore/rsync/cloud client, operator chmod) would add zero
+# entries and zero errors — a mis-named file inside it reading as green. Enumerate only the dirs that
+# exist (an absent handouts/ is a legitimate scaffold state, not an error), capture rc, and red the
+# guard when the walk failed.
 _l8_list=""; _l8_n=0; _l8_dirs=()
 for _d in patients/*/med/handouts; do [ -d "$_d" ] && { _l8_dirs+=("$_d"); _l8_n=$((_l8_n+1)); }; done
 if [ "$_l8_n" -gt 0 ]; then
@@ -765,7 +748,7 @@ done <<< "$_l8_list"
 # ---- L10: private-mode identifier residue (ADR-0029) ----
 # ADR-0029's core promise — a private-mode patient's operator-designated identifier is NEVER recorded
 # anywhere in the tree — made executable. IN SCOPE = a patient whose profile.md carries the private-mode
-# marker (the ⟨never-API⟩ tag, which the profile template spells out only in words, so an unfilled
+# marker (the ⟨never-API⟩ tag, which the profile template never holds, so an unfilled
 # scaffold is out of scope). For each such patient, scan every TEXT
 # file a model may read (profile, medications, analysis, handouts, .ocr.md, nmed — any extension)
 # for an identifier-shaped residue — a run in the shapes of the numbers the person's tag names, every
@@ -884,10 +867,6 @@ for d in patients/*/; do
     fi
     [ "$mrc" -eq 0 ] || continue                            # no marker → not private-mode → out of L10 scope
     L10_ANY_PRIVATE=yes
-    # ADR-0081: private mode is one level; a leftover fuller-masking tag changes nothing (exact token only)
-    if LC_ALL=C grep -qF '⟨masking:fuller⟩' "$prof" 2>/dev/null; then
-      warn L10 "one profile carries the retired fuller-masking tag (locator withheld): remove it when convenient; it changes nothing"
-    fi
     l10_shape "$prof" || continue
     [ -z "$L10_SHAPE" ] || case "|$L10_SHARED_SHAPE|" in *"|$L10_SHAPE|"*) ;; *) L10_SHARED_SHAPE="${L10_SHARED_SHAPE:+$L10_SHARED_SHAPE|}$L10_SHAPE" ;; esac
   else
@@ -990,7 +969,7 @@ EOF
     fi
   fi
 fi
-# L10, the session read-guard (ADR-0029 point 12): a person marked private mode, or holding masked output
+# L10, the session read-guard (ADR-0082 point 13): a person marked private mode, or holding masked output
 # (a `_redacted` folder), in a tree whose `.claude/settings.local.json` does not name the read-guard hook. That
 # hook is what stops a session reading an unmasked original, and the untracked settings file is what a fresh
 # checkout, a restore or a hand edit loses. WARN, never red: a machine that wires its hooks another way is not
@@ -1009,7 +988,7 @@ HAVE_PY3=no
 [ "${TABULARIUM_TEST_NO_PYTHON:-0}" != "1" ] && command -v python3 >/dev/null 2>&1 && HAVE_PY3=yes
 py_people(){ local p; for p in patients/*; do { [ -d "$p" ] || [ -L "$p" ]; } && return 0; done; return 1; }
 
-# L10, kept details (ADR-0029 control C2, ADR-0075): for a private-mode person with an identity file,
+# L10, kept details (ADR-0082 points 7 and 13): for a private-mode person with an identity file,
 # the kept values in it — whole names in either order, the date of birth in its printed forms, phone
 # and document digit runs, the street with its number — must not stand in the profile or medications,
 # nor in any other *.md named, or (a transcription) filed, on or after the day that value was
@@ -1068,8 +1047,7 @@ if [ "$HAVE_PY3" = yes ]; then
   # PYTHONPATH it: `python3 -m` prepends the CURRENT dir to sys.path, and `tools/__init__.py` makes
   # `tools` a REGULAR package — so when check.sh lints a DIFFERENT tree (worktree↔main), the linted
   # tree's own tools/ silently shadows this check.sh's copy and a package present only here is
-  # "No module named …" (found 2026-07-17 building L15; the same latent shadowing sat in L13,
-  # masked while both copies were identical).
+  # "No module named …" (invisible while both copies are identical).
   L13_OUT="$(cd "$SELF_ROOT" && python3 -m tools.person_ownership --root "$ROOT" verify 2>&1)"; L13_RC=$?
   if [ "$L13_RC" -ne 0 ]; then
     printf '%s\n' "$L13_OUT"
@@ -1113,7 +1091,7 @@ if [ "$HAVE_PY3" = yes ]; then
     err L15 "sealed-handout verification RED (ADR-0039) — resolve the finding(s) above"
   else
     # green: SURFACE a non-empty legacy queue (ADR-0039 §6 — the queue is visible until it shrinks
-    # to zero; red-team 2026-07-17: discarding the green summary made queue growth silent)
+    # to zero; discarding the green summary would make queue growth silent)
     case "$L15_OUT" in
       *"legacy queue empty."*) : ;;
       *) printf '%s\n' "$L15_OUT" ;;
@@ -1127,9 +1105,9 @@ fi
 # ADR-0050 Part B splits this system into two instances: DEV (the product — tooling, templates,
 # guards, ADRs, the eval; it never holds a record) and CARE (a pull-only checkout of DEV at a release
 # tag, plus the record directories that are never committed anywhere). L20 is what keeps them apart,
-# and it deliberately does NOT let the marker file decide: an earlier draft had `.tabularium-instance`
-# SELECT the mode, which fails open in the dangerous direction — a DEV tree mis-marked `care` would
-# have silenced the one check keeping records out (ADR-0050 Part B, L20). So the OBSERVABLE decides.
+# and it deliberately does NOT let the marker file decide: a `.tabularium-instance` that SELECTED the
+# mode would fail open in the dangerous direction — a DEV tree mis-marked `care` would silence the one
+# check keeping records out (ADR-0050 Part B, L20). So the OBSERVABLE decides.
 # `checks/RECORD-SET` names every non-product path once; their presence on disk derives the mode; the
 # marker is only an assertion that must agree with it. That same list is checked against `.gitignore`
 # (the ALLOW/.gitignore mirror discipline, kept for the one list that survives the split).
@@ -1147,18 +1125,13 @@ L20_SET="checks/RECORD-SET"
 L20_MARK=".tabularium-instance"
 L20_PROBE=".record-set-drift-probe"     # synthetic child; only ever a `git check-ignore` argument
 # Tooling-SHAPED records: listed `record` so L19 tolerates them, but a tree holding only these is not
-# a records tree (untracked machinery that a DEV instance legitimately has none of). The publish
-# script left this list on 2026-09-06 — it holds no token any more and is tracked product, so it is
-# not a `record` entry at all. Kept as a LIST, not folded away: the next per-instance untracked file
+# a records tree (untracked machinery that a DEV instance legitimately has none of). Kept as a
+# LIST, not folded away: the next per-instance untracked file
 # that is machinery rather than a record belongs here, and the pre-push hook mirrors it (SHAPED).
 L20_SHAPED="checks/OFFSITE-DEST"
 L20_MODE=""                             # derived mode; '' means L19 below does not run
 _l20fired=0
 l20_err(){ err L20 "$1"; _l20fired=1; }
-# git, with the inherited git environment STRIPPED. check.sh runs from the ADR-0022 pre-commit hook,
-# which exports GIT_DIR/GIT_INDEX_FILE; those OVERRIDE discovery, so an unstripped `git` in a linted
-# FIXTURE tree would answer about the REAL repository (the 2026-07-19 incident that flipped core.bare).
-l20_git(){ env -u GIT_DIR -u GIT_WORK_TREE -u GIT_INDEX_FILE -u GIT_COMMON_DIR -u GIT_PREFIX -u GIT_OBJECT_DIRECTORY git "$@"; }
 # YYYY-MM-DD -> days since the epoch (Hinnant's days_from_civil), in pure arithmetic; L19's break-glass
 # window below calls it. `date -d` is GNU-only and `date -v` is BSD-only, so neither can compare two
 # dates on both substrates (ADR-0020).
@@ -1168,8 +1141,8 @@ l20_days(){
   y=$((10#${s:0:4})); m=$((10#${s:5:2})); d=$((10#${s:8:2}))
   [ "$m" -ge 1 ] && [ "$m" -le 12 ] && [ "$d" -ge 1 ] && [ "$d" -le 31 ] || return 1
   # CIVIL validity, not merely well-formedness. days_from_civil below NORMALIZES an impossible day
-  # rather than rejecting it — 2026-02-30 becomes 2026-03-02 — so an impossible date used to be
-  # accepted and then compared as a date two days later than the one written (review round 4, F7).
+  # rather than rejecting it — 2026-02-30 becomes 2026-03-02 — so an impossible date would be
+  # accepted and then compared as a date two days later than the one written.
   # Round-trip the input through date(1) and demand the same bytes back: BSD `-j -f` first, GNU `-d`
   # second (neither exists on both substrates — ADR-0020), both pinned to TZ=UTC so a zone whose DST
   # transition skips local midnight cannot shift a legitimate date. FAIL CLOSED: on a host with
@@ -1192,25 +1165,23 @@ if [ -e "$L20_MARK" ] || [ -L "$L20_MARK" ]; then
   if [ -L "$L20_MARK" ] || [ ! -f "$L20_MARK" ] || [ ! -r "$L20_MARK" ]; then
     l20_marker_bad=1
   else
-    l20_mraw="$(tr -d '\r' < "$L20_MARK" | sed '/^[[:space:]]*$/d')"
-    l20_mcnt="$(printf '%s\n' "$l20_mraw" | sed '/^[[:space:]]*$/d' | wc -l | tr -d '[:space:]')"
-    l20_marker="$(printf '%s\n' "$l20_mraw" | head -1 | sed 's/^[[:space:]]*//; s/[[:space:]]*$//')"
-    [ "$l20_mcnt" = "1" ] || l20_marker_bad=1
+    read_one_line "$L20_MARK"; l20_marker="$ONE_LINE"
+    [ "$ONE_LINE_N" = "1" ] || l20_marker_bad=1
   fi
 fi
 
 # (2) can we ask git anything about THIS tree? (used by the ignore-mirror check and by L19)
 # `.gitignore` presence is deliberately NOT folded in here: it is what the ignore-mirror check reads,
-# not what makes git usable, and conflating them made a CARE tree with a deleted .gitignore report
+# not what makes git usable, and conflating them would make a CARE tree with a deleted .gitignore report
 # "not a usable git checkout" — the wrong diagnosis for the more dangerous fault.
 l20_git_ok=0; l20_git_why=""
 if ! command -v git >/dev/null 2>&1; then l20_git_why="git not installed"
 elif [ ! -e .git ]; then l20_git_why="no .git at the linted root"
 elif ! l20_git rev-parse --is-inside-work-tree >/dev/null 2>&1; then l20_git_why="not a git work tree"
 elif [ "$(l20_git rev-parse --is-inside-work-tree 2>/dev/null)" = false ]; then
-  # rc 0 but "false": `core.bare` is true, the state a fixture once wrote into the shared git config
-  # (2026-07-06). Nothing git says about this tree then holds — `ls-files` lists nothing — so red
-  # once, with the fix, rather than reading it as a work tree (review 2026-10-25).
+  # rc 0 but "false": `core.bare` is true (a fixture can write that into the shared git config).
+  # Nothing git says about this tree then holds — `ls-files` lists nothing — so red
+  # once, with the fix, rather than reading it as a work tree.
   l20_git_why="git reports a bare repository"
   l20_err "git reports this checkout as bare (core.bare is true, in this tree's git config or the shared one) — nothing git says about it can be checked; set it back with: git config core.bare false (fail closed)"
 elif [ -n "$(l20_git rev-parse --show-prefix 2>/dev/null)" ]; then l20_git_why="not at the top level of the work tree"
@@ -1224,7 +1195,7 @@ fi
 # this system uses. Where it is NOT verified — bare repository, separate git directory, main tree
 # gone, unreadable marker — nothing is inherited, it is said out loud, and this tree's own marker
 # governs exactly as in a plain clone. That is deliberately not a red: a wrong answer in DEV costs a
-# rerun, a wrong answer about records costs a record (operator, 2026-09-10). Nothing claims `dev`
+# rerun, a wrong answer about records costs a record. Nothing claims `dev`
 # off an unchecked observable either way, because with no marker no mode is derived at all.
 family_resolve
 l20_wt=0; l20_wt_main=""; l20_wt_inherited=0; l20_wt_recs=0; l20_wt_present=""; l20_wt_loud=""
@@ -1233,11 +1204,9 @@ l20_wt_why=""; l20_msrc=""   # l20_msrc: appended to findings about the marker's
 if [ "$FAM_KIND" = "worktree" ]; then
   l20_wt=1
   # A VERIFIED family is the observable whatever its marker says: keeping the path is what makes the
-  # family record probe (5b) run. The first version discarded it whenever the marker was unreadable,
-  # so an ABSENT family marker over records reds while a CORRUPT one greened — the more broken state
-  # was the quieter one, and `pre-push` (which probes as soon as the family is verified) disagreed
-  # with this file about the same tree (round 3, finding 1). Two-line fix; the disagreement is the
-  # defect centralising this rule exists to prevent.
+  # family record probe (5b) run, even when the family marker is unreadable — a CORRUPT family marker
+  # over records must red just as an ABSENT one does, and `pre-push` (which probes as soon as the
+  # family is verified) must agree with this file about the same tree.
   [ "$FAM_STATUS" = "ok" ] && l20_wt_main="$FAM_PATH"
   if [ "$FAM_STATUS" != "ok" ] || [ "$FAM_MSTATE" = "bad" ]; then
     # Loud, not red, and printed once below — a red here would block every commit in a tree whose
@@ -1246,8 +1215,8 @@ if [ "$FAM_KIND" = "worktree" ]; then
   else
     if [ "$FAM_MSTATE" = "ok" ]; then
       if [ "$l20_marker_present" -eq 1 ] && [ "$l20_marker_bad" -eq 1 ]; then
-        # A junk LOCAL marker used to end the reading at "unknown instance marker" — fail-closed, but
-        # it swallowed the fact that mattered: whether the FAMILY is a records tree (round 1, F6).
+        # A junk LOCAL marker must not end the reading at "unknown instance marker": that would
+        # swallow the fact that matters, whether the FAMILY is a records tree.
         l20_err "this worktree carries a $L20_MARK that is not a readable single line — delete it; the instance is inherited from the main checkout (ADR-0050)"
         l20_marker="$FAM_MARKER"; l20_marker_bad=0; l20_wt_inherited=1
       elif [ "$l20_marker_present" -eq 1 ] && [ "$l20_marker" != "$FAM_MARKER" ]; then
@@ -1375,8 +1344,7 @@ if [ "$l20_set_ok" -eq 1 ]; then
       l20_err "linked worktree whose main checkout holds records (${l20_wt_present# }) and asserts no instance mode — write $L20_MARK in the MAIN checkout (ADR-0050); a worktree inherits the family's instance, it does not have one of its own"
     elif [ "$_l20fired" -eq 1 ]; then
       # A finding above already characterised this tree. The reassuring note would contradict it —
-      # "record-free tree (skeleton or fixture)" printed under a red is exactly the misleading
-      # line round 1 asked us to stop printing, and it came back through this branch (round 2, N4).
+      # "record-free tree (skeleton or fixture)" printed under a red misleads.
       :
     elif [ "$l20_wt" -eq 1 ]; then
       if [ "$FAM_STATUS" = "ok" ] && [ "$FAM_MSTATE" = "absent" ]; then l20_wt_why="linked worktree: its main checkout asserts no mode either"
@@ -1410,13 +1378,13 @@ if [ "$l20_set_ok" -eq 1 ]; then
                            \( -type f \( -name MANIFEST -o -name profile.md \) -o -type d -name sources \) -print 2>/dev/null)"; l20_frc=$?
           # The disk is not what a commit carries; the index is. A record-shaped path staged and then
           # deleted from disk, or staged under a NESTED `.claude/` or `node_modules/` the prune above
-          # skips (`.gitignore` ignores only the root one), used to green while the commit carried it
-          # (break rounds on the migration-mode retirement, 2026-10-25). So the index's paths join the
+          # skips (`.gitignore` ignores only the root one), would green while the commit carried it.
+          # So the index's paths join the
           # scan: a file under `med/sources/` stands for that directory, a hit on both counts once.
           # Which index: the one being committed. A hook gets it in GIT_INDEX_FILE (`git commit -a`, a
           # partial commit, or a caller's own index); l20_git strips that variable for fixture safety,
           # so it is passed back only when the inherited git environment names THIS tree's own git
-          # directory — never for a fixture or another root, and only to read (review 2026-10-25).
+          # directory — never for a fixture or another root, and only to read.
           l20_ienv=""
           if [ -n "${GIT_INDEX_FILE:-}" ]; then
             _gd_in="$(git rev-parse --absolute-git-dir 2>/dev/null)"; _gd_own="$(l20_git rev-parse --absolute-git-dir 2>/dev/null)"
@@ -1478,7 +1446,7 @@ if [ "$l20_set_ok" -eq 1 ]; then
             done <<< "$l20_shape_out"
             # A symlinked DIRECTORY defeats the scan above entirely: find never descends one, so a
             # whole records tree parked outside the repository and linked in at the root reads as
-            # record-free (review round 4, F6). We cannot follow it — `find -L` would walk the
+            # record-free. We cannot follow it — `find -L` would walk the
             # operator's home and could loop — so an unnamed symlinked directory IS the finding:
             # the guard cannot see behind it, and DEV is the instance that must be provably empty.
             # Depth 2 covers the shapes that matter (a link at the root or one level under it);
@@ -1510,7 +1478,7 @@ if [ "$l20_set_ok" -eq 1 ]; then
             if [ "$l20_shape_n" -gt 0 ]; then
               # A hit only the index has is counted, never named: whether its owner is in private mode
               # is read from a profile on disk, and that profile may be the one that is gone (the
-              # withholding rule L19 and L5 follow; review 2026-10-25).
+              # withholding rule L19 and L5 follow).
               l20_locs=""; l20_named=0; l20_hidden=0
               while IFS= read -r _h; do
                 [ -n "$_h" ] || continue
@@ -1557,8 +1525,7 @@ L20LEOF
         [ "$_l20fired" -eq 0 ] && echo "L20 instance: care — records present (${l20_present# }); tracked-file discipline is L19's"
         ;;
       *)
-        # `migration:YYYY-MM-DD`, the bounded third mode of the instance split, was retired once
-        # the split finished (ADR-0050 point 14): an old marker lands here, red.
+        # `migration:YYYY-MM-DD` is not a mode (ADR-0050 point 14): such a marker lands here, red.
         l20_err "unknown instance marker '${l20_marker:0:32}' — expected dev | care (ADR-0050)$l20_msrc"
         ;;
     esac
@@ -1613,11 +1580,11 @@ if [ "$L20_MODE" = "care" ]; then
       fi
     fi
   fi
-  # An OPEN break-glass ticket is announced whether or not it is currently downgrading anything
-  # (review round 4, F9). A valid ticket with no findings was previously INVISIBLE — the board read
-  # exactly like a board with no hatch open at all, so a ticket left in place after its fault was
-  # fixed would sit unnoticed until it expired, which is the blindness the bounded window exists to
-  # prevent. It is a LOUD note, never a red: the window itself is what fails closed.
+  # An OPEN break-glass ticket is announced whether or not it is currently downgrading anything:
+  # otherwise a valid ticket with no findings is INVISIBLE — the board reads exactly like a board
+  # with no hatch open at all, so a ticket left in place after its fault was fixed would sit
+  # unnoticed until it expired, which is the blindness the bounded window exists to prevent. It is
+  # a LOUD note, never a red: the window itself is what fails closed.
   [ "$l19_exc" -eq 1 ] && \
     printf 'L19 EXCEPTION OPEN (LOUD): reason: %s, expires %s — remove %s once the fix has landed in DEV\n' \
       "$l19_exc_reason" "$l19_exc_expires" "$L19_EXC"
@@ -1649,8 +1616,8 @@ if [ "$L20_MODE" = "care" ]; then
     # (a) working tree: nothing but record-set paths. -uall so an untracked-but-not-ignored stray is
     #     caught too (an edited product file and a NEW product file are the same divergence).
     #     -z, read field by field with `read -d ''`: every name arrives exactly as it is — never quoted,
-    #     never split on " -> " (the old line parser could lose a stray that way; break round
-    #     2026-10-25), line breaks and control bytes included. A rename's two names arrive as two fields,
+    #     never split on " -> " (a line parser can lose a stray that way), line breaks and control
+    #     bytes included. A rename's two names arrive as two fields,
     #     the new one first. git's exit status rides along as a last field no status line can be
     #     (status fields start with two status letters); a missing one reads as a failure.
     l19_n=0; l19_orig=0; l19_src=""
@@ -1680,7 +1647,7 @@ if [ "$L20_MODE" = "care" ]; then
       # git per path (`cat-file -e HEAD:<path>`), exact for any name; an error there reads as new, the
       # never-delete side.
       # A new path's NAME is withheld while any person is in private mode: a product path has no owner,
-      # so `loc` prints it, yet a stray file name can carry the identifier (break round 2026-10-25). This
+      # so `loc` prints it, yet a stray file name can carry the identifier. This
       # is L19's own rule, not the shared locator rule `loc` and fsverify.py `locator()` keep in step.
       # `patients/` is normally covered by the record set, so its arm is reached only when the set and
       # the tree have drifted apart — and then EVERY unlisted record file would print a line. Say it
@@ -1735,12 +1702,11 @@ if [ "$L20_MODE" = "care" ]; then
     fi
     # (b) HEAD is the ADOPTED release — the tag this instance was deliberately moved to, named in the
     # untracked one-line checks/CARE-RELEASE that the release-acceptance session writes.
-    # The old test asked only "HEAD is at SOME tag", which the green line then reported as a fetched
-    # release: a clone detached at any mid-history commit plus a local `git tag` satisfied it, and a
-    # CARE instance that had drifted BACKWARD to an older adopted tag was indistinguishable from one
-    # at the current release (review round 4, F2). Pinning the tag name makes the claim checkable, so
-    # the green line below no longer claims a fetch it never performed — the ancestor test in (c) is
-    # the only provenance evidence there is, and it says exactly that much.
+    # "HEAD is at SOME tag" is not enough: a clone detached at any mid-history commit plus a local
+    # `git tag` satisfies it, and a CARE instance that drifted BACKWARD to an older adopted tag would
+    # be indistinguishable from one at the current release. Pinning the tag name makes the claim
+    # checkable. The green line below claims no fetch — the ancestor test in (c) is the only
+    # provenance evidence there is, and it says exactly that much.
     L19_PIN="checks/CARE-RELEASE"
     l19_tag=""
     if [ ! -e "$L19_PIN" ] && [ ! -L "$L19_PIN" ]; then
@@ -1748,9 +1714,7 @@ if [ "$L20_MODE" = "care" ]; then
     elif [ -L "$L19_PIN" ] || [ ! -f "$L19_PIN" ] || [ ! -r "$L19_PIN" ]; then
       l19_find "no adopted release pinned — $L19_PIN exists but is not a readable regular file (symlink/dir/unreadable); the pin is never followed through a link (fail closed)"
     else
-      l19_praw="$(tr -d '\r' < "$L19_PIN" | sed '/^[[:space:]]*$/d')"
-      l19_pcnt="$(printf '%s\n' "$l19_praw" | sed '/^[[:space:]]*$/d' | wc -l | tr -d '[:space:]')"
-      l19_pin="$(printf '%s\n' "$l19_praw" | head -1 | sed 's/^[[:space:]]*//; s/[[:space:]]*$//')"
+      read_one_line "$L19_PIN"; l19_pcnt="$ONE_LINE_N"; l19_pin="$ONE_LINE"
       if [ "$l19_pcnt" != "1" ] || [ -z "$l19_pin" ]; then
         l19_find "no adopted release pinned — $L19_PIN must hold exactly one line, the adopted release tag (found ${l19_pcnt:-0} non-empty line(s))"
       elif ! is_release_name "$l19_pin"; then
@@ -1791,7 +1755,7 @@ if [ "$L20_MODE" = "care" ]; then
 fi
 
 # Stamp the green line with its ENVIRONMENT (ADR-0021): a "green" is only meaningful for the platform
-# it ran on — this incident began with "green in the Linux sandbox" read as "green everywhere".
+# it ran on: "green in the Linux sandbox" is not "green everywhere".
 if [ "$fail" -eq 0 ]; then
   echo "OK: all guards green ($(date -u +%FT%TZ); $(uname -s) / bash ${BASH_VERSINFO[0]}.${BASH_VERSINFO[1]})"
 fi

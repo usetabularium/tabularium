@@ -52,6 +52,17 @@ class FullerSetUp(unittest.TestCase):
         pdir = C._fuller_person(os.path.join(self.root, 'on'), True)
         self.assertTrue(_has_identity_file(pdir))
 
+    def test_only_the_control_passes_the_date_of_birth(self):
+        # a care folder's run reads it from the person's identity file and refuses --dob; the control's tray is
+        # outside any care folder, where --dob is how a development tree passes it
+        for private in (True, False):
+            self.calls.clear()
+            with self.assertRaises(C.Setup):      # the stub writes no run log
+                C._fuller_run(os.path.join(self.root, str(private)), private)
+            run = [c for c in self.calls if '--run-broken' in c][0]
+            self.assertEqual('--dob' in run, not private)
+            self.assertEqual(os.sep + 'patients' + os.sep in run[run.index('--inbox') + 1], private)
+
     def test_pipeline_runs_without_isolated_mode(self):
         # care runs redact_ids.py without -I; setup installs Pillow in the user site, which -I hides
         with self.assertRaises(C.Setup):          # the stub writes no run log

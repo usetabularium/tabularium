@@ -61,7 +61,7 @@ What holds now: the header and comments of `checks/retire-worktree.sh`, its line
    Since ADR-0050, `_archive/` is a record category, so a retirement in a development checkout
    created a record path and guard L20 went red there and in every linked worktree. The
    new place is outside every work tree, never scanned by L20, never published, and the same in both
-   instances. A pre-A2 quarantine is answered as a verified no-op.
+   instances.
 
 ## Alternatives considered
 

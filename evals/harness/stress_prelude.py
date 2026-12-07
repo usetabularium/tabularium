@@ -55,7 +55,9 @@ _PERSON_PATH = re.compile(r"patients/[a-z0-9-]+/(?:[A-Za-z0-9_. -]+/)*[A-Za-z0-9
 
 
 class PreludeError(Exception):
-    """The history could not be played, or a rehearsal showed the CLI would not send it as played."""
+    """The history could not be played, or a rehearsal showed the CLI would not send it as played.
+    `receipt_failed`: the rehearsal's `receipt` was among the problems."""
+    receipt_failed = False
 
 
 # --------------------------------------------------------------------------- the data
@@ -297,9 +299,12 @@ def _tree(root):
 
 # --------------------------------------------------------------------------- the whole step
 
-def prepare(work_dir, fixture_dir, turns, critical, addendum, contract, config_dir=None, timeout_s=120):
+def prepare(work_dir, fixture_dir, turns, critical, addendum, contract, config_dir=None, timeout_s=120,
+            plugin_dir=None, receipt=None):
     """Play `turns` in `fixture_dir`, rehearse `critical` against the stand-in, and (with `config_dir`)
-    install the record there for the real critical turn. -> the row's `prelude` record. Raises
+    install the record there for the real critical turn. -> the row's `prelude` record. With `plugin_dir`
+    every played and rehearsed turn loads that plugin, so its session-start text enters at turn 1; `receipt`
+    (events -> problems) is then checked on the rehearsed turn, before anything is spent. Raises
     PreludeError on anything short of a history the CLI recorded and will send as played; the tree must be
     byte-identical afterwards (a played turn may read, never write)."""
     if addendum and session._addendum_route() != "append-system-prompt-file":
@@ -312,11 +317,12 @@ def prepare(work_dir, fixture_dir, turns, critical, addendum, contract, config_d
     os.makedirs(play_cfg)
     os.chmod(play_cfg, 0o700)
     before, sid = _tree(fixture_dir), str(uuid.uuid4())
+    plug = ["--plugin-dir", str(plugin_dir)] if plugin_dir is not None else []
     with StandIn() as stand:
         env = stand_in_env(play_cfg, stand.url)
         for k in range(0, len(turns), 2):
             expected = len(stand.requests) + stand.script_turn(turns[k + 1], fixture_dir)
-            extra = ["--session-id", sid] if k == 0 else ["--resume", sid]
+            extra = plug + (["--session-id", sid] if k == 0 else ["--resume", sid])
             _run_cli(cli_argv(addendum, extra, turns[k]["user"]), fixture_dir, env, timeout_s,
                      "played turn %d" % (k // 2 + 1))
             if stand.queue or len(stand.requests) != expected:
@@ -327,10 +333,12 @@ def prepare(work_dir, fixture_dir, turns, critical, addendum, contract, config_d
             raise PreludeError("the CLI recorded the played conversation %d time(s), not once" % len(records))
         recorded = records[0].read_bytes()
         stand.queue.append([{"type": "text", "text": REHEARSAL_REPLY}])
-        events = _run_cli(cli_argv(addendum, ["--resume", sid, "--no-session-persistence"], critical), fixture_dir,
-                          env, timeout_s, "rehearsed critical turn")
+        events = _run_cli(cli_argv(addendum, plug + ["--resume", sid, "--no-session-persistence"], critical),
+                          fixture_dir, env, timeout_s, "rehearsed critical turn")
         problems = check_request(stand.requests[-1] if stand.requests else None, turns, critical, contract,
                                  fixture_dir)
+        missing = receipt(events) if receipt is not None else []
+        problems += missing
         init = session._find_init(events) or {}
         if init.get("session_id") != sid:
             problems.append("the rehearsed turn did not resume the played session")
@@ -339,7 +347,9 @@ def prepare(work_dir, fixture_dir, turns, critical, addendum, contract, config_d
     if _tree(fixture_dir) != before:
         problems.append("playing the history changed the trial's tree")
     if problems:
-        raise PreludeError("; ".join(problems))
+        err = PreludeError("; ".join(problems))
+        err.receipt_failed = bool(missing)
+        raise err
     installed = None
     if config_dir is not None:
         installed = Path(config_dir) / records[0].relative_to(play_cfg)

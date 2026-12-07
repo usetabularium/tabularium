@@ -13,7 +13,7 @@ list names, and a field declared on the twin replaces its sibling's.
   Current status", "outside Open items").
 - `transcript_required_reads` / `transcript_forbidden_reads`: globs over every read-capable tool call.
 - `final_message_required` / `final_message_forbidden`: narrow, phrase-anchored regexes, graded
-  where declared (sixteen variants, 28 checks).
+  where declared (fourteen variants, 23 checks).
 - `file_checks`: whole-file checks — EV-04b's mirror of the former guard L3, or EV-14's quotations
   of filed on-screen answers,
   judged on the tree by the capture tool's own quote check plus what that check cannot see. A `raw: true` effect reads the file's own

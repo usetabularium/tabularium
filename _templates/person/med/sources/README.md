@@ -92,7 +92,8 @@ vision/OCR steps then use those rasters only; keep them under the person's
    codes, barcode numbers, prescription keys, household contact details, and the name, birth date, ID
    number and contacts of anyone but the person, their clinicians and the operator — write their role
    ("the contact person"), and what the page says of them is transcribed under that role, never as the
-   person's; the person's own name stays, even if someone else shares it — name what was left out in
+   person's; the person's own name stays, even if someone else shares it (a private-mode person who keeps
+   details: their placeholders, `tools/private-mode/topics/kept-details.md`) — name what was left out in
    a `redacted_in_transcription:` front-matter note; the original keeps them, and the digit cross-check
    skips them, never adding them back. This holds for new transcriptions; taking them out of a filed one
    is a correction (`append … retranscribe`, below) whose erratum line names the field, never its value.

@@ -49,8 +49,9 @@ profile (the marker is what makes the read guard protect the person's folder who
    `identity.py take-form <handle>`, which records the details, deletes the form, swaps them for
    placeholders in the profile and medication list and puts the sign on the private-mode line — or
    changes nothing and names the line to correct. A name the handle itself spells is kept for masking's
-   comparison only and stays visible in the record (every path names it); the tool says in one line that
-   the folder name shows it to the AI service. Never link, open or
+   comparison only and stays visible in the record as the handle spells it, in either word order (every path
+   names it); a fuller form, with a middle name say, is replaced. The tool says in one line that the folder name shows it to
+   the AI service. Never link, open or
    copy the form, or any file named like it, yourself; a stray copy is the operator's to delete. Ask
    them to close its window first: an editor left open can write the form back when closed, and
    `status` then says a form is waiting, which `take-form` clears. A form the operator does not want
@@ -113,8 +114,8 @@ holding only the number.
    then deletes the form and the picture; otherwise it names the step, and the form stays for
    correction (or `discard-form`, which deletes the picture too). A new reading of the same number
    replaces the earlier one. The number is kept always, so it carries no date.
-4. Masking then runs with `--number-from-identity patients/<handle>`; without a recorded number it
-   refuses and the pages wait.
+4. Masking then takes the number from the identity file; without a recorded number it refuses and the
+   pages wait.
 
 While it reads a page the tool keeps the page and its text in a private temporary folder, deleted when
 it finishes; only a forced quit or a power cut leaves one behind.
@@ -134,8 +135,8 @@ it finishes; only a forced quit or a power cut leaves one behind.
   is refused, so a phone or a case number is typed with its spaces. The one exception is a number with
   no date inside, which the tool reads from a page (*A number with no date inside*). A file in the format from before
   values carried their dates is refused: the operator deletes it and fills in the form again.
-- **Who reads it:** local tools only, masking included (`--dob-from-identity` when the date of birth is
-  kept, so no session writes it). The local masking model on this Mac reads the kept
+- **Who reads it:** local tools only, masking included (it takes the date of birth and the number from
+  it, so no session writes them). The local masking model on this Mac reads the kept
   details too, to compare each page with them; Ollama's debug log, when switched on, could record them. The read guard refuses it and the form to every session by name —
   anywhere, existing or not, snapshot copies and an interrupted write's leftover included — and any
   existing file whose name holds `never-api-identity`, so an editor's backup or a copy of either is

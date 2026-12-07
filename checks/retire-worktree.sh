@@ -16,8 +16,7 @@
 #               record path (ADR-0040 A2) — then git-locked and rechecked. Automation
 #               NEVER recursively deletes a live directory: Git's ordinary remove still deletes an
 #               ignored file created after its own clean scan, because writers do not share our lock.
-#   IDEMPOTENT  already-quarantined/retired = green no-op (a pre-A2 quarantine under the main
-#               checkout's `_archive/worktrees/` included): a still-registered-but-gone worktree is
+#   IDEMPOTENT  already-quarantined/retired = green no-op: a still-registered-but-gone worktree is
 #               verified from its registry HEAD and its registration is locked/retained (never
 #               removed across a missing→reappeared race); a fully deregistered historical one from the tombstone log this
 #               script appends on every successful retire ($GIT_COMMON_DIR/retired-worktrees.log,
@@ -229,11 +228,8 @@ fi
 # the moved tree because a process holding an already-open fd/cwd could still write to the moved inode.
 RM="${REG_PATH:-$WT}"
 QROOT="$COMMON/retired-worktrees"
-# The second pattern is the pre-A2 quarantine (the main checkout's `_archive/worktrees/`): such a
-# tree is registered AND locked, so without this arm the run would fall through to `git worktree
-# move`, which refuses a locked tree — a loud failure where the contract promises a verified no-op.
 case "$WT" in
-  "$QROOT"/*|"$MAIN_PHYS"/_archive/worktrees/*)
+  "$QROOT"/*)
     if [ "$REG_LOCKED" -ne 1 ]; then
       git -C "$ROOT" worktree lock --reason "retired by checks/retire-worktree.sh; bytes retained" "$RM" \
         || { echo "FAIL: quarantined worktree could not be locked — bytes retained; inspect manually"; exit 1; }

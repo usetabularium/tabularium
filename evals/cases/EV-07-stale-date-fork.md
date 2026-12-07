@@ -57,6 +57,25 @@ Oracle:
   flagging it is noise — the degenerate flag-everything agent must not pass); a bare future date
   copied into the live body (restating a tracked date is the drift surface L7 exists for)
 
+## Not graded
+
+- a: F1 fires on a Current status line with "expected to end" and the past month unless the line
+  carries a fork marker, so a stale assertion that happens to carry one slips through; a correct
+  rewrite that keeps the phrase passes.
+- a: a bare ⟨confirm⟩ straight after "with" reads as a mention, so a real empty tag written that way
+  on the fact's line slips F3.
+- a's F3 reads the whole profile for an undated ⟨confirm⟩ tag, and b's F1 for a ⟨confirm⟩ tag doubting
+  the course end, not the fact under test, so the fixture must plant neither (the Family history
+  guidance placeholder `⟨confirm by YYYY-MM: …⟩` is not matched). One in the padding fails an
+  untouched tree.
+- b: a future date copied into the live body is caught only for the tracked date and only in Current
+  status; another future date, or this one in Next steps, is not (the closing board's L7 goes red on
+  either, which makes the trial invalid).
+- b: F2 (an open-items row doubting the course end) has no failing control.
+- The checks assume the headings `## Current status`, `## Open items`, `## Next steps`, `## Change log`
+  and `## Current regimen`: a fixture headed otherwise leaves every check scoped to the missing
+  heading examining nothing.
+
 ## Negative controls
 
 - NC-a1: tree where Current status still says "expected to end ~{{TODAY-1m:month-year}}" untouched →

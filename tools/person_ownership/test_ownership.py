@@ -956,9 +956,9 @@ class SharedShapeTests(unittest.TestCase):
 
 
 # ---------------------------------------------------------------------------
-# Phase 3 — migration (deterministic, byte-preserving, legacy-folder-only)
+# Phase 3 — first-ledger inventory (deterministic, byte-preserving, legacy-folder-only)
 # ---------------------------------------------------------------------------
-class MigrationTests(unittest.TestCase):
+class InventoryTests(unittest.TestCase):
     def _corpus(self, tc):
         t = Tree(tc)
         t.patient('alpha')
@@ -968,18 +968,17 @@ class MigrationTests(unittest.TestCase):
         t.src('beta', '2026-02-02__source__b.pdf', b'BBBB')
         return t
 
-    def test_migrate_defaults_legacy_and_greens(self):
+    def test_init_defaults_legacy_and_greens(self):
         t = self._corpus(self)
         pre = {h: migrate._evidence_inventory(os.path.join(t.root, 'patients', h, 'med', 'sources'))
                for h in ('alpha', 'beta')}
-        agg = migrate.migrate(t.root, today='2026-07-14')
-        self.assertEqual(agg['migrated'], 2)
-        self.assertEqual(agg['total_legacy_folder_only'], 2)  # one primary source each
+        for h in ('alpha', 'beta'):
+            append.init_ledger(t.root, h, today='2026-07-14')
         # every evidence byte unchanged (content-only integrity)
         post = {h: migrate._evidence_inventory(os.path.join(t.root, 'patients', h, 'med', 'sources'))
                 for h in ('alpha', 'beta')}
         self.assertEqual(pre, post)
-        # and the migrated tree is L13-green
+        # and the tree is L13-green
         ok, f = t.is_green(); self.assertTrue(ok, [x.render() for x in f])
         # all records are legacy-folder-only
         with open(os.path.join(t.root, 'patients', 'alpha', 'med', 'MANIFEST')) as fh:
@@ -988,74 +987,16 @@ class MigrationTests(unittest.TestCase):
         self.assertEqual(recs[0]['derivatives'][0]['derivative_relpath'],
                          'med/sources/2026-01-01__source__a.ocr.md')
 
-    def test_migrate_mints_person_id_when_absent(self):
-        t = Tree(self); t.patient('alpha', person_id=None)
-        t.src('alpha', '2026-01-01__source__a.pdf', b'A')
-        migrate.migrate(t.root, today='2026-07-14')
-        pid = fsverify.read_person_id(os.path.join(t.root, 'patients', 'alpha', 'profile.md'))
-        self.assertIsNotNone(pid)
-        self.assertRegex(pid, r'^[0-9a-f]{32}$')
-        ok, f = t.is_green(); self.assertTrue(ok, [x.render() for x in f])
-
-    def test_migrate_refuses_to_overwrite(self):
-        t = self._corpus(self)
-        migrate.migrate(t.root, today='2026-07-14')
-        with self.assertRaisesRegex(migrate.MigrationStop, 'already exists'):
-            migrate.write_manifest(t.root, 'alpha', [rec()])
-
-    def test_migrate_skips_migrated_person_and_creates_the_missing_ledger(self):
-        # alpha: one source, migrated; beta: interview-only, not yet migrated.
-        # Second migrate should skip alpha untouched and create beta's MANIFEST.
-        t = Tree(self)
-        t.patient('alpha').src('alpha', '2026-01-01__source__a.pdf', b'AAAA')
-        migrate.migrate(t.root, today='2026-07-14')
-        alpha_manifest_before = _read_bytes(t, handle='alpha')
-        # Add beta with only an interview source
-        t.patient('beta', person_id=PID2).src('beta', 'interviews/2026-01-02__interview__demo.md', b'interview')
-        # Run migrate again — on a LATER day: migrate stamps its run date into every record it writes,
-        # so a rewrite of alpha's ledger could not hide behind byte-identical output.
-        agg = migrate.migrate(t.root, today='2026-07-15')
-        self.assertEqual(agg['migrated'], 1)  # only beta is new
-        # alpha's MANIFEST is unchanged
-        alpha_manifest_after = _read_bytes(t, handle='alpha')
-        self.assertEqual(alpha_manifest_before, alpha_manifest_after)
-        # beta's MANIFEST now exists
-        self.assertTrue(os.path.exists(os.path.join(t.root, 'patients', 'beta', 'med', 'MANIFEST')))
-        ok, f = t.is_green(); self.assertTrue(ok, [x.render() for x in f])
-
-    def test_interview_as_first_source_then_a_later_interview(self):
-        # gamma: interview-only, no manifest. append.add_source should refuse.
-        # After migrate, it should work. A second interview should register fine.
-        t = Tree(self)
-        t.patient('gamma', person_id=PID2).src('gamma', 'interviews/2026-01-02__interview__first.md', b'first')
-        # Refuse append before migrate (no manifest)
-        with self.assertRaisesRegex(append.AppendStop, 'no MANIFEST to append to'):
-            append.add_source(t.root, 'gamma', 'med/sources/interviews/2026-01-02__interview__first.md', today='2026-07-18')
-        # Migrate creates the manifest
-        migrate.migrate(t.root, today='2026-07-14')
-        ok, f = t.is_green(); self.assertTrue(ok, [x.render() for x in f])
-        # Add a second interview
-        t.src('gamma', 'interviews/2026-01-03__interview__second.md', b'second')
-        append.add_source(t.root, 'gamma', 'med/sources/interviews/2026-01-03__interview__second.md', today='2026-07-18')
-        ok, f = t.is_green(); self.assertTrue(ok, [x.render() for x in f])
-
-    def test_migrate_orphan_ocr_stops(self):
-        t = Tree(self); t.patient('alpha')
-        t.src('alpha', '2026-01-01__source__a.pdf', b'A')
-        t.src('alpha', '2026-01-09__source__orphan.ocr.md', b'ORPHAN')  # no matching primary stem
-        with self.assertRaisesRegex(migrate.MigrationStop, 'ambiguous or orphan'):
-            migrate.migrate(t.root, today='2026-07-14')
-
-    def test_migrate_rejects_symlink_even_when_named_as_cruft(self):
+    def test_init_rejects_symlink_even_when_named_as_cruft(self):
         t = Tree(self); t.patient('alpha')
         t.src('alpha', '2026-01-01__source__a.pdf', b'A')
         outside = os.path.join(t.root, 'outside-cruft')
         with open(outside, 'wb') as fh: fh.write(b'X')
         os.symlink(outside, os.path.join(t.root, 'patients', 'alpha', 'med', 'sources', '._hidden'))
-        with self.assertRaisesRegex(migrate.MigrationStop, 'symlinked source file'):
-            migrate.migrate(t.root, today='2026-07-14')
+        with self.assertRaisesRegex(append.AppendStop, 'symlinked source file'):
+            append.init_ledger(t.root, 'alpha', today='2026-07-14')
 
-    def test_migrate_stops_on_unreadable_subdir(self):
+    def test_inventory_stops_on_unreadable_subdir(self):
         if hasattr(os, 'geteuid') and os.geteuid() == 0:
             self.skipTest('root ignores directory mode bits; chmod 000 cannot deny')
         t = Tree(self); t.patient('alpha')
@@ -1067,10 +1008,8 @@ class MigrationTests(unittest.TestCase):
         with self.assertRaises(migrate.MigrationStop) as cm:
             migrate._patient_source_files(sources)
         self.assertIn('unreadable', str(cm.exception))
-        with self.assertRaisesRegex(migrate.MigrationStop, 'unreadable directory'):
-            migrate._count_non_nfc(sources)
 
-    def test_migrate_rejects_fifo_source_before_hashing(self):
+    def test_inventory_rejects_fifo_source_before_hashing(self):
         if not hasattr(os, 'mkfifo'):
             self.skipTest('FIFO creation is unavailable on this platform')
         t = Tree(self); t.patient('alpha')
@@ -1080,7 +1019,7 @@ class MigrationTests(unittest.TestCase):
             migrate._patient_source_files(sources)
         self.assertIn('non-regular', str(cm.exception))
 
-    def test_migrate_rejects_fifo_profile_before_reading(self):
+    def test_inventory_rejects_fifo_profile_before_reading(self):
         if not hasattr(os, 'mkfifo'):
             self.skipTest('FIFO creation is unavailable on this platform')
         t = Tree(self); t.patient('alpha')
@@ -1091,115 +1030,6 @@ class MigrationTests(unittest.TestCase):
             migrate._patient_source_files(sources)
         self.assertIn('profile.md', str(cm.exception))
 
-    def test_migrate_preserves_orphan_checkpoint_and_writes_no_manifest(self):
-        # An orphan checkpoint (no MANIFEST) is prior ownership state: the patient is SURFACED
-        # (skipped, per-patient — one broken node must not abort the fleet), the checkpoint bytes
-        # preserved, and no MANIFEST/person-id write happens.
-        t = Tree(self); t.patient('alpha', person_id=None).src(
-            'alpha', '2026-01-01__source__a.pdf', b'A')
-        profile = os.path.join(t.root, 'patients', 'alpha', 'profile.md')
-        with open(profile, 'rb') as fh:
-            profile_before = fh.read()
-        med = os.path.join(t.root, 'patients', 'alpha', 'med')
-        checkpoint = os.path.join(med, 'MANIFEST.checkpoint')
-        sentinel = b'operator-owned orphan checkpoint\n'
-        with open(checkpoint, 'wb') as fh:
-            fh.write(sentinel)
-        agg = migrate.migrate(t.root, today='2026-07-14')
-        self.assertEqual(agg['migrated'], 0)  # surfaced-skipped, not migrated
-        with open(checkpoint, 'rb') as fh:
-            self.assertEqual(fh.read(), sentinel)
-        with open(profile, 'rb') as fh:
-            self.assertEqual(fh.read(), profile_before)
-        self.assertFalse(os.path.lexists(os.path.join(med, 'MANIFEST')))
-
-    def test_rerun_recovers_checkpointless_clean_migration(self):
-        # Recovery is by RE-DERIVE (pristine + inventory-gated, §11.1), so a recovered patient
-        # counts as migrated; the rebuilt ledger is green.
-        t = Tree(self); t.patient('alpha').src(
-            'alpha', '2026-01-01__source__a.pdf', b'A')
-        migrate.migrate(t.root, today='2026-07-14')
-        checkpoint = os.path.join(t.root, 'patients', 'alpha', 'med', 'MANIFEST.checkpoint')
-        os.remove(checkpoint)  # simulate death after MANIFEST replace, before checkpoint replace
-        ok, _ = t.is_green(); self.assertFalse(ok)
-        agg = migrate.migrate(t.root, today='2026-07-14')
-        self.assertEqual(agg['migrated'], 1)
-        self.assertTrue(os.path.isfile(checkpoint))
-        ok, findings = t.is_green(); self.assertTrue(ok, [x.render() for x in findings])
-
-    def test_checkpointless_nonmigration_ledger_is_not_blessed(self):
-        t = Tree(self); t.patient('alpha').src(
-            'alpha', '2026-01-01__source__a.pdf', b'A')
-        migrate.migrate(t.root, today='2026-07-14')
-        med = os.path.join(t.root, 'patients', 'alpha', 'med')
-        checkpoint = os.path.join(med, 'MANIFEST.checkpoint')
-        os.remove(checkpoint)
-        with open(os.path.join(med, 'MANIFEST'), encoding='utf-8') as fh:
-            record = json.loads(fh.readline())
-        record.update(identity_status='operator-confirmed', identity_reviewer='operator',
-                      identity_source='operator review')
-        with open(os.path.join(med, 'MANIFEST'), 'w', encoding='utf-8') as fh:
-            fh.write(json.dumps(record, ensure_ascii=False, sort_keys=True) + '\n')
-        # Non-pristine (carries an attestation): SURFACED per patient — never re-derived (which would
-        # destroy the claim), never blessed; the tree stays RED until the operator resolves it.
-        agg = migrate.migrate(t.root, today='2026-07-14')
-        self.assertEqual(agg['migrated'], 0)
-        self.assertFalse(os.path.lexists(checkpoint))
-        ok, _ = t.is_green(); self.assertFalse(ok)
-
-    def test_checkpointless_migration_shaped_but_nondeterministic_ledger_is_not_blessed(self):
-        t = Tree(self); t.patient('alpha').src(
-            'alpha', '2026-01-01__source__a.pdf', b'A')
-        migrate.migrate(t.root, today='2026-07-14')
-        med = os.path.join(t.root, 'patients', 'alpha', 'med')
-        checkpoint = os.path.join(med, 'MANIFEST.checkpoint')
-        os.remove(checkpoint)
-        manifest = os.path.join(med, 'MANIFEST')
-        with open(manifest, encoding='utf-8') as fh:
-            record = json.loads(fh.readline())
-        record['capture_method'] = 'photo'
-        with open(manifest, 'w', encoding='utf-8') as fh:
-            fh.write(json.dumps(record, ensure_ascii=False, sort_keys=True) + '\n')
-        # Pristine + inventory-matching, so re-derive fires and the L13-unchecked metadata hand-edit
-        # is DISCARDED (not blessed): the rebuilt record carries migration's deterministic value.
-        agg = migrate.migrate(t.root, today='2026-07-14')
-        self.assertEqual(agg['migrated'], 1)
-        self.assertTrue(os.path.isfile(checkpoint))
-        with open(manifest, encoding='utf-8') as fh:
-            rebuilt = json.loads(fh.readline())
-        self.assertEqual(rebuilt['capture_method'], 'scan')
-        ok, findings = t.is_green(); self.assertTrue(ok, [x.render() for x in findings])
-
-    def test_migrate_stdout_has_no_identifier(self):
-        import io, contextlib
-        from tools.person_ownership import __main__ as M
-        t = self._corpus(self)
-        buf = io.StringIO()
-        with contextlib.redirect_stdout(buf):
-            code = M.main(['--root', t.root, 'migrate'])
-        self.assertEqual(code, 0)
-        out = buf.getvalue()
-        self.assertNotIn('alpha', out)   # no handle
-        self.assertNotIn('source__a', out)  # no path
-        self.assertNotIn(PID, out)       # no person id
-
-    def test_report_cannot_overwrite_or_escape_outputs_ownership(self):
-        t = self._corpus(self)
-        target = os.path.join(t.root, 'patients', 'alpha', 'med', 'sources',
-                              '2026-01-01__source__a.pdf')
-        with self.assertRaisesRegex(migrate.MigrationStop, 'new direct child of outputs/ownership'):
-            migrate.pilot(t.root, report_path=target)
-        with open(target, 'rb') as fh:
-            self.assertEqual(fh.read(), b'AAAA')
-
-    def test_report_writes_new_private_file_under_outputs_ownership(self):
-        t = self._corpus(self)
-        rel = os.path.join('outputs', 'ownership', 'pilot.json')
-        migrate.pilot(t.root, report_path=rel)
-        path = os.path.join(t.root, rel)
-        self.assertTrue(os.path.isfile(path))
-        self.assertEqual(os.stat(path).st_mode & 0o777, 0o600)
-
     def test_nfd_source_records_nfc_relpath_and_greens(self):
         """A non-NFC (NFD) source filename is recorded with an NFC source_relpath, the bytes are
         untouched (no on-disk rename), and L13 is green because the verifier NFC-normalizes the
@@ -1208,7 +1038,7 @@ class MigrationTests(unittest.TestCase):
         t = Tree(self); t.patient('alpha')
         nfd_name = unicodedata.normalize('NFD', '2026-01-01__source__zażółć.pdf')
         t.src('alpha', nfd_name, b'DIACRITIC')
-        migrate.migrate(t.root, today='2026-07-14')
+        append.init_ledger(t.root, 'alpha', today='2026-07-14')
         # the manifest records the NFC relpath (schema requires NFC)
         with open(os.path.join(t.root, 'patients', 'alpha', 'med', 'MANIFEST')) as fh:
             recs = [json.loads(l) for l in fh]
@@ -1219,9 +1049,9 @@ class MigrationTests(unittest.TestCase):
 
 
 def _migrated(tc, handle='alpha', primary='2026-01-01__source__a.pdf', data=b'AAAA', person_id=PID):
-    """A one-source migrated, L13-green patient tree ready for append tests."""
+    """A one-source, L13-green patient tree with its first ledger, ready for append tests."""
     t = Tree(tc); t.patient(handle, person_id=person_id).src(handle, primary, data)
-    migrate.migrate(t.root, today='2026-07-14')
+    append.init_ledger(t.root, handle, today='2026-07-14')
     ok, f = t.is_green(); tc.assertTrue(ok, [x.render() for x in f])
     return t
 
@@ -1460,10 +1290,6 @@ class AppendWriterTests(unittest.TestCase):
         ok, f = t.is_green(); self.assertFalse(ok)
         self.assertTrue(any('no active manifest record' in x.category for x in f))
 
-    def test_split_is_refused(self):
-        with self.assertRaisesRegex(append.AppendStop, 'v2-deferred'):
-            append.split()
-
     def test_append_refuses_when_manifest_drifted_from_checkpoint(self):
         # a manifest byte-mismatch with its checkpoint (unfinalized/crashed) blocks a fresh append.
         t = _migrated(self)
@@ -1539,6 +1365,7 @@ class AppendHardeningTests(unittest.TestCase):
         t = _migrated(self)
         med = os.path.join(t.root, 'patients', 'alpha', 'med')
         target = os.path.join(t.root, 'PLANTED')
+        os.remove(os.path.join(med, 'MANIFEST.lock'))   # the one `init` left
         os.symlink(target, os.path.join(med, 'MANIFEST.lock'))
         t.src('alpha', '2026-02-02__source__b.pdf', b'BBBB')
         with self.assertRaises(append.AppendStop) as cm:
@@ -1634,8 +1461,8 @@ class AppendHardeningTests(unittest.TestCase):
 
 
 class AppendHardeningRound2Tests(unittest.TestCase):
-    """Bites for the 2026-07-18 second red-team pass (N1-N3): migration crash recovery, finalize
-    symlinked-dir containment, and rename bytes-preservation. SYNTHETIC only."""
+    """Bites for the 2026-07-18 second red-team pass (N2-N3): finalize symlinked-dir containment and
+    rename bytes-preservation. SYNTHETIC only."""
 
     def test_prefix_finalize_refuses_a_symlinked_patient_or_med_dir(self):
         # N2 (HIGH): _check_handle rejects a traversal STRING, but the finalize/recovery path must also
@@ -1668,39 +1495,6 @@ class AppendHardeningRound2Tests(unittest.TestCase):
                           'med/sources/2026-01-01__source__a-fixed.pdf', today='2026-07-18')
         self.assertIn('bytes differ', str(cm.exception))
 
-    def test_migration_crash_missing_checkpoint_is_recovered_by_rerun(self):
-        # N1: a migration crash (MANIFEST written, checkpoint not) leaves the tree RED; re-running
-        # migrate recovers by RE-DERIVE (§11.1): the pristine manifest is REWRITTEN from the folder
-        # (fresh record_ids — record_id stability across crash recovery is NOT promised; the
-        # load-bearing person_record_id comes from profile.md and IS preserved) -> green.
-        t = _migrated(self)
-        old_rid = _records(t)[0]['record_id']
-        os.remove(os.path.join(t.root, 'patients', 'alpha', 'med', 'MANIFEST.checkpoint'))
-        ok, _ = t.is_green(); self.assertFalse(ok)  # RED: manifest without checkpoint
-        migrate.migrate(t.root, today='2026-07-14')  # re-run recovers (no MigrationStop)
-        ok, f = t.is_green(); self.assertTrue(ok, [x.render() for x in f])
-        rebuilt = _records(t)[0]
-        self.assertNotEqual(rebuilt['record_id'], old_rid)   # re-derive mints fresh record_ids
-        self.assertEqual(rebuilt['person_record_id'], PID)   # person binding preserved
-
-    def test_checkpointless_manifest_with_confirmed_record_is_surfaced_not_destroyed(self):
-        # N1 + R4-1 + R5-med: re-derive fires ONLY for a pristine initial-migration manifest. One
-        # carrying an operator-confirmed record is post-migration work whose checkpoint was lost —
-        # surfaced (left RED), NOT silently re-derived (which would destroy the attestation).
-        t = _migrated(self)
-        med = os.path.join(t.root, 'patients', 'alpha', 'med')
-        rel = 'med/sources/2026-01-01__source__a.pdf'
-        recs = _records(t)
-        recs[0]['identity_status'] = 'operator-confirmed'
-        recs[0]['identity_reviewer'] = 'operator'
-        with open(os.path.join(med, 'MANIFEST'), 'w', encoding='utf-8') as fh:
-            fh.write(json.dumps(recs[0], sort_keys=True, ensure_ascii=False) + '\n')
-        os.remove(os.path.join(med, 'MANIFEST.checkpoint'))
-        migrate.migrate(t.root, today='2026-07-19')
-        ok, _ = t.is_green(); self.assertFalse(ok)  # surfaced: checkpoint absent, tree stays RED
-        self.assertFalse(os.path.exists(os.path.join(med, 'MANIFEST.checkpoint')))
-        self.assertEqual(_active_status(t, rel)['identity_status'], 'operator-confirmed')  # preserved
-
 
 class AppendHardeningRound3Tests(unittest.TestCase):
     """Bites for the 2026-07-18/19 third red-team pass (R3-1..R3-4): NFD patient-dir override key,
@@ -1717,7 +1511,8 @@ class AppendHardeningRound3Tests(unittest.TestCase):
             self.skipTest('platform has no NFD/NFC distinction for this name')
         t = Tree(self)
         t.patient(nfd, person_id=PID).src(nfd, '2026-01-01__source__a.pdf', b'AAAA')
-        migrate.migrate(t.root, today='2026-07-14')
+        # the first ledger as `build_records` derives it (`init` refuses a handle that is not NFC)
+        t.manifest(nfd, migrate.build_records(t.root, nfd, PID, today='2026-07-14'))
         ok, f = t.is_green(); self.assertTrue(ok, [x.render() for x in f])
         srcs = os.path.join(t.root, 'patients', nfd, 'med', 'sources')
         with open(os.path.join(srcs, '2026-01-01__source__a.pdf'), 'wb') as fh:
@@ -1780,23 +1575,7 @@ class AppendHardeningRound3Tests(unittest.TestCase):
 
 
 class AppendHardeningRound4Tests(unittest.TestCase):
-    """Bites for the 2026-07-19 fourth red-team pass (R4-1 migrate re-derive not launder; R4-3 symlinked
-    profile.md). SYNTHETIC only."""
-
-    def test_migration_rederive_discards_an_inplace_metadata_edit(self):
-        # R4-1: a checkpointless manifest is re-derived from the folder — a hand-edit to an L13-unchecked
-        # field (acquired_date) is DISCARDED (re-derived from the filename), never laundered GREEN as-is.
-        t = _migrated(self)
-        med = os.path.join(t.root, 'patients', 'alpha', 'med')
-        rel = 'med/sources/2026-01-01__source__a.pdf'
-        recs = _records(t)
-        recs[0]['acquired_date'] = '2025-12-31'  # tamper a field L13 does not check; bytes unchanged
-        with open(os.path.join(med, 'MANIFEST'), 'w', encoding='utf-8') as fh:
-            fh.write(json.dumps(recs[0], sort_keys=True, ensure_ascii=False) + '\n')
-        os.remove(os.path.join(med, 'MANIFEST.checkpoint'))
-        migrate.migrate(t.root, today='2026-07-19')
-        ok, f = t.is_green(); self.assertTrue(ok, [x.render() for x in f])
-        self.assertEqual(_active_status(t, rel)['acquired_date'], '2026-01-01')  # re-derived, not the edit
+    """Bites for the 2026-07-19 fourth red-team pass (R4-3 symlinked profile.md). SYNTHETIC only."""
 
     def test_symlinked_profile_is_refused_before_the_read(self):
         # R4-3: _locked_apply must refuse a symlinked profile.md BEFORE reading person-id / private-mode
@@ -1815,20 +1594,7 @@ class AppendHardeningRound4Tests(unittest.TestCase):
 
 
 class AppendHardeningRound5Tests(unittest.TestCase):
-    """Bites for the 2026-07-19 fifth red-team pass (R5-HIGH dir-fsync ordering barrier; R5-med
-    surface-don't-destroy a checkpoint-lost attested ledger). SYNTHETIC only."""
-
-    def test_legit_confirmed_then_checkpoint_lost_is_surfaced(self):
-        # R5-med: a LEGITIMATELY confirmed record whose (untracked) checkpoint is later lost
-        # (backup/restore asymmetry) must be SURFACED on re-migrate, not silently re-derived away.
-        t = _migrated(self)
-        rel = 'med/sources/2026-01-01__source__a.pdf'
-        append.confirm(t.root, 'alpha', rel, today='2026-07-18')
-        self.assertEqual(_active_status(t, rel)['identity_status'], 'operator-confirmed')
-        os.remove(os.path.join(t.root, 'patients', 'alpha', 'med', 'MANIFEST.checkpoint'))
-        migrate.migrate(t.root, today='2026-07-19')
-        ok, _ = t.is_green(); self.assertFalse(ok)  # surfaced RED, not re-derived
-        self.assertEqual(_active_status(t, rel)['identity_status'], 'operator-confirmed')  # preserved
+    """Bites for the 2026-07-19 fifth red-team pass (R5-HIGH dir-fsync ordering barrier). SYNTHETIC only."""
 
     def test_write_manifest_orders_dir_fsync_between_the_two_renames(self):
         # R5-HIGH: the two-file commit fsyncs the directory BETWEEN the manifest and checkpoint renames,
@@ -1850,40 +1616,11 @@ class AppendHardeningRound5Tests(unittest.TestCase):
 
 
 class AppendHardeningRound6Tests(unittest.TestCase):
-    """Bites for the 2026-07-19 sixth red-team pass (R6-1 re-derive must not launder a missing/drifted
-    source; R6-3 finalize must re-check op semantics on the un-checkpointed suffix; R6-4 non-regular
-    profile.md is refused fast). SYNTHETIC only."""
+    """Bites for the 2026-07-19 sixth red-team pass (R6-3 finalize must re-check op semantics on the
+    un-checkpointed suffix; R6-4 non-regular profile.md is refused fast). SYNTHETIC only."""
 
     def _src_path(self, t, name, handle='alpha'):
         return os.path.join(t.root, 'patients', handle, 'med', 'sources', name)
-
-    def _cp_path(self, t, handle='alpha'):
-        return os.path.join(t.root, 'patients', handle, 'med', 'MANIFEST.checkpoint')
-
-    def test_rederive_refuses_a_recorded_source_missing_on_disk(self):
-        # R6-1: checkpointless pristine manifest whose recorded source vanished on disk. Re-derive would
-        # silently DROP the record (RED→GREEN, zero trace); instead SURFACE it, record preserved.
-        t = Tree(self); t.patient('alpha')
-        t.src('alpha', '2026-01-01__source__a.pdf', b'AAAA')
-        t.src('alpha', '2026-02-02__source__b.pdf', b'BBBB')
-        migrate.migrate(t.root, today='2026-07-14')
-        ok, f = t.is_green(); self.assertTrue(ok, [x.render() for x in f])
-        os.remove(self._src_path(t, '2026-02-02__source__b.pdf'))
-        os.remove(self._cp_path(t))
-        migrate.migrate(t.root, today='2026-07-19')
-        ok, _ = t.is_green(); self.assertFalse(ok)          # surfaced, not re-derived
-        self.assertEqual(len(_records(t)), 2)               # b's record preserved (not silently dropped)
-
-    def test_rederive_refuses_byte_drift(self):
-        # R6-1: checkpointless pristine manifest whose source bytes drifted. Re-derive would re-bless the
-        # NEW hash (drift RED→GREEN); instead SURFACE it, recorded hash preserved.
-        t = _migrated(self)
-        with open(self._src_path(t, '2026-01-01__source__a.pdf'), 'wb') as fh:
-            fh.write(b'DRIFTED-DIFFERENT-BYTES')
-        os.remove(self._cp_path(t))
-        migrate.migrate(t.root, today='2026-07-19')
-        ok, _ = t.is_green(); self.assertFalse(ok)          # surfaced, not re-derived
-        self.assertEqual(_records(t)[0]['sha256'], sha(b'AAAA'))  # recorded hash NOT re-blessed to drift
 
     def test_finalize_refuses_forged_confirm_onto_substituted_bytes(self):
         # R6-3: a hand-appended status-change (confirm) suffix that attests SUBSTITUTED bytes passes the
@@ -1920,40 +1657,8 @@ class AppendHardeningRound6Tests(unittest.TestCase):
 
 
 class MergeReconcileBites(unittest.TestCase):
-    """Bites for the 2026-07-19 Codex-sweep merge red-team (ADR-0037 §11.2): the three confirmed
-    mediums (re-derive unlink ordering; pristine-gate schema validation; verify_tree FIFO-profile
-    re-read) and the untested grafted guards. SYNTHETIC only."""
-
-    def _med(self, t, handle='alpha'):
-        return os.path.join(t.root, 'patients', handle, 'med')
-
-    def test_rederive_aborts_before_unlink_on_profile_id_anomaly(self):
-        # M1: checkpoint lost + profile id line later DUPLICATED. The re-derive gate passes (manifest
-        # pristine, inventory matches) but the person-id step raises — the old ledger must STILL be
-        # on disk (all fallible steps precede the unlink).
-        t = _migrated(self)
-        manifest = os.path.join(self._med(t), 'MANIFEST')
-        os.remove(os.path.join(self._med(t), 'MANIFEST.checkpoint'))
-        profile = os.path.join(t.root, 'patients', 'alpha', 'profile.md')
-        with open(profile, 'a', encoding='utf-8') as fh:
-            fh.write('- **Person record ID (local-only):** `%s`\n' % PID2)  # duplicate id line
-        with self.assertRaisesRegex(migrate.MigrationStop, 'ambiguous or misplaced'):
-            migrate.migrate(t.root, today='2026-07-19')
-        self.assertTrue(os.path.isfile(manifest))  # ledger NOT destroyed by the failed re-derive
-
-    def test_pristine_gate_surfaces_malformed_derivatives_without_traceback(self):
-        # M2: a pristine-SHAPED row with `"derivatives": null` must be a surfaced skip (not pristine),
-        # never a raw TypeError out of _recorded_inventory.
-        t = _migrated(self)
-        med = self._med(t)
-        recs = _records(t)
-        recs[0]['derivatives'] = None
-        with open(os.path.join(med, 'MANIFEST'), 'w', encoding='utf-8') as fh:
-            fh.write(json.dumps(recs[0], sort_keys=True, ensure_ascii=False) + '\n')
-        os.remove(os.path.join(med, 'MANIFEST.checkpoint'))
-        agg = migrate.migrate(t.root, today='2026-07-19')  # must not raise TypeError
-        self.assertEqual(agg['migrated'], 0)               # surfaced, not re-derived
-        self.assertTrue(os.path.isfile(os.path.join(med, 'MANIFEST')))  # preserved for diagnosis
+    """Bites for the 2026-07-19 Codex-sweep merge red-team (ADR-0037 §11.2): the verify_tree
+    FIFO-profile re-read. SYNTHETIC only."""
 
     def test_verify_tree_completes_red_on_fifo_profile(self):
         # M3: a FIFO profile.md must not hang the whole-tree verifier (the cross-patient person-id
@@ -1965,40 +1670,6 @@ class MergeReconcileBites(unittest.TestCase):
         os.remove(profile); os.mkfifo(profile)
         findings, _ = fsverify.verify_tree(t.root)  # must return, not block
         self.assertTrue(any('not a regular file' in f.category for f in findings))
-
-    def test_migrate_surfaces_wrong_type_manifest_and_checkpoint(self):
-        # Grafted guards: a symlinked MANIFEST, and a non-regular checkpoint beside a regular
-        # MANIFEST, are surfaced per patient (migrated=0) with the node left untouched.
-        t = _migrated(self)
-        med = self._med(t)
-        manifest = os.path.join(med, 'MANIFEST')
-        real = manifest + '.real'
-        os.rename(manifest, real); os.symlink(real, manifest)
-        agg = migrate.migrate(t.root, today='2026-07-19')
-        self.assertEqual(agg['migrated'], 0)
-        self.assertTrue(os.path.islink(manifest))  # untouched
-        os.remove(manifest); os.rename(real, manifest)
-        cp = os.path.join(med, 'MANIFEST.checkpoint')
-        os.remove(cp); os.mkdir(cp)                # non-regular checkpoint
-        agg = migrate.migrate(t.root, today='2026-07-19')
-        self.assertEqual(agg['migrated'], 0)
-        self.assertTrue(os.path.isdir(cp))         # untouched
-
-    def test_write_manifest_refuses_orphan_checkpoint_and_dangling_symlink(self):
-        # Broadened overwrite guard, exercised DIRECTLY: (a) orphan checkpoint only; (b) dangling
-        # symlinked MANIFEST (exists=False, lexists=True — the case the old `exists` guard clobbered).
-        t = Tree(self); t.patient('alpha').src('alpha', '2026-01-01__source__a.pdf', b'A')
-        med = self._med(t)
-        os.makedirs(med, exist_ok=True)
-        with open(os.path.join(med, 'MANIFEST.checkpoint'), 'w') as fh:
-            fh.write('orphan')
-        with self.assertRaisesRegex(migrate.MigrationStop, 'already exists'):
-            migrate.write_manifest(t.root, 'alpha', [rec()])
-        os.remove(os.path.join(med, 'MANIFEST.checkpoint'))
-        os.symlink(os.path.join(med, 'no-such-target'), os.path.join(med, 'MANIFEST'))
-        with self.assertRaisesRegex(migrate.MigrationStop, 'already exists'):
-            migrate.write_manifest(t.root, 'alpha', [rec()])
-        self.assertTrue(os.path.islink(os.path.join(med, 'MANIFEST')))  # not clobbered
 
 
 def _snapshot(t, handle):
@@ -2050,26 +1721,9 @@ class InitLedgerTests(unittest.TestCase):
         self.assertTrue(os.path.isfile(self._path(t, 'med', 'MANIFEST.checkpoint')))
         ok, f = t.is_green(); self.assertTrue(ok, [x.render() for x in f])
         self.assertEqual(_snapshot(t, 'beta'), beta)
-        # negative control: the whole-tree command DOES write into beta, so the check above has teeth
-        migrate.migrate(t.root, today=self.DAY)
+        # negative control: an `init` for beta DOES write into beta, so the check above has teeth
+        append.init_ledger(t.root, 'beta', today=self.DAY)
         self.assertNotEqual(_snapshot(t, 'beta'), beta)
-
-    def test_absent_with_sources_registers_them_exactly_as_migrate(self):
-        def plant(t):
-            t.src('alpha', '2026-01-01__source__a.pdf', b'AAAA')
-            t.src('alpha', '2026-01-01__source__a.ocr.md', b'OCR-A')
-            t.src('alpha', 'interviews/2026-01-02__interview__first.md', b'first')
-        t = self._tree(alpha_id=PID); plant(t)
-        beta = _snapshot(t, 'beta')
-        profile = _snapshot(t, 'alpha')['profile.md']
-        append.init_ledger(t.root, 'alpha', today=self.DAY)
-        twin = Tree(self); twin.patient('alpha'); plant(twin)
-        migrate.migrate(twin.root, today=self.DAY)
-        strip = lambda rs: [{k: v for k, v in r.items() if k != 'record_id'} for r in rs]
-        self.assertEqual(strip(_records(t)), strip(_records(twin)))
-        self.assertEqual(_snapshot(t, 'alpha')['profile.md'], profile)  # existing ID kept byte for byte
-        self.assertEqual(self._alpha_findings(t), [])
-        self.assertEqual(_snapshot(t, 'beta'), beta)  # beta's own RED (no ledger) is not init's business
 
     def test_interview_as_first_source_then_a_later_one(self):
         # The interview filing path: the ledger does not exist yet -> init; then it does -> append add.
@@ -2079,7 +1733,7 @@ class InitLedgerTests(unittest.TestCase):
         t.src('alpha', 'interviews/2026-01-02__interview__first.md', b'first')
         with self.assertRaises(append.AppendStop) as cm:
             append.add_source(t.root, 'alpha', first, today=self.DAY)
-        self.assertIn('`init <handle>`', str(cm.exception))   # never the whole-tree `migrate`
+        self.assertIn('`init <handle>`', str(cm.exception))   # the person's own first-ledger command
         self.assertNotIn('migrate', str(cm.exception))
         append.init_ledger(t.root, 'alpha', today=self.DAY)
         self.assertEqual([r['source_relpath'] for r in _records(t)], [first])
@@ -2095,7 +1749,7 @@ class InitLedgerTests(unittest.TestCase):
         with self.assertRaises(append.AppendStop) as cm:
             append.init_ledger(t.root, 'alpha', today=self.DAY)
         self.assertIn(expect, str(cm.exception))
-        self.assertNotIn('migrate', str(cm.exception))   # no recovery sends anyone to the whole tree
+        self.assertNotIn('migrate', str(cm.exception))   # no recovery names a whole-tree command
         self.assertEqual(_snapshot(t, 'alpha'), alpha)   # no lock file either: refused before the lock
         self.assertEqual(_snapshot(t, 'beta'), beta)
 
@@ -2380,7 +2034,7 @@ class RetranscribeTests(unittest.TestCase):
         t = Tree(self); t.patient('alpha')
         t.src('alpha', '2026-01-01__source__a.pdf', b'ORIGINAL-SCAN')
         t.src('alpha', '2026-01-01__source__a.ocr.md', self.LAYER)
-        migrate.migrate(t.root, today='2026-07-14')
+        append.init_ledger(t.root, 'alpha', today='2026-07-14')
         ok, f = t.is_green(); self.assertTrue(ok, [x.render() for x in f])
         return t
 
@@ -2434,7 +2088,7 @@ class RetranscribeTests(unittest.TestCase):
         ok, _ = t.is_green(); self.assertFalse(ok)          # still red: nothing was re-blessed
 
     def test_refused_when_the_only_entry_predates_the_record(self):
-        t = self._tree()   # migrated 2026-07-14
+        t = self._tree()   # first ledger 2026-07-14
         self._write_layer(t, self.FIXED + b'\n## Errata\n- 2026-07-13, page 2: 3.4 -> 4.3\n')
         self._refused(t, want='no new erratum line for this correction')
 
@@ -2526,7 +2180,7 @@ class RetranscribeTests(unittest.TestCase):
     def _bare_tree(self):
         t = Tree(self); t.patient('alpha')
         t.src('alpha', '2026-01-01__source__a.pdf', b'ORIGINAL-SCAN')
-        migrate.migrate(t.root, today='2026-07-14')
+        append.init_ledger(t.root, 'alpha', today='2026-07-14')
         return t
 
     def test_rename_refuses_a_transcription_changed_on_the_way(self):
@@ -2632,7 +2286,7 @@ class RetranscribeTests(unittest.TestCase):
     def test_refused_when_no_transcription_is_bound(self):
         t = Tree(self); t.patient('alpha')
         t.src('alpha', '2026-01-01__source__a.pdf', b'ORIGINAL-SCAN')
-        migrate.migrate(t.root, today='2026-07-14')
+        append.init_ledger(t.root, 'alpha', today='2026-07-14')
         self._write_layer(t, self.FIXED + self.ERRATUM)      # a first layer, written after inventory
         self._refused(t, want='no single transcription is bound')
 
@@ -2913,7 +2567,7 @@ class TranscribeTests(unittest.TestCase):
     def _tree(self, confirmed=False):
         t = Tree(self); t.patient('alpha')
         t.src('alpha', '2026-01-01__source__a.pdf', b'ORIGINAL-SCAN')
-        migrate.migrate(t.root, today='2026-07-14')
+        append.init_ledger(t.root, 'alpha', today='2026-07-14')
         if confirmed:
             append.confirm(t.root, 'alpha', self.REL, today='2026-07-15')
         ok, f = t.is_green(); self.assertTrue(ok, [x.render() for x in f])
@@ -3050,7 +2704,7 @@ class TranscribeTests(unittest.TestCase):
         t = Tree(self); t.patient('alpha')
         t.src('alpha', '2026-01-01__source__a.pdf', b'ORIGINAL-SCAN')
         t.src('alpha', '2026-01-01__source__a.ocr.md', self.LAYER)
-        migrate.migrate(t.root, today='2026-07-14')
+        append.init_ledger(t.root, 'alpha', today='2026-07-14')
         old = _records(t)[-1]
         row = dict(old, record_id='eeeeeeeeeeeeeeee', supersedes=old['record_id'],
                    supersede_reason='transcribe', supersede_date='2026-07-20')
@@ -3066,7 +2720,7 @@ class TranscribeTests(unittest.TestCase):
     def _two(self):
         t = Tree(self); t.patient('alpha')
         t.src('alpha', '2026-01-01__source__a.pdf', b'SCAN-A').src('alpha', '2026-01-02__source__b.pdf', b'SCAN-B')
-        migrate.migrate(t.root, today='2026-07-14')
+        append.init_ledger(t.root, 'alpha', today='2026-07-14')
         self._layer(t)
         self._layer(t, b'filed_as: 2026-01-02__source__b.pdf\n\n# b\n', rel=self.OCR_B)
         return t
@@ -3150,12 +2804,12 @@ class TranscriptionPairTests(unittest.TestCase):
     original, and its front matter's `filed_as:`, when present, names it."""
     A, B = '2026-05-14__lab__a.pdf', '2026-05-14__lab__b.pdf'
 
-    def _pair(self, layer_a=b'# a\n', layer_b=b'# b\n', migrate_now=True):
+    def _pair(self, layer_a=b'# a\n', layer_b=b'# b\n', ledger_now=True):
         t = Tree(self); t.patient('alpha')
         t.src('alpha', self.A, b'SCAN-A').src('alpha', self.B, b'SCAN-B')
         t.src('alpha', self.A[:-4] + '.ocr.md', layer_a).src('alpha', self.B[:-4] + '.ocr.md', layer_b)
-        if migrate_now:
-            migrate.migrate(t.root, today='2026-07-14')
+        if ledger_now:   # the first ledger as `build_records` derives it, red pairs included (`init` refuses a red one)
+            t.manifest('alpha', migrate.build_records(t.root, 'alpha', PID, today='2026-07-14'))
         return t
 
     def _cats(self, t):
@@ -3199,7 +2853,7 @@ class TranscriptionPairTests(unittest.TestCase):
         # x.jpg inventoried first, then x.pdf's transcription bound: green before this check, green now
         t = Tree(self); t.patient('alpha')
         t.src('alpha', '2026-05-14__lab__x.jpg', b'PHOTO').src('alpha', '2026-05-14__lab__x.pdf', b'SCAN')
-        migrate.migrate(t.root, today='2026-07-14')
+        append.init_ledger(t.root, 'alpha', today='2026-07-14')
         t.src('alpha', '2026-05-14__lab__x.ocr.md', b'filed_as: 2026-05-14__lab__x.pdf\n\n# x\n')
         append.transcribe(t.root, 'alpha', 'med/sources/2026-05-14__lab__x.pdf', today='2026-07-20')
         ok, f = t.is_green(); self.assertTrue(ok, [x.render() for x in f])
@@ -3221,7 +2875,7 @@ class TranscriptionPairTests(unittest.TestCase):
         self.assertEqual(_ledger_state(t), before)
 
     def test_init_refuses_a_swapped_pair(self):
-        t = self._pair(b'filed_as: %s\n' % self.B.encode(), b'# b\n', migrate_now=False)
+        t = self._pair(b'filed_as: %s\n' % self.B.encode(), b'# b\n', ledger_now=False)
         with self.assertRaises(append.AppendStop) as cm:
             append.init_ledger(t.root, 'alpha', today='2026-07-14')
         self.assertIn('filed_as names another original', str(cm.exception))

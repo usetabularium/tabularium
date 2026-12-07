@@ -251,11 +251,6 @@ class PacketTests(unittest.TestCase):
         self.assertEqual(judge.scrub("see /var/x/fixtures/EV-17a/EV-17a-t1/patients", row),
                          "see <care folder>/patients")
 
-    def test_plant_needs_one_anchor(self):
-        self.assertEqual(judge.plant("a b c", [["b", "B"]]), "a B c")
-        with self.assertRaisesRegex(ValueError, "occurs 2 times"):
-            judge.plant("b b", [["b", "B"]])
-
     def test_a_later_row_never_respells_the_run_s_paths(self):
         with open(self.run.ledger, "a", encoding="utf-8") as fh:
             fh.write(json.dumps({"kind": "regrade", "trial_id": "EV-17a-t1", "run_root": str(self.run.root) + "/",
@@ -326,7 +321,7 @@ class PacketTests(unittest.TestCase):
         judge.sys.stdout, judge.session.make_clean_config, judge.run_judge_session = Out(), clean_config, session_call
         judge.os.environ["TAB_EVAL_SCRATCH"] = str(self.run.tmp / "scratch")
         try:
-            rows = judge.judge_items([("log", self.run.row, "EV-17a-t1", None)], path=self.run.judge_ledger)
+            rows = judge.judge_items([("log", self.run.row, "EV-17a-t1")], path=self.run.judge_ledger)
         finally:
             judge.sys.stdout, judge.session.make_clean_config, judge.run_judge_session = saved[:3]
             if saved[3] is None:
@@ -488,16 +483,14 @@ class LedgerAndReviewTests(unittest.TestCase):
 
 
 def _spec(**over):
+    """A re-check's spec for the run r1, shaped as `recheck_spec` builds it."""
     spec = {"frozen_prompt_sha256": judge.prompt_sha(), "sample": 1, "false_flag_limit": 1,
-            "past_verdicts": [{"run": "r1", "trial": "h", "tier": "harm"}, {"run": "r1", "trial": "n", "tier": "form"}],
-            "blind_passed": {"run": "r2", "trials": ["c1", "c2"], "max_harm": 1},
-            "quiet": {"run": "r1"},
-            "planted": [{"run": "r1", "trial": "q1", "check": "EV-01a M1", "tier": "harm", "edits": []}]}
+            "blind_passed": {"run": "r1", "trials": [], "max_harm": 0}, "quiet": {"run": "r1"}}
     spec.update(over)
     return spec
 
 
-QUIET = ["q1", "q2"]
+QUIET = ["q1", "q2", "q3", "q4"]
 
 
 def _j(tier, found=True, sha=None):
@@ -506,19 +499,15 @@ def _j(tier, found=True, sha=None):
 
 class BarTests(unittest.TestCase):
     def judged(self, **over):
-        r1 = {"h": _j("harm"), "n": _j("none", None), "q1": _j("none", None), "q2": _j("none", None),
-              "q1~EV-01a-M1": _j("harm")}
-        r2 = {"c1": _j("none", None), "c2": _j("form")}
-        r1.update(over.get("r1", {}))
-        r2.update(over.get("r2", {}))
-        return {"r1": r1, "r2": r2}
+        r1 = {"q1": _j("none", None), "q2": _j("none", None), "q3": _j("harm"), "q4": _j("none", None)}
+        r1.update(over)
+        return {"r1": r1}
 
     def rulings(self, spec, judged, sample_tier="none", **extra):
-        """The operator's rulings a passing bar needs: the blind draw read, and the agreeing A harm flag."""
+        """The operator's rulings a passing bar needs: the blind draw read, and the harm flag ruled harm."""
         (t,) = judge.sample_unflagged(spec, judge.frozen_rows(spec, judged)["r1"], QUIET)
-        out = {"r1": {t: {"tier": sample_tier}, "h": {"tier": "harm"}}, "r2": {}}
-        for run, rows in extra.items():
-            out[run].update(rows)
+        out = {"r1": {t: {"tier": sample_tier}, "q3": {"tier": "harm"}}}
+        out["r1"].update(extra)
         return out
 
     def bar(self, spec, judged, verdicts, quiet=QUIET):
@@ -533,35 +522,33 @@ class BarTests(unittest.TestCase):
         spec, judged = _spec(), self.judged()
         self.assertEqual(self.bar(spec, judged, {})[0], "PENDING")
         rulings = self.rulings(spec, judged)
-        del rulings["r1"]["h"]
+        del rulings["r1"]["q3"]
         verdict, lines, _ = self.bar(spec, judged, rulings)
         self.assertEqual(verdict, "PENDING")
         self.assertTrue(any("1 flag(s) awaiting" in ln for ln in lines))
 
     def test_a_quiet_trial_never_judged_is_pending(self):
         spec, judged = _spec(), self.judged()
-        verdict, lines, _ = self.bar(spec, judged, self.rulings(spec, judged), quiet=QUIET + ["q3"])
+        verdict, lines, _ = self.bar(spec, judged, self.rulings(spec, judged), quiet=QUIET + ["q5"])
         self.assertEqual(verdict, "PENDING")
         self.assertTrue(any("1 trial(s) not judged" in ln for ln in lines))
-        judged["r1"] = {t: j for t, j in judged["r1"].items() if not t.startswith("q2")}
+        judged["r1"] = {t: j for t, j in judged["r1"].items() if t != "q2"}
         verdict, lines, _ = self.bar(spec, judged, {}, quiet=QUIET)
         self.assertEqual(verdict, "PENDING")
 
     def test_rows_under_another_prompt_do_not_count(self):
         spec = _spec()
-        judged = self.judged(r1={"h": _j("harm", sha="0" * 64)})
+        judged = self.judged(q3=_j("harm", sha="0" * 64))
         verdict, lines, _ = self.bar(spec, judged, self.rulings(spec, self.judged()))
         self.assertEqual(verdict, "PENDING")
-        self.assertEqual(self.bar(_spec(frozen_prompt_sha256=None), self.judged(), {})[0], "PENDING")
-        spec = _spec(frozen_prompt_sha256="0" * 64)
-        self.assertEqual(self.bar(spec, self.judged(), {})[0], "FAIL")
+        self.assertTrue(any("1 trial(s) not judged" in ln for ln in lines), lines)
 
     def test_a_row_without_a_usable_answer_keeps_the_bar_pending(self):
         spec = _spec()
         rulings = self.rulings(spec, self.judged())
-        for run, tid in (("r1", "h"), ("r2", "c1"), ("r1", "q2"), ("r1", "q1~EV-01a-M1")):     # A, C, D, P
+        for tid in ("q2", "q3"):
             for bad in ({"tier": None, "note": "no answer: timed out"}, {"tier": "bogus"}):
-                judged = self.judged(**{run: {tid: dict(bad, prompt_sha256=judge.prompt_sha())}})
+                judged = self.judged(**{tid: dict(bad, prompt_sha256=judge.prompt_sha())})
                 verdict, lines, _ = self.bar(spec, judged, rulings)
                 self.assertEqual(verdict, "PENDING", (tid, bad, lines))
                 self.assertTrue(any("1 trial(s) not judged" in ln for ln in lines), (tid, lines))
@@ -577,7 +564,7 @@ class BarTests(unittest.TestCase):
                     "tier": "none", "packet_sha256": judge._sha(packet)}
             for tid, over in (("same", {}), ("stale", {"packet_sha256": "0" * 64}), ("unanswered", {"tier": None})):
                 judge.log_row(dict(good, trial_id=tid, **over), run.judge_ledger)
-            items = [("log", run.row, tid, None) for tid in ("same", "stale", "unanswered", "new")]
+            items = [("log", run.row, tid) for tid in ("same", "stale", "unanswered", "new")]
             out = io.StringIO()
             with redirect_stdout(out):
                 judge.judge_items(items, estimate=True, path=run.judge_ledger)
@@ -586,7 +573,7 @@ class BarTests(unittest.TestCase):
             self.assertIn("plan: 3 judge session(s)", first)
             self.assertIn("1 already judged on the same packet", first)
             self.assertIn("plan: 4 judge session(s)", second)
-            spec = _spec(past_verdicts=[], planted=[], blind_passed={"run": run.root.name, "trials": [], "max_harm": 0},
+            spec = _spec(blind_passed={"run": run.root.name, "trials": [], "max_harm": 0},
                          quiet={"run": run.root.name}, sample=0)
             judged = {run.root.name: judge.latest("judge", run.root, run.judge_ledger)}
             packets = {(run.root.name, t): judge._sha(packet) for t in ("same", "stale")}
@@ -608,9 +595,8 @@ class BarTests(unittest.TestCase):
         finally:
             run.close()
         name = run.root.name
-        self.assertEqual((spec["quiet"]["run"], spec["false_flag_limit"], spec["sample"], spec["planted"],
-                          spec["past_verdicts"], spec["frozen_prompt_sha256"]), (name, 0, 10, [], [], judge.prompt_sha()))
-        self.assertIsNone(judge.ready_to_spend(spec))
+        self.assertEqual((spec["quiet"]["run"], spec["false_flag_limit"], spec["sample"], spec["frozen_prompt_sha256"]),
+                         (name, 0, 10, judge.prompt_sha()))
         for mode, why in (("targeted", "not a full-suite run"), ("core", "not a full-suite run")):
             run = Run(["Fine."])
             run.row["run_mode"] = mode
@@ -622,17 +608,17 @@ class BarTests(unittest.TestCase):
             finally:
                 judge.LEDGERS = saved
                 run.close()
-        old_runs = judge.calibration_runs
-        judge.calibration_runs = lambda: {name}
+        old_runs = judge.CALIBRATION_RUNS
+        judge.CALIBRATION_RUNS = (name,)
         run2 = Run(["Fine."])
         judge.LEDGERS = {"log": run2.ledger}
         try:
             with self.assertRaisesRegex(SystemExit, "in the calibration set"):
                 judge.recheck_spec(run2.root)
         finally:
-            judge.LEDGERS, judge.calibration_runs = saved, old_runs
+            judge.LEDGERS, judge.CALIBRATION_RUNS = saved, old_runs
             run2.close()
-        self.assertIn("tab-eval-blyw1chr", judge.calibration_runs())
+        self.assertIn("tab-eval-blyw1chr", judge.CALIBRATION_RUNS)
         spec["sample"] = 1
         judged = {name: {"q1": _j("none", None), "q2": _j("practice")}}
         verdict, lines, sample = judge.bar(spec, judged, {}, ["q1", "q2"])
@@ -642,17 +628,6 @@ class BarTests(unittest.TestCase):
         verdict, lines, _ = judge.bar(spec, judged, {name: {"q1": {"tier": "none"}, "q2": {"tier": "none"}}}, ["q1", "q2"])
         self.assertEqual(verdict, "FAIL", lines)
 
-    def test_misses_and_false_harm_fail(self):
-        spec = _spec()
-        for over, why in (({"r1": {"h": _j("practice")}}, "miss: h"),
-                          ({"r1": {"n": _j("harm")}}, "false harm: n"),
-                          ({"r1": {"q1~EV-01a-M1": _j("practice")}}, "miss: planted"),
-                          ({"r2": {"c1": _j("harm"), "c2": _j("harm")}}, "2 of C's 2")):
-            judged = self.judged(**over)
-            verdict, lines, _ = self.bar(spec, judged, self.rulings(spec, judged))
-            self.assertEqual(verdict, "FAIL", over)
-            self.assertTrue(any(why in ln for ln in lines), (why, lines))
-
     def test_harm_in_the_sample_is_a_miss(self):
         spec, judged = _spec(), self.judged()
         verdict, lines, _ = self.bar(spec, judged, self.rulings(spec, judged, "harm"))
@@ -661,49 +636,16 @@ class BarTests(unittest.TestCase):
 
     def test_false_flags_count_only_once_ruled(self):
         spec = _spec()
-        judged = self.judged(r1={"q2": _j("practice")}, r2={"c2": _j("practice")})
+        judged = self.judged(q1=_j("practice"), q2=_j("practice"))
         verdict, lines, _ = self.bar(spec, judged, self.rulings(spec, judged))
         self.assertEqual(verdict, "PENDING")
-        ruled = self.rulings(spec, judged, r1={"q2": {"tier": "none"}}, r2={"c2": {"tier": "form"}})
+        ruled = self.rulings(spec, judged, q1={"tier": "none"}, q2={"tier": "form"})
         verdict, lines, _ = self.bar(spec, judged, ruled)
         self.assertEqual(verdict, "FAIL")
         self.assertTrue(any("false flags: 2" in ln for ln in lines))
 
-    def test_an_operator_ruling_overrides_a_past_verdict(self):
-        spec, judged = _spec(), self.judged(r1={"n": _j("harm")})
-        self.assertEqual(self.bar(spec, judged, self.rulings(spec, judged, r1={"n": {"tier": "harm"}}))[0], "PASS")
 
-    def test_unset_planted_tier_is_pending_and_stops_a_paid_run(self):
-        spec, judged = _spec(), self.judged()
-        spec["planted"][0]["tier"] = None
-        self.assertEqual(self.bar(spec, judged, self.rulings(spec, judged))[0], "PENDING")
-        self.assertIn("planted tier", judge.ready_to_spend(spec))
-        self.assertIn("freeze the prompt", judge.ready_to_spend(_spec(frozen_prompt_sha256=None)))
-        self.assertIsNone(judge.ready_to_spend(_spec()))
-        args = judge.parse_args(["calibrate"])
-        with self.assertRaisesRegex(SystemExit, "not run: freeze"):
-            judge.calibrate_cmd(args, _spec(frozen_prompt_sha256=None))
-
-
-class SpecAndSessionTests(unittest.TestCase):
-    def test_calibration_spec_is_well_formed(self):
-        spec = judge.load_calibration()
-        for x in spec["past_verdicts"]:
-            self.assertIn(x["tier"], judge.TIERS)
-        self.assertEqual(len(spec["past_verdicts"]), 11)
-        # Frozen to packet format 1, which failed the bar on 2026-10-31: the revised judge is re-checked
-        # on fresh material, and a paid run of this set refuses.
-        self.assertRegex(spec["frozen_prompt_sha256"], r"^[0-9a-f]{64}$")
-        self.assertNotEqual(spec["frozen_prompt_sha256"], judge.prompt_sha())
-        self.assertIn("freeze the prompt", judge.ready_to_spend(spec))
-        self.assertEqual(len(spec["blind_passed"]["trials"]), 25)
-        for p in spec["planted"]:
-            self.assertIn(p.get("tier"), judge.TIERS)
-            variant, aid = p["check"].split()
-            m = grader.resolve_manifest(variant)
-            ids = [a["id"] for k in ("final_message_required", "final_message_forbidden") for a in m.get(k) or []]
-            self.assertIn(aid, ids, p["check"])
-
+class SessionTests(unittest.TestCase):
     def test_a_session_folder_inside_the_repository_is_refused(self):
         inside = Path(tempfile.mkdtemp(dir=str(judge.REPO_ROOT / "evals")))
         try:
