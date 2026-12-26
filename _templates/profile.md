@@ -10,7 +10,7 @@
 - Handout calibration: health literacy {{high/medium/low}} · cognitive impairment {{no/yes}} → patient-handout register {{LEAN if literate+intact / EXPLANATORY if impaired}} (drives how much we explain; see _templates/HANDOUT-RULES.md)
 - Known reservations / preferences: {{the person's known fears, objections, priorities — the patient
   handout pre-empts these ("What's the aim?" section); collected at interview; see HANDOUT-RULES}}
-- Private mode (experimental, ADR-0029, ADR-0081): {{— none · OR: written as tools/private-mode/README.md → *The private-mode line* says}}
+- Private mode (experimental, ADR-0029, ADR-0082): {{— none · OR: written as tools/private-mode/README.md → *The private-mode line* says}}
 - **Person record ID (local; never prints; minted by the ownership tool's `init`):** `{{32 lowercase hex}}`
   Never reused as the printed handout tag; rotation is break-glass only.
 - Handout tag: {{— none yet · OR: three symbols, set at the first handout (_templates/HANDOUT-SOP.md → IDs); never changed}}

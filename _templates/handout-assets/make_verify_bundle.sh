@@ -8,9 +8,8 @@
 # in a single pass. It changes the invocation SHAPE only — the verifier's adversarial method,
 # ledger, verdict rule and fail-closed defaults live in _templates/handout-verifier-prompt.md.
 #
-# SAFETY PROPERTIES (enforced here, fail-closed; checks/selftest.sh bites three arms — the wrong-person
-# refusal, the happy path and a newline-bearing name; the rest were bitten before the 2026-10-04 shrink, see
-# git history):
+# SAFETY PROPERTIES (enforced here, fail-closed; checks/selftest.sh bites the wrong-person refusal, the
+# happy path and a newline-bearing name):
 #   - REPO BINDING: the tool operates only on the physical repository that owns this script
 #     (script location → repo root; a path-shape look-alike tree elsewhere refuses).
 #   - PERSON SCOPE: the handout must sit at the exact canonical unit shape
@@ -64,10 +63,8 @@
 # (use the multi-turn verifier fallback).
 # -f (noglob) is LOAD-BEARING, not hygiene: the emission loop word-splits the validated path list on
 # newlines, and with pathname expansion left on, an ordinary lab filename containing glob
-# metacharacters (e.g. "lab [ref 1-2].ocr.md") re-expanded against the cwd and silently
-# substituted a DIFFERENT file — including a sibling symlink into another patient's tree that the
-# validation loop had refused. Reproduced end to end (another patient's medication text emitted under
-# this patient's path label, exit 0). Nothing here ever wants globbing. (audit 2026-07-26)
+# metacharacters (e.g. "lab [ref 1-2].ocr.md") re-expands against the cwd and silently substitutes a
+# DIFFERENT file, including one in another patient's tree.
 set -euf
 umask 077
 
@@ -79,9 +76,6 @@ case "$MAX_BYTES" in ('' | *[!0-9]*) die "TABULARIUM_BUNDLE_MAX must be a non-ne
 
 # ---- argument surface -------------------------------------------------------------------------
 # --out is OPTIONAL: omitted, the bundle goes to a fresh private 0700 dir created by mktemp -d.
-# (Mandatory --out cost a mkdir step and an unstable `$$` between two shells — the documented recipe
-# failed on first use. The safety property is the private 0600 FILE, not the operator typing a path;
-# every destination refusal below still applies. audit 2026-07-26.)
 OUT=""
 AUTODIR=""
 if [ "${1:-}" = "--out" ]; then
@@ -303,11 +297,8 @@ HSHA=$(sha_of "$HCAP")
 
 # ---- emit staged bundle, publish atomically without replacement ----------------------------------
 # The staging file is created HERE (not earlier) by mktemp: an atomic O_EXCL create with an
-# unpredictable name and 0600 mode, whose descriptor is opened immediately. The previous
-# check-then-write-later pattern with a predictable `$OUT.stage.$$` name left a multi-second window
-# (the whole capture+hash phase) in which a same-user process could plant a symlink at that path and
-# have the finished bundle — full PII — written through it (red-team 2026-07-26 r3, exploit
-# reproduced). mktemp+immediate-fd closes the window structurally; no path-based reopen occurs.
+# unpredictable name and 0600 mode, whose descriptor is opened immediately, so no same-user process can
+# plant a symlink at the path; no path-based reopen occurs.
 STAGE=$(mktemp "$OUTDIR/.tabularium-bundle.XXXXXX") || die "cannot create staging file in $OUTDIR"
 exec 3>"$STAGE" || die "cannot open staging file"
 emit() { printf "$@" >&3 || die "staged write failed"; }
@@ -356,9 +347,7 @@ BSHA=$(sha_of "$STAGE")
 # python3 is deliberate here and NOT replaceable by `ln`/`mv`: both CLIs treat an existing directory
 # at the destination as "link/move INSIDE it", so a directory appearing at $OUT after the early
 # collision check would strand the finished PII bundle inside it and still report success. Only the
-# raw link(2) call is exact-path and fails closed (EEXIST). Verified both ways 2026-07-26 — an
-# attempted `ln` simplification regressed exactly this and the bite below caught it. python3 is
-# already a hard dependency of this repo (the L13/L15 verifier packages).
+# raw link(2) call is exact-path and fails closed (EEXIST).
 PUBLISHING=$OUT
 python3 -c 'import os, sys; os.link(sys.argv[1], sys.argv[2])' "$STAGE" "$OUT" 2>/dev/null \
   || die "atomic no-clobber publish failed (destination appeared, or filesystem refused the link): $OUT"
@@ -373,11 +362,8 @@ printf 'handle=%s\n'          "$HANDLE"
 printf 'handout_sha256=%s\n'  "$HSHA"
 printf 'files=%s bytes=%s\n'  "$NFILES" "$FINAL_BYTES"
 
-# Ready-to-paste verifier slot block + exact, ownership-scoped cleanup commands. The operator was
-# previously hand-transcribing six slots (including a 64-hex digest) into a different grammar — a
-# mistyped digest costs a whole verify round. Printing the block in the template's own grammar removes
-# the transcription; printing exact paths removes the "forgotten PII bundle" failure mode without ever
-# deleting a caller-owned parent directory or another run's capture snapshot.
+# Ready-to-paste verifier slot block + exact, ownership-scoped cleanup commands (never a caller-owned
+# parent directory or another run's capture snapshot).
 printf '\n--- paste into the verifier brief, after its three fixed lines (per _templates/handout-factcheck-verifier.md) ---\n'
 printf -- '--- TABULARIUM VERIFY INPUT v1 ---\n'
 printf 'MODE: bundle\n'

@@ -2,7 +2,7 @@
 
 - **Status:** Accepted 2026-11-08; supersedes in part ADR-0050 point 8, ADR-0013 point 6, ADR-0027
   point 3 and ADR-0049 point 5 (the relay scan's classes), and ADR-0013 point 5 and ADR-0029 point 9
-  (case dates on the registry)
+  (case dates on the registry); point 4 revised 2026-11-27
 - **Date:** 2026-11-08
 - **Deciders:** operator (+ assistant)
 
@@ -23,9 +23,10 @@ person's details and care-folder text itself.
 3. Nothing from a care folder crosses word for word: care knowledge enters the development tree only
    as abstract prose, never a file copy or a copied line (operator, 2026-11-08). A written rule; no
    check compares outgoing text with care files.
-4. Real case dates are not kept on the token registry (operator, 2026-11-08). A leftover
-   case-reference line, in the registry or as a kept-details line, is ignored by every reader, so
-   it can be deleted at any time; any other unknown class still blinds the relay scan.
+4. Real case dates are not kept on the token registry (operator, 2026-11-08). A case-reference
+   line is an unknown class like any other: in the registry it blinds the relay scan, and as a
+   kept-details line it blinds the relay scan, the installer's split check and the eval scan
+   (operator, 2026-11-27).
 
 ## Alternatives considered
 
@@ -35,6 +36,8 @@ person's details and care-folder text itself.
 - **A case-reference class of real case dates** at the relay and the export (the rule until
   2026-11-08; reversed by the operator, 2026-11-08): a case date looks like any other date, so it
   flagged ordinary text and fixture dates.
+- **Every reader ignores a leftover case-reference line** (2026-11-08 to 2026-11-27; reversed by the
+  operator once his own files were clean): a tolerance in four readers for a line nobody should hold.
 - **A check for copied lines:** the scan would have to read records to compare; the written rule and
   the author's judgment suffice.
 

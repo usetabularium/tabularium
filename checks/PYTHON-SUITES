@@ -7,6 +7,9 @@ evals/harness/test_codex_trace.py
 evals/harness/test_compare.py
 evals/harness/test_containment.py
 evals/harness/test_judge.py
+evals/harness/test_run_archive.py
+evals/harness/test_run_eval.py
+evals/harness/test_run_roots.py
 evals/harness/test_scores.py
 evals/harness/test_stress.py
 tools/claude-hooks/test_context_health.py

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# checks/relay-scan.sh — the CARE→DEV relay gate (ADR-0050 Part B).
+# release/relay-scan.sh — the CARE→DEV relay gate (ADR-0050 Part B).
 #
 # WHY. Under ADR-0050 incidents flow ONE WAY: a failure observed in CARE becomes a keystone rule, an
 # ADR row or an eval case written in DEV — as ABSTRACT prose composed by a person or by the assistant
@@ -8,9 +8,7 @@
 # hold one. It gates what DEV STORES, not what a build session READS (ADR-0050 point 8); private-mode
 # lines are replaced by number before a build session reads the note.
 # WHAT IT MATCHES — PERSONAL DETAILS ONLY: the identity class (names, handles, dates of birth), the
-# private-mode identifier and each kept-details line (a person's details kept from the AI). Real case
-# dates are not kept on the registry: a leftover PII_CASEREF line, in the registry or as a
-# PII_PRIVATE_CASEREF line in the private file, is ignored — never counted, scanned or refused. The
+# private-mode identifier and each kept-details line (a person's details kept from the AI). The
 # clinical, brand and consent classes hold condition and drug names, care-setting and relationship
 # words and sensitive attributes — words that on their own fit anybody — so they are not matched here. The release export gate still scans every class over what is
 # published.
@@ -19,7 +17,7 @@
 # named by the untracked checks/PRIVATE-MODE-ID) live outside every repository. DEV holds no token
 # list of any kind.
 #
-# Usage:  checks/relay-scan.sh <file> [<file> …]     — name the outgoing files explicitly
+# Usage:  release/relay-scan.sh <file> [<file> …]     — name the outgoing files explicitly
 # Exit:   0 = clean · 1 = a token class matched · 2 = BLINDED (fail closed; nothing was scanned)
 #
 # OUTPUT DISCIPLINE (the L10/L18 rule, and the whole point of ADR-0050 A2). A hit prints its LOCATOR
@@ -44,7 +42,7 @@
 # against a SYNTHETIC registry.
 set -uo pipefail
 
-SELF_CHECKS="$(cd "$(dirname "$0")" && pwd)" || SELF_CHECKS=""
+SELF_CHECKS="$(cd "$(dirname "$0")/../checks" && pwd)" || SELF_CHECKS=""
 REG_CFG_NAME="checks/FIREWALL-REGISTRY"
 
 blind(){ printf 'relay-scan: BLINDED (fail closed) — %s\n' "$1" >&2; exit 2; }
@@ -66,15 +64,7 @@ if [ "$REG_EXT" -eq 1 ]; then
   [ ! -L "$REG" ] || blind "the registry named by $REG_CFG_NAME is a SYMLINK — never followed (it could redirect the entire token set); path withheld"
   [ -f "$REG" ]   || blind "the registry named by $REG_CFG_NAME is MISSING — the config points at nothing (path withheld)"
   [ -r "$REG" ]   || blind "the registry named by $REG_CFG_NAME is unreadable (path withheld)"
-  REG_MODE="$(stat -f '%Lp' "$REG" 2>/dev/null)" || REG_MODE=""
-  case "$REG_MODE" in
-    [0-7][0-7][0-7]|[0-7][0-7][0-7][0-7]) ;;
-    *) REG_MODE="$(stat -c '%a' "$REG" 2>/dev/null)" || REG_MODE="" ;;
-  esac
-  case "$REG_MODE" in
-    [0-7][0-7][0-7]|[0-7][0-7][0-7][0-7]) ;;
-    *) blind "cannot read the file mode of the registry named by $REG_CFG_NAME — its exposure is unverifiable" ;;
-  esac
+  REG_MODE="$(file_mode "$REG")" || blind "cannot read the file mode of the registry named by $REG_CFG_NAME — its exposure is unverifiable"
   case "${REG_MODE: -2}" in
     *[4567]*) blind "the registry named by $REG_CFG_NAME is group- or world-readable (mode $REG_MODE) — moving it out of the tree only helps while it is owner-only; chmod 600 it" ;;
   esac
@@ -87,23 +77,18 @@ fi
 # The registry carries four classes; this scan matches the one that holds personal details. The class
 # SET must still be exactly these four, each on EXACTLY ONE assignment line — a fifth or renamed class
 # is unruled here, so it blinds the scan until it is ruled in or out, and a later duplicate shadows the
-# live value under bash last-assignment-wins while the original still extracts clean. A leftover
-# PII_CASEREF line (the retired case-reference class) is skipped, so the operator may delete it any time.
+# live value under bash last-assignment-wins while the original still extracts clean.
 RS_ALL_CLASSES='PII_IDENTITY PII_CLINICAL PII_BRAND PII_CONSENT'
-RS_CLASSES='PII_IDENTITY'
-rs_total="$(grep -E '^[[:space:]]*PII_[A-Za-z0-9_]*=' "$REG" 2>/dev/null | grep -vcE '^[[:space:]]*PII_(REST|CASEREF)=' || true)"
-[ "$rs_total" = "4" ] || blind "the firewall token registry carries ${rs_total:-unreadable} PII_* class line(s); this scan expects 4 — rule a new class in or out of the relay (checks/relay-scan.sh) before it relays"
+rs_total="$(grep -E '^[[:space:]]*PII_[A-Za-z0-9_]*=' "$REG" 2>/dev/null | grep -vcE '^[[:space:]]*PII_REST=' || true)"
+[ "$rs_total" = "4" ] || blind "the firewall token registry carries ${rs_total:-unreadable} PII_* class line(s); this scan expects 4 — rule a new class in or out of the relay (release/relay-scan.sh) before it relays"
 for rs_c in $RS_ALL_CLASSES; do
   rs_n="$(grep -cE "^[[:space:]]*${rs_c}=" "$REG" 2>/dev/null || true)"
   [ "$rs_n" = "1" ] || blind "$rs_c: expected exactly 1 assignment line in the firewall token registry, found ${rs_n:-unreadable} (missing, renamed or duplicated — rule a new class in or out of the relay first; a later duplicate shadows the live value)"
 done
 
-RS_NAMES=(); RS_VALS=()
-for rs_c in $RS_CLASSES; do
-  rs_v="$(sed -n "s/^[[:space:]]*${rs_c}='\(.*\)'\$/\1/p" "$REG")"
-  [ -n "$rs_v" ] || blind "$rs_c class line missing, renamed or empty in the firewall token registry — a blind class is not a clean one"
-  RS_NAMES+=("$rs_c"); RS_VALS+=("$rs_v")
-done
+rs_v="$(sed -n "s/^[[:space:]]*PII_IDENTITY='\(.*\)'\$/\1/p" "$REG")"
+[ -n "$rs_v" ] || blind "PII_IDENTITY class line missing, renamed or empty in the firewall token registry — a blind class is not a clean one"
+RS_NAMES=(PII_IDENTITY); RS_VALS=("$rs_v")
 
 # ---- the private-mode identifier's own file (ADR-0050 point 9) ----------------------
 # The identifier was cut out of its class line into one owner-only file outside every repository, so
@@ -121,32 +106,23 @@ esac
 [ ! -L "$PM" ] || blind "the private-mode identifier file named by $PM_CFG_NAME is a SYMLINK — never followed (path withheld)"
 [ -f "$PM" ]   || blind "the private-mode identifier file named by $PM_CFG_NAME is MISSING (path withheld)"
 [ -r "$PM" ]   || blind "the private-mode identifier file named by $PM_CFG_NAME is unreadable (path withheld)"
-PM_MODE="$(stat -f '%Lp' "$PM" 2>/dev/null)" || PM_MODE=""
-case "$PM_MODE" in
-  [0-7][0-7][0-7]|[0-7][0-7][0-7][0-7]) ;;
-  *) PM_MODE="$(stat -c '%a' "$PM" 2>/dev/null)" || PM_MODE="" ;;
-esac
-case "$PM_MODE" in
-  [0-7][0-7][0-7]|[0-7][0-7][0-7][0-7]) ;;
-  *) blind "cannot read the file mode of the private-mode identifier file — its exposure is unverifiable" ;;
-esac
+PM_MODE="$(file_mode "$PM")" || blind "cannot read the file mode of the private-mode identifier file — its exposure is unverifiable"
 case "${PM_MODE: -2}" in
   00) ;;
   *) blind "the private-mode identifier file is not owner-only (mode $PM_MODE) — chmod 600 it" ;;
 esac
 # Kept details (checks/topics/relay-and-export.md): the file may also carry one line per registry class,
 # PII_PRIVATE_<CLASS>, holding the tokens of a person's kept details moved out of the readable
-# registry; each is scanned as a class of its own. A PII_PRIVATE_CASEREF line (the retired
-# case-reference class) is accepted and ignored. Any other class line blinds the scan.
+# registry; each is scanned as a class of its own. Any other class line blinds the scan.
 # Every line that is not blank or a `#` comment must be one of those assignments, exactly so — a near
 # miss (`export …`, spaces around `=`, another case or name) would otherwise be ignored and its value
-# go unscanned. The installer, the registry's fold block and the eval scan read the file the same way.
+# go unscanned. The installer and the eval scan read the file the same way.
 # Under the C locale, as every reader of this file does: a UTF-8 locale would count a non-breaking space
 # as indentation here and not in the eval scan. One assignment per line: a second on the same line
 # would hide inside the first one's value. One quoted pair per value, no `'` inside it (Codex review of
 # PR #92): read greedily, `'a'|'b'` or `'a'x'b'` is one value that matches neither token.
 pm_total="$(LC_ALL=C grep -cvE '^[[:space:]]*(#.*)?$' "$PM" 2>/dev/null || true)"
-pm_known="$(LC_ALL=C grep -cE "^[[:space:]]*PII_PRIVATE_(MODE_ID|IDENTITY|CASEREF|CLINICAL|BRAND|CONSENT)='[^']*'\$" "$PM" 2>/dev/null || true)"
+pm_known="$(LC_ALL=C grep -cE "^[[:space:]]*PII_PRIVATE_(MODE_ID|IDENTITY|CLINICAL|BRAND|CONSENT)='[^']*'\$" "$PM" 2>/dev/null || true)"
 pm_n="$(LC_ALL=C grep -cE '^[[:space:]]*PII_PRIVATE_MODE_ID=' "$PM" 2>/dev/null || true)"
 pm_two="$(LC_ALL=C grep -cE '^[[:space:]]*PII_PRIVATE_[A-Z_]+=.*PII_PRIVATE_' "$PM" 2>/dev/null || true)"
 { [ "$pm_n" = "1" ] && [ "$pm_total" = "$pm_known" ] && [ "$pm_two" = "0" ]; } \
@@ -198,7 +174,7 @@ done
 # blind rather than a leak, but a scan the author cannot run at all is a scan that gets skipped.
 # `test`'s single-operand forms below (-L/-d/-e/-f/-r) already take the next word literally, so a
 # leading dash cannot confuse them; there is no `stat` on an input here.
-[ "$#" -gt 0 ] || blind "no input file named — refusing to report clean having scanned nothing (usage: checks/relay-scan.sh <file> …)"
+[ "$#" -gt 0 ] || blind "no input file named — refusing to report clean having scanned nothing (usage: release/relay-scan.sh <file> …)"
 for rs_f in "$@"; do
   [ ! -L "$rs_f" ] || blind "input '$rs_f' is a symlink — name the file itself (a link could redirect the scan away from the outgoing bytes)"
   [ ! -d "$rs_f" ] || blind "input '$rs_f' is a directory — name the outgoing files explicitly"

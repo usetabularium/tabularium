@@ -1,13 +1,13 @@
 #!/usr/bin/env bash
-# checks/release-notice.sh — is a newer release out than the one this care checkout adopted?
+# setup/release-notice.sh — is a newer release out than the one this care checkout adopted?
 #
 # The host-neutral half of the care-side release notice (ADR-0055 point 5, accepted
 # 2026-10-25; ROADMAP F7). It asks origin for its release tags and compares the newest with the pin. It
 # never fetches objects, moves HEAD, rewrites checks/CARE-RELEASE or adopts anything: adopting is
-# checks/adopt-release.sh, run when the operator chooses. The Claude Code adapter that shows the line at
+# setup/adopt-release.sh, run when the operator chooses. The Claude Code adapter that shows the line at
 # session start is tools/claude-hooks/release-notice.py.
 #
-# Usage:  checks/release-notice.sh [--daily]
+# Usage:  setup/release-notice.sh [--daily]
 #         --daily is the automatic check's mode: it does nothing when the opt-out file
 #         ~/.config/tabularium/release-notice-off exists, or when a check already ran today (a dated
 #         stamp in git's own directory, never in the working tree, where an untracked file would red L19),
@@ -65,9 +65,9 @@ case "${1:-}" in
   '') ;;
   --daily) DAILY=1 ;;
   -h|--help) awk 'NR > 1 && /^#/ { print; next } NR > 1 { exit }' "$0"; exit 0 ;;
-  *) echo 'usage: checks/release-notice.sh [--daily]' >&2; exit 3 ;;
+  *) echo 'usage: setup/release-notice.sh [--daily]' >&2; exit 3 ;;
 esac
-[ "$#" -le 1 ] || { echo 'usage: checks/release-notice.sh [--daily]' >&2; exit 3; }
+[ "$#" -le 1 ] || { echo 'usage: setup/release-notice.sh [--daily]' >&2; exit 3; }
 
 PINNED=""; NEWEST=""; GAP="none"
 answer(){ # $1 = status · $2 = reason ('' = none) · $3 = exit code
@@ -79,15 +79,11 @@ ROOT="$(cd "$(dirname "$0")/.." && pwd)" || ROOT=""
 [ -n "$ROOT" ] && [ -f "$ROOT/checks/check.sh" ] || answer off not-care 2
 command -v git >/dev/null 2>&1 || answer off not-care 2
 
-# 1. A care main checkout only, by the one derivation (as checks/adopt-release.sh asks it).
+# 1. A care main checkout only, by the one derivation (as setup/adopt-release.sh asks it).
 im="$(bash "$ROOT/checks/check.sh" --instance-mode "$ROOT" 2>/dev/null)" || im=""
-kind=""; marker=""; mstate=""
-while IFS='=' read -r k v; do
-  case "$k" in kind) kind="$v" ;; marker) marker="$v" ;; marker_state) mstate="$v" ;; esac
-done <<EOF
-$im
-EOF
-{ [ "$kind" = "main" ] && [ "$marker" = "care" ] && [ "$mstate" = "ok" ]; } || answer off not-care 2
+for want in kind=main marker=care marker_state=ok; do
+  grep -qxF "$want" <<< "$im" || answer off not-care 2
+done
 
 # 2. The pin: a release name by check.sh's one definition, else there is nothing to compare with.
 pin=""
@@ -99,7 +95,6 @@ PINNED="$pin"
 # compared by its numeric triple alone: a legacy slugged pin (v0.52.0-<slug>) is that release, not the
 # pre-release SemVer would read
 ptriple="$(printf '%s\n' "$pin" | sed -n 's/^v\([0-9][0-9]*\)\.\([0-9][0-9]*\)\.\([0-9][0-9]*\).*$/\1.\2.\3/p')"
-[ -n "$ptriple" ] || answer no-pin "" 2
 
 # 3. The automatic check: the operator's opt-out, then at most once a day.
 if [ "$DAILY" -eq 1 ]; then
@@ -158,6 +153,5 @@ GAP="$(awk -v p="$ptriple" -v n="${NEWEST#v}" 'BEGIN {
 }')"
 case "$GAP" in
   minor|major) answer ok "" 1 ;;
-  patch)       answer ok "" 0 ;;
-  *)           GAP="none"; answer ok "" 0 ;;
+  *)           answer ok "" 0 ;;
 esac

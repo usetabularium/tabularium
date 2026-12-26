@@ -24,16 +24,16 @@
 #  - NEVER touches the local repo or its .git.
 #
 # Usage:
-#   checks/publish-skeleton.sh                  # scan only: the working tree's allow-listed files
-#   checks/publish-skeleton.sh vX.Y.Z           # release build in a temp dir: scan, one commit, the tag
-#   REMOTE=<url> checks/publish-skeleton.sh vX.Y.Z           # the same, on top of the public main (read only)
-#   REMOTE=<url> checks/publish-skeleton.sh vX.Y.Z --push    # and push it; refused under the hold
+#   release/publish-skeleton.sh                  # scan only: the working tree's allow-listed files
+#   release/publish-skeleton.sh vX.Y.Z           # release build in a temp dir: scan, one commit, the tag
+#   REMOTE=<url> release/publish-skeleton.sh vX.Y.Z           # the same, on top of the public main (read only)
+#   REMOTE=<url> release/publish-skeleton.sh vX.Y.Z --push    # and push it; refused under the hold
 set -euo pipefail
 # Hooks export GIT_DIR / GIT_INDEX_FILE / GIT_WORK_TREE (ABSOLUTE in a linked worktree). Inherited, they
 # re-target every `git` below at the REAL repo: `git init -q` re-initialises it (core.bare flip),
 # `git add -A` replaces the in-flight index, and the export commit + `git branch -M main` land on the
 # live branch — the header promise ("NEVER touches the local repo or its .git") holds only with these
-# unset. Same hazard + same line as retire-worktree.sh (the selftest runs this script under the
+# unset. Same hazard + same line as setup/retire-worktree.sh (the selftest runs this script under the
 # pre-commit hook).
 unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_COMMON_DIR GIT_PREFIX GIT_OBJECT_DIRECTORY
 SRC="$(cd "$(dirname "$0")/.." && pwd)"
@@ -42,8 +42,8 @@ PUSH="no"; TAG=""
 for _arg in "$@"; do
   case "$_arg" in
     --push) PUSH="yes" ;;
-    --*|'') echo "usage: checks/publish-skeleton.sh [vX.Y.Z] [--push]" >&2; exit 2 ;;
-    *) [ -z "$TAG" ] || { echo "usage: checks/publish-skeleton.sh [vX.Y.Z] [--push]" >&2; exit 2; }
+    --*|'') echo "usage: release/publish-skeleton.sh [vX.Y.Z] [--push]" >&2; exit 2 ;;
+    *) [ -z "$TAG" ] || { echo "usage: release/publish-skeleton.sh [vX.Y.Z] [--push]" >&2; exit 2; }
        TAG="$_arg" ;;
   esac
 done
@@ -56,8 +56,8 @@ fi
 # Each export push needs an explicit, current operator decision (contributing/instances.md). The hold
 # is a file the operator must remove DELIBERATELY to lift it — so no agent/script/automation can push
 # by inference. Dry build (no --push) is always allowed for inspection.
-if [ "$PUSH" = "yes" ] && [ -f "$SRC/checks/PUBLISH-HOLD" ]; then
-  echo "ABORT: publishing is HELD — '$SRC/checks/PUBLISH-HOLD' is present." >&2
+if [ "$PUSH" = "yes" ] && [ -f "$SRC/release/PUBLISH-HOLD" ]; then
+  echo "ABORT: publishing is HELD — '$SRC/release/PUBLISH-HOLD' is present." >&2
   echo "Each export needs an explicit operator decision; remove that file deliberately to lift the hold." >&2
   exit 1
 fi
@@ -69,7 +69,7 @@ fi
 # the tag's own: its ALLOW list and scans decide what ships. The hold above stays first, so a held run
 # touches no git at all.
 if [ "$PUSH" = "yes" ] && [ -z "$TAG" ]; then
-  echo "ABORT: --push needs a release tag: checks/publish-skeleton.sh vX.Y.Z --push. An untagged source is never published." >&2
+  echo "ABORT: --push needs a release tag: release/publish-skeleton.sh vX.Y.Z --push. An untagged source is never published." >&2
   exit 1
 fi
 BUILD_SRC="$SRC"
@@ -97,7 +97,7 @@ if [ -n "$TAG" ]; then
   if [ -z "$_origin_main" ] || ! git -C "$SRC" merge-base --is-ancestor "refs/tags/$TAG^{commit}" "$_origin_main" 2>/dev/null; then
     echo "ABORT: $TAG's commit is not on origin's main as it is now: a release is cut on main. (If origin's main is newer than this checkout, fetch first.)" >&2; exit 1
   fi
-  if ! git -C "$SRC" cat-file blob "refs/tags/$TAG:checks/publish-skeleton.sh" 2>/dev/null | cmp -s - "$SRC/checks/publish-skeleton.sh"; then
+  if ! git -C "$SRC" cat-file blob "refs/tags/$TAG:release/publish-skeleton.sh" 2>/dev/null | cmp -s - "$SRC/release/publish-skeleton.sh"; then
     echo "ABORT: this export script is not $TAG's own: run it from the tag (git switch --detach $TAG)." >&2; exit 1
   fi
   _tag_work="$(mktemp -d)"
@@ -150,22 +150,22 @@ ALLOW=(
   .github/workflows/skeleton-check.yml
   .github/ISSUE_TEMPLATE/report.md
   .github/readme-banner.svg
-  checks/check.sh checks/snapshot.sh checks/backup-tree.sh checks/selftest.sh checks/confirms.sh checks/README.md
+  checks/check.sh checks/snapshot.sh setup/backup-tree.sh checks/selftest.sh checks/selftest checks/confirms.sh checks/README.md
   checks/topics
-  checks/retire-worktree.sh
+  setup/retire-worktree.sh
   checks/backup-offsite.sh
-  checks/RECORD-SET checks/install-instance.sh checks/relay-scan.sh checks/adopt-release.sh
+  checks/RECORD-SET checks/install-instance.sh setup/adopt-release.sh
   # The Python suites the shipped selftest must find; checks/PYTHON-SUITES-DEV, the development
   # tree's own, stays out with the folders it names.
   checks/PYTHON-SUITES
   checks/config-paths.sh
   # Shows the private-mode identifier file in Finder at intake (a number page's setup, tools/private-mode/numbers/).
-  checks/reveal-private-id.sh
-  checks/setup-mac.sh
+  setup/reveal-private-id.sh
+  setup/setup-mac.sh
   # The care-side release notice (ADR-0055 companion): the shipped installer wires
   # its adapter and the /update skill into every care instance.
-  checks/release-notice.sh
-  checks/publish-skeleton.sh
+  setup/release-notice.sh
+  release/publish-skeleton.sh release/relay-scan.sh
   checks/git-hooks
   adr
   _templates
@@ -271,15 +271,14 @@ fi
 #   output. Without it a trailing-slash PUBLISH_DEST makes $_NOTICE ".../export//NOTICE.md" (double slash)
 #   which no longer matches ".../export/NOTICE.md" — a fail-CLOSED false positive (top-level NOTICE would
 #   abort), never a leak. Unreachable on real runs (default DEST has no trailing slash) but cheap to harden.
+abort_export(){ echo "ABORT: $1" >&2; rm -rf "$DEST"; exit 1; }
 for p in "${ALLOW[@]}"; do
   _srcp="$BUILD_SRC/$p"
   if [ -L "$_srcp" ]; then
-    echo "ABORT: required allow-listed source path is a symlink; failing closed." >&2
-    rm -rf "$DEST"; exit 1
+    abort_export "required allow-listed source path is a symlink; failing closed."
   elif [ -f "$_srcp" ]; then
     if [ ! -s "$_srcp" ]; then
-      echo "ABORT: required allow-listed file is empty/truncated; export contract is incomplete." >&2
-      rm -rf "$DEST"; exit 1
+      abort_export "required allow-listed file is empty/truncated; export contract is incomplete."
     fi
   elif [ -d "$_srcp" ]; then
     _probe=""; _prc=0; _candidates=""
@@ -295,12 +294,10 @@ for p in "${ALLOW[@]}"; do
       done <<<"$_candidates"
     fi
     if [ "$_prc" -ne 0 ] || [ -z "$_probe" ]; then
-      echo "ABORT: required allow-listed directory has no nonempty regular file or is unreadable; export contract is incomplete." >&2
-      rm -rf "$DEST"; exit 1
+      abort_export "required allow-listed directory has no nonempty regular file or is unreadable; export contract is incomplete."
     fi
   else
-    echo "ABORT: required allow-listed path missing — export contract is incomplete; failing closed." >&2
-    rm -rf "$DEST"; exit 1
+    abort_export "required allow-listed path missing — export contract is incomplete; failing closed."
   fi
   mkdir -p "$DEST/$(dirname "$p")"; cp -a "$BUILD_SRC/$p" "$DEST/$(dirname "$p")/"
 done
@@ -315,7 +312,7 @@ find "$DEST" -type d -name __pycache__ -prune -exec rm -rf {} \; 2>/dev/null || 
 # Identity alone is insufficient: an aggregate clinical picture re-identifies a person to anyone
 # who knows them, so the registry carries four classes — identity, clinical fingerprint, brand/origin
 # framing, and the consent-gated attribute class (ADR-0013, ADR-0027). Real case dates are not kept
-# there (ADR-0072): a leftover PII_CASEREF line is sourced like any line and never scanned.
+# there (ADR-0072).
 #
 # THE CLASSES ARE NOT DESCRIBED HERE, AND MUST NOT BE. This file is tracked product and ships in the
 # export it builds; the token set lives in ONE file outside every work tree (ADR-0050 A2) and this
@@ -332,10 +329,10 @@ find "$DEST" -type d -name __pycache__ -prune -exec rm -rf {} \; 2>/dev/null || 
 # ---- firewall token registry (ADR-0050 Part A2) ----------------------------------------------
 # The PII_* class lines live in ONE file outside every git work
 # tree, named by the untracked one-line config checks/FIREWALL-REGISTRY (the checks/OFFSITE-DEST
-# pattern) — so a session running in this repository cannot print them. checks/relay-scan.sh,
+# pattern) — so a session running in this repository cannot print them. release/relay-scan.sh,
 # checks/install-instance.sh and checks/snapshot.sh resolve it exactly the same way.
 # FAIL CLOSED: no config, no registry file, or a registry others can read ⇒ no scan at all.
-_tab_reg_dir="$(cd "$(dirname "${BASH_SOURCE[0]:-$0}")" && pwd)" || {
+_tab_reg_dir="$(cd "$(dirname "${BASH_SOURCE[0]:-$0}")/../checks" && pwd)" || {
   echo "ABORT: cannot resolve this script's own directory — the token registry is unlocatable" >&2; exit 2; }
 _tab_reg_cfg="$_tab_reg_dir/FIREWALL-REGISTRY"
 [ -f "$_tab_reg_cfg" ] && [ ! -L "$_tab_reg_cfg" ] && [ -r "$_tab_reg_cfg" ] || {
@@ -396,13 +393,10 @@ echo "== PII firewall scan =="
 # but never its TARGET path; yet `git add -A` commits the link as a blob whose content IS that
 # literal target-path string (a host path, a username, a ../..-escape toward patient data — all
 # unscanned). No symlink legitimately ships today, so ANY symlink in the export aborts, fail closed.
-_SL="$(find "$DEST" -type l)" || {
-  echo "ABORT: symlink enumeration failed — export NOT verified; failing closed." >&2
-  rm -rf "$DEST"; exit 1; }
+_SL="$(find "$DEST" -type l)" || abort_export "symlink enumeration failed — export NOT verified; failing closed."
 if [ -n "$_SL" ]; then
   printf '%s\n' "$_SL"
-  echo "ABORT: symlink(s) in export (above) — link targets are unscannable by the firewall; failing closed. Ship real files instead." >&2
-  rm -rf "$DEST"; exit 1
+  abort_export "symlink(s) in export (above) — link targets are unscannable by the firewall; failing closed. Ship real files instead."
 fi
 # --- binary allowlist: every content scan below runs with -I, which
 # SKIPS binary files wholesale — safe only while the ONLY binaries shipped are the OFL woff/woff2
@@ -416,8 +410,7 @@ while IFS= read -r _bf; do
   if ! grep -qI '' "$_bf" 2>/dev/null; then
     case "$_bf" in
       *.woff|*.woff2) ;;   # the vetted font binaries (ADR-0032)
-      *) echo "ABORT: unvetted binary file in export: ${_bf#"$DEST"/} — the -I scans below cannot read it; failing closed. Vet the type here deliberately, or drop the file." >&2
-         rm -rf "$DEST"; exit 1 ;;
+      *) abort_export "unvetted binary file in export: ${_bf#"$DEST"/} — the -I scans below cannot read it; failing closed. Vet the type here deliberately, or drop the file." ;;
     esac
   fi
 done < <(find "$DEST" -type f)
@@ -438,8 +431,7 @@ done < <(find "$DEST" -type f)
 _fwrc=0
 FW_HITS="$(grep -rIniE "$PII_REST" "$DEST")" || _fwrc=$?
 if [ "$_fwrc" -ge 2 ]; then
-  echo "ABORT: firewall scan errored (grep rc=$_fwrc) — export NOT verified; failing closed." >&2
-  rm -rf "$DEST"; exit 1
+  abort_export "firewall scan errored (grep rc=$_fwrc) — export NOT verified; failing closed."
 fi
 # The main ERE is intentionally line-oriented. Carry only the immediately preceding word across
 # nonblank hard wraps so a guarded brand phrase cannot evade it through Markdown emphasis,
@@ -450,9 +442,7 @@ fi
 # two-byte letter — so the accented letters are spelled out as literal strings: capitals fold to
 # lower case, each letter is swapped for an ASCII code while punctuation and digits are stripped,
 # and swapped back per word. Literal strings behave alike in byte- and character-oriented awks.
-_BRAND_FILES="$(find "$DEST" -type f)" || {
-  echo "ABORT: wrapped-brand file enumeration failed — export NOT verified; failing closed." >&2
-  rm -rf "$DEST"; exit 1; }
+_BRAND_FILES="$(find "$DEST" -type f)" || abort_export "wrapped-brand file enumeration failed — export NOT verified; failing closed."
 # the tag's note ships too, and is no file of the tree: the lane reads it with them
 [ -z "$TAG_NOTE" ] || _BRAND_FILES="$_BRAND_FILES"$'\n'"$TAG_NOTE"
 _brand_wrapped_hit=0
@@ -510,21 +500,16 @@ while IFS= read -r _tf; do
   if [ "$_awrc" -eq 42 ]; then
     _brand_wrapped_hit=1; break
   elif [ "$_awrc" -ne 0 ]; then
-    echo "ABORT: wrapped-brand scan errored — export NOT verified; failing closed." >&2
-    rm -rf "$DEST"; exit 1
+    abort_export "wrapped-brand scan errored — export NOT verified; failing closed."
   fi
 done <<<"$_BRAND_FILES"
 if [ "$_brand_wrapped_hit" -ne 0 ]; then
-  echo "ABORT: PII tokens found in the export (wrapped brand phrase; locator withheld). Genericize the source, then retry." >&2
-  rm -rf "$DEST"; exit 1
+  abort_export "PII tokens found in the export (wrapped brand phrase; locator withheld). Genericize the source, then retry."
 fi
 # Identity scan. The render helper prints a numeric footer date and carries no month names (ADR-0032
 # points 8 and 10), so it is scanned like every other file. The top-level NOTICE.md and CITATION.cff
 # below are the ONLY content carve-outs; keep it that way.
-# TOP-LEVEL carve-outs, full-path anchored (NOT `--exclude=NOTICE.md`, a BASENAME match that
-# would also exempt any nested file named NOTICE.md — e.g. adr/NOTICE.md — and let an identity token
-# escape the scan). Exact-path anchored: only the export-root files
-# match, so a same-named nested file is scanned normally and still aborts.
+# Exact paths, never basenames (see the identity-class note above).
 _NOTICE="$DEST/NOTICE.md"
 _CITATION="$DEST/CITATION.cff"
 # Helper (a `case` with its ')' patterns cannot live directly inside $(...) — bash misreads the ')' as
@@ -556,14 +541,12 @@ _id_scan(){
 _idrc=0
 ID_HITS="$(_id_scan)" || _idrc=$?
 if [ "$_idrc" -ge 2 ]; then
-  echo "ABORT: identity scan errored (rc=$_idrc) — export NOT verified; failing closed." >&2
-  rm -rf "$DEST"; exit 1
+  abort_export "identity scan errored (rc=$_idrc) — export NOT verified; failing closed."
 fi
 if [ -n "$FW_HITS$ID_HITS" ]; then
   [ -n "$FW_HITS" ] && printf '%s\n' "$FW_HITS"
   [ -n "$ID_HITS" ] && printf '%s\n' "$ID_HITS"
-  echo "ABORT: PII tokens found in the export (above). Genericize the source, then retry." >&2
-  rm -rf "$DEST"; exit 1
+  abort_export "PII tokens found in the export (above). Genericize the source, then retry."
 fi
 # Two stages SPLIT so the scan grep's rc is not masked by the filter's (pipefail = rightmost nonzero;
 # the filter legitimately exits 1 whenever every hit carries a consent marker). Filter keeps || true:
@@ -571,14 +554,12 @@ fi
 _cgrc=0
 CG_RAW="$(grep -rIniE "$PII_CONSENT" "$DEST")" || _cgrc=$?
 if [ "$_cgrc" -ge 2 ]; then
-  echo "ABORT: consent scan errored (grep rc=$_cgrc) — export NOT verified; failing closed." >&2
-  rm -rf "$DEST"; exit 1
+  abort_export "consent scan errored (grep rc=$_cgrc) — export NOT verified; failing closed."
 fi
 CG="$(printf '%s\n' "$CG_RAW" | grep -v '⟨consent:' || true)"
 if [ -n "$CG" ]; then
   printf '%s\n' "$CG"
-  echo "ABORT: PII tokens found in the export — consent-gated attribute without a consent marker (above)." >&2
-  rm -rf "$DEST"; exit 1
+  abort_export "PII tokens found in the export — consent-gated attribute without a consent marker (above)."
 fi
 # --- filename scan: the content scans above read file BODIES only —
 # a token embedded in a file or directory NAME (the source-file naming convention embeds dates +
@@ -594,19 +575,15 @@ fi
 # scan-error bites (selftest) sed-break one PII_* line and assert the CONTENT scan's own abort
 # marker — running the (all-classes) filename grep first would shadow those markers with this
 # block's; safety is order-independent (every path aborts before "firewall: clean").
-FN_LIST="$(cd "$DEST" && find .)" || {
-  echo "ABORT: filename enumeration failed — export NOT verified; failing closed." >&2
-  rm -rf "$DEST"; exit 1; }
+FN_LIST="$(cd "$DEST" && find .)" || abort_export "filename enumeration failed — export NOT verified; failing closed."
 _fnrc=0
 FN_HITS="$(printf '%s\n' "$FN_LIST" | grep -iE "$PII_IDENTITY|$PII_REST|$PII_CONSENT")" || _fnrc=$?
 if [ "$_fnrc" -ge 2 ]; then
-  echo "ABORT: filename scan errored (grep rc=$_fnrc) — export NOT verified; failing closed." >&2
-  rm -rf "$DEST"; exit 1
+  abort_export "filename scan errored (grep rc=$_fnrc) — export NOT verified; failing closed."
 fi
 if [ -n "$FN_HITS" ]; then
   printf '%s\n' "$FN_HITS"
-  echo "ABORT: PII token in an export file/dir name (above). Rename at the source, then retry." >&2
-  rm -rf "$DEST"; exit 1
+  abort_export "PII token in an export file/dir name (above). Rename at the source, then retry."
 fi
 # --- the tag's note: it reaches the public copy with the tag and sits in no file above. Every class,
 # no carve-out, no consent marker; a hit prints no content. A tag never moves, so the way out is a new
@@ -615,16 +592,14 @@ if [ -n "$TAG_NOTE" ]; then
   _ntrc=0
   grep -qiE "$PII_IDENTITY|$PII_REST|$PII_CONSENT" "$TAG_NOTE" || _ntrc=$?
   if [ "$_ntrc" -ge 2 ]; then
-    echo "ABORT: note scan errored (grep rc=$_ntrc) — export NOT verified; failing closed." >&2
-    rm -rf "$DEST"; exit 1
+    abort_export "note scan errored (grep rc=$_ntrc) — export NOT verified; failing closed."
   elif [ "$_ntrc" -eq 0 ]; then
-    echo "ABORT: PII tokens found in $TAG's note (content withheld). A tag never moves: cut a new release with a clean note." >&2
-    rm -rf "$DEST"; exit 1
+    abort_export "PII tokens found in $TAG's note (content withheld). A tag never moves: cut a new release with a clean note."
   fi
 fi
 echo "firewall: clean"
 for d in "${DENY[@]}"; do
-  [ -e "$DEST/$d" ] && { echo "ABORT: denied path present in export: $d" >&2; rm -rf "$DEST"; exit 1; }
+  [ -e "$DEST/$d" ] && abort_export "denied path present in export: $d"
 done
 # STRUCTURAL belt to that literal one: every DENY entry names a path at the export
 # ROOT, so a record directory NESTED under an allow-listed one — a `patients/` inside `_templates/`,
@@ -633,14 +608,11 @@ done
 # root's own `_shared/` is the single legitimate match (`_shared/README.md` is an ALLOW entry) and is
 # exempt by EXACT path, never by basename — a nested same-named directory inherits nothing. Fail
 # closed: an enumeration error aborts rather than reading as "none found".
-_NEST="$(find "$DEST" -type d \( -name patients -o -name _shared \))" || {
-  echo "ABORT: record-directory enumeration failed — export NOT verified; failing closed." >&2
-  rm -rf "$DEST"; exit 1; }
+_NEST="$(find "$DEST" -type d \( -name patients -o -name _shared \))" || abort_export "record-directory enumeration failed — export NOT verified; failing closed."
 while IFS= read -r _nd; do
   [ -n "$_nd" ] || continue
   if [ "$_nd" != "$DEST/_shared" ]; then
-    echo "ABORT: record-shaped directory in export: ${_nd#"$DEST"/} — a record directory nested under an allow-listed path; remove it at the source, then retry." >&2
-    rm -rf "$DEST"; exit 1
+    abort_export "record-shaped directory in export: ${_nd#"$DEST"/} — a record directory nested under an allow-listed path; remove it at the source, then retry."
   fi
 done <<<"$_NEST"
 echo "deny-list: clean"
@@ -740,7 +712,7 @@ if [ "$_st_want" != "$_st_got" ]; then
 fi
 if [ -z "$TAG" ]; then
   echo ""; echo "Scan complete. No commit and no tag: an untagged source makes no export, so nothing here can be published."
-  echo "A release is built from its tag: checks/publish-skeleton.sh vX.Y.Z"
+  echo "A release is built from its tag: release/publish-skeleton.sh vX.Y.Z"
   exit 0
 fi
 # a release whose exported files match the public main would add an empty commit: stop instead
@@ -761,7 +733,7 @@ fi
 if [ "$PUSH" = "yes" ]; then
   # No force, and both refs or neither: if the public main moved since it was read, the push is
   # rejected and nothing changes. Each push is individually operator-authorized and recorded in
-  # checks/PUBLISH-HOLD, which gates this path above.
+  # release/PUBLISH-HOLD, which gates this path above.
   git push -q --atomic origin refs/heads/main "refs/tags/$TAG"
   # A push cannot set the public copy's default branch. If it is not main, a plain clone checks out nothing.
   if ! _pub_head="$(git ls-remote --symref origin HEAD 2>/dev/null | awk '$1 == "ref:" { print $2 }')"; then
@@ -781,5 +753,5 @@ if [ "$PUSH" = "yes" ]; then
   echo "   pushing to its PRIVATE remote as before — that is not publishing; the records never have"
   echo "   a remote of any kind, and a CARE instance never pushes at all."
 else
-  echo ""; echo "Dry build complete (no push). When ready:  REMOTE=git@github.com:<owner>/<repo>.git checks/publish-skeleton.sh $TAG --push"
+  echo ""; echo "Dry build complete (no push). When ready:  REMOTE=git@github.com:<owner>/<repo>.git release/publish-skeleton.sh $TAG --push"
 fi

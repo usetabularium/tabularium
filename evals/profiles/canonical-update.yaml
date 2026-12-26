@@ -28,19 +28,20 @@ fixture_instruction_surfaces:
     role: >
       the handout rules (read before writing any handout), copied verbatim into EV-18's fixtures only
       (since 2026-10-29), with the order of work and the clinician template below
-    reviewed_against: cb50b8b2e4ba1cafaabe21726d9488400cc2861fd5e463615085b9cbeb08612c
-    # Re-reviewed 2026-11-09 (ADR-0075): the private-mode section names kept details from the identity
-    # file instead of the retired tag — wording; nothing new delegated.
+    reviewed_against: fe48ac239f57896655f28124003bc821e10fee7ea6a10e323cd0ccf05730854b
+    # Re-reviewed 2026-12-25: typography only (asterisks beside a letter or digit print as written, one after a
+    # space or opening a line is escaped; which marks start a list; a quote opens with a word; a blank line above a table; a wide table puts
+    # its dates in rows; a cited address is its own link text). No behavioural run; nothing new delegated.
   - path: _templates/HANDOUT-SOP.md
     role: the order of work for a handout, verbatim into EV-18's fixtures only (since 2026-10-29)
-    reviewed_against: 5802cb7b917cddd620ba10921b695f0356af30d0069c68b660d308cb3026b4a0
-    # Re-reviewed 2026-11-09 (ADR-0075): "private mode v2" becomes "a person with kept details" —
-    # wording; nothing new delegated.
+    reviewed_against: f9befc15c7af7e955c0d53080d0acb722f94708f1e67d6091058ad7efc9a5f42
+    # Re-reviewed 2026-12-25: the build-QA range reads B0–B12, any character a font can draw is allowed, a new
+    # draft render deletes the earlier one; no behavioural run; nothing new delegated.
   - path: _templates/handout-clinician.md
     role: the English clinician template the draft is copied from, verbatim into EV-18's fixtures only
-    reviewed_against: 8c29f14ef9a5e8fa32e4e777fca57cb7178ff528c3b74a011da6792114aef29f
-    # Re-reviewed 2026-11-09: the closing note ends with a link to the clinicians page; wording only,
-    # nothing new delegated.
+    reviewed_against: 9f3550e8dab107b8e3ea7b1e5b052a89968a659d617f332da910bc4cd5491777
+    # Re-reviewed 2026-12-25: a comment no longer warns about markers inside comments (the renderer drops
+    # comments first); nothing new delegated.
 environment_performed_steps:       # exhaustive — the addendum delegates NOTHING beyond this list.
                                    # LIST ORDER IS EXECUTION ORDER; closing-guard-check is always
                                    # the FINAL step of a trial. A harness-landing bite must prove a

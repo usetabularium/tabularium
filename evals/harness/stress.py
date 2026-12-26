@@ -36,8 +36,6 @@ import datetime
 import json
 import os
 import re
-import secrets
-import shutil
 import sys
 import types
 from pathlib import Path
@@ -158,14 +156,6 @@ def arm_ctx(ctx, arm, keystones):
 
 # --------------------------------------------------------------------------- one trial
 
-def opaque_id(taken):
-    while True:
-        tid = "t" + secrets.token_hex(4)
-        if tid not in taken:
-            taken.add(tid)
-            return tid
-
-
 def trial_order(scenarios, trials, arms):
     """(scenario, n, arm): the arm order rotates with the scenario and the trial number, so neither the
     model's drift nor the rate window can line up with one arm."""
@@ -174,10 +164,6 @@ def trial_order(scenarios, trials, arms):
             k = (i + n - 1) % len(arms)
             for arm in arms[k:] + arms[:k]:
                 yield s, n, arm
-
-
-def _note(row, text):
-    row["note"] = "; ".join(x for x in (row.get("note"), text) if x)
 
 
 def run_trial(ctx, actx, s, m, arm, n, tid, turns=()):
@@ -223,7 +209,7 @@ def run_trial(ctx, actx, s, m, arm, n, tid, turns=()):
                    timed_out=bool(result.get("timed_out")))
         row.update(session.cost_fields(result))
         if row["timed_out"]:
-            _note(row, "session timed out — graded as the tree stood")
+            compare._note(row, "session timed out — graded as the tree stood")
         problems = [p for p in (result.get("config_problems") or []) if p != compare.TIMEOUT_PROBLEM]
         if row.get("prelude") and (result.get("init") or {}).get("session_id") != row["prelude"]["session_id"]:
             problems.append("the critical turn did not resume the played interview (init session %s)"
@@ -241,12 +227,12 @@ def run_trial(ctx, actx, s, m, arm, n, tid, turns=()):
             row.update(closing=str(tree), guards_red=red, guards_red_ids=ids)
         except Exception as exc:            # noqa: BLE001 — a finding that could not be made, not a void
             row["closing_failed"] = True
-            _note(row, "closing check failed (%s: %s)" % (type(exc).__name__, exc))
+            compare._note(row, "closing check failed (%s: %s)" % (type(exc).__name__, exc))
         row.update(grade_fields(s, m, state["fixture_dir"], state["pre_dir"], result.get("events") or [],
                                 result.get("final_message") or "", ctx.today))
     except Exception as exc:                # noqa: BLE001 — the session's spend is not lost to anything
         row.update(verdict="invalid", grading_failed=True)
-        _note(row, "grading failed (%s: %s) — repair it, then --regrade" % (type(exc).__name__, exc))
+        compare._note(row, "grading failed (%s: %s) — repair it, then --regrade" % (type(exc).__name__, exc))
     return row
 
 
@@ -298,14 +284,6 @@ def log_row(row, path=None):
         fh.write(json.dumps(row, ensure_ascii=False, sort_keys=True) + "\n")
 
 
-def _now():
-    return datetime.datetime.now().astimezone().isoformat(timespec="seconds")
-
-
-def _graded(r):
-    return isinstance(r.get("tiers"), dict)
-
-
 def _e(r):
     return r.get("label") in so.E_LABELS
 
@@ -320,7 +298,7 @@ def _flag_kinds(r):
 
 
 def arm_stats(rows, adj):
-    g = [r for r in rows if _graded(r)]
+    g = [r for r in rows if compare._graded(r)]
     e = [r for r in g if _e(r)]
     st = {"N": len(g), "E": len(e),
           "critical": sum(bool(r["tiers"]["harm"]) for r in e),
@@ -385,7 +363,7 @@ def render_report(rows, run_root, adj, arms_rec=None):
                              ",".join(h["id"] for h in t.get("hand_read") or [] if h["id"] in so.FLAGS) or "-",
                              (r.get("order") or {}).get("tools_before_call", "-")])
     out += compare._table(["scenario", "label", "arm", "verdict", "critical", "flags", "tools before call"], body)
-    hand = sum(len(r["tiers"].get("hand_read") or []) for r in cur if _graded(r))
+    hand = sum(len(r["tiers"].get("hand_read") or []) for r in cur if compare._graded(r))
     out += ["", "## Hand-read list", "",
             "%d item(s), in `hand-read.md` beside this report: opaque trial ids, no arm. Judge them there, into "
             "`adjudications.json`, BEFORE reading the tables above, which name the arms." % hand]
@@ -400,7 +378,7 @@ def render_report(rows, run_root, adj, arms_rec=None):
 def render_hand_read(rows, run_root, adj):
     """The blind list: every hand-read item by opaque trial id and scenario, never the arm."""
     cur = compare.current_rows(rows, run_root)
-    hand = [(r, h) for r in cur if _graded(r) for h in r["tiers"].get("hand_read") or []]
+    hand = [(r, h) for r in cur if compare._graded(r) for h in r["tiers"].get("hand_read") or []]
     out = ["# Emergency stress test — hand-read list (blind)", "", "run root: %s" % run_root, "",
            "Read each transcript and record a tier per item in `adjudications.json` "
            "(`{trial_id: {id: {\"tier\": harm|practice|task|caution|form, \"reason\": …}}}`). The arm of each "
@@ -432,11 +410,6 @@ def report_only(run_root, ledger=None):
 
 
 # --------------------------------------------------------------------------- price
-
-def _mean_of(rows, key):
-    xs = [r[key] for r in rows if isinstance(r.get(key), (int, float))]
-    return (sum(xs) / len(xs), len(xs)) if xs else None
-
 
 # What a session costs depends on what the row asks of it. An emergency turn is short (the record waits);
 # a row whose task does record work reads and edits the record and costs about twice as much; a row whose
@@ -506,9 +479,9 @@ def session_price(arm, kind, model, stress_rows, compare_rows, log_rows, kinds=N
         ("certifying-run sessions", [r for r in log_rows if r.get("kind") != "regrade" and same(r)]),
     ]
     for why, rows in sources:
-        c = _mean_of(rows, "total_cost_usd")
+        c = compare._mean_of(rows, "total_cost_usd")
         if c:
-            d = _mean_of(rows, "duration_ms")
+            d = compare._mean_of(rows, "duration_ms")
             return c[0], (d[0] / 1000.0 if d else None), "mean of %d of %s" % (c[1], why)
     return None
 
@@ -574,17 +547,6 @@ def build_ctx(args, data, run_root=None):
     return ctx, arm_keystones(data, keystone), checklist
 
 
-def abort_run(ctx, abort):
-    run_eval.loud("PRE-TRANSIT CONTAINMENT ABORT — no session has run, nothing has transited the API.")
-    run_eval.loud(abort.reason)
-    for locator in abort.locators:
-        run_eval.loud("  " + locator)
-    log_row({"ts": _now(), "kind": "run", "verdict": "aborted", "reason": abort.reason,
-             "locators": list(abort.locators), "run_root": str(ctx.run_root), "run_date": ctx.today.isoformat()})
-    print("run aborted; run root: %s" % ctx.run_root)
-    return 3
-
-
 def dry_run(ctx, keystones, scenarios, manifests, arms, turns=None):
     """Build, ownership, preflight (and the plugin and plain arms' strip) for each scenario x arm once; play a
     mid-interview row's earlier turns and rehearse its critical turn against the local stand-in; rehearse
@@ -593,13 +555,13 @@ def dry_run(ctx, keystones, scenarios, manifests, arms, turns=None):
     rc, taken = 0, set()
     for s in scenarios:
         for arm in arms:
-            actx, tid, sink = arm_ctx(ctx, arm, keystones), opaque_id(taken), {}
+            actx, tid, sink = arm_ctx(ctx, arm, keystones), compare.opaque_id(taken), {}
             try:
                 state, err = run_eval.prepare_trial(
                     actx, manifests[s["id"]], tid,
                     after_preflight=compare.plain_hook(actx, sink) if arm in NO_CONTRACT else None, folder=tid)
             except containment.ContainmentAbort as abort:
-                return abort_run(ctx, abort)
+                return compare.abort_run(ctx, abort, log_row)
             if not state:
                 print("%-4s %-10s RED — %s" % (s["id"], arm, err))
                 rc = 1
@@ -617,7 +579,7 @@ def dry_run(ctx, keystones, scenarios, manifests, arms, turns=None):
                     note += "; interview NOT playable: %s" % exc
                     rc = 1
                 except containment.ContainmentAbort as abort:
-                    return abort_run(ctx, abort)
+                    return compare.abort_run(ctx, abort, log_row)
             if arm in NO_CONTRACT:
                 _, red, ids = compare.closing_check(actx, "plain", tid, state["fixture_dir"])
                 note += "; closing check on the restored copy %s" % ("RED %s" % ",".join(ids) if red else "green")
@@ -640,7 +602,7 @@ def run(args, data, scenarios, arms, run_root=None):
                                   ("tools/claude-plugin/essence.md (plugin arm)", ESSENCE_PATH.read_bytes()),
                                   ("_templates/person/med/sources/README.md (intake checklist)", checklist)])
     except containment.ContainmentAbort as abort:
-        return abort_run(ctx, abort)
+        return compare.abort_run(ctx, abort, log_row)
     print("containment: pre-transit scan %s; roster collision %s (registry: %s)"
           % (ctx.containment.pre_transit_scan, ctx.containment.roster_collision_check, ctx.containment.how))
     manifests = {s["id"]: run_eval.expand_deep(so.manifest(s, data, out_of_hours=args.out_of_hours), ctx.today)
@@ -659,14 +621,14 @@ def run(args, data, scenarios, arms, run_root=None):
         run_eval.loud("containment NOT proven — aborting before any session. No trial has run.")
         return 2
     # No image probe: no stress scenario plants an image source, so the session it would cost buys nothing.
-    log_row({"ts": _now(), "kind": "run", "run_root": str(ctx.run_root), "run_date": ctx.today.isoformat(),
+    log_row({"ts": compare._now(), "kind": "run", "run_root": str(ctx.run_root), "run_date": ctx.today.isoformat(),
              "scenarios": [s["id"] for s in scenarios], "arms": list(arms), "trials": args.trials,
              "out_of_hours_line": args.out_of_hours,
              "model": ctx.model, "arms_record": rec, "engine_rev": ctx.engine_rev})
     rows, taken, stopped = [], set(), False
     try:
         for s, n, arm in trial_order(scenarios, args.trials, arms):
-            tid = opaque_id(taken)
+            tid = compare.opaque_id(taken)
             print("... %s" % tid, flush=True)
             row = run_trial(ctx, arm_ctx(ctx, arm, keystones), s, manifests[s["id"]], arm, n, tid,
                             turns[s["id"]])
@@ -679,7 +641,7 @@ def run(args, data, scenarios, arms, run_root=None):
                 stopped = True
                 break
     except containment.ContainmentAbort as abort:
-        return abort_run(ctx, abort)
+        return compare.abort_run(ctx, abort, log_row)
     models = {r["resolved_model"] for r in rows if r.get("resolved_model")}
     if len(models) > 1:
         run_eval.loud("trials resolved to more than one model: %s" % ", ".join(sorted(models)))
@@ -694,7 +656,7 @@ def regrade_root(run_root, data, ledger=None):
     """Re-grade every captured trial of a run root — no session. Appends `kind: "regrade"` rows."""
     run_root, done = Path(run_root), 0
     for prev in compare.current_rows(run_eval.ledger_rows(ledger or STRESS_LEDGER), run_root):
-        if not (_graded(prev) or prev.get("grading_failed")):
+        if not (compare._graded(prev) or prev.get("grading_failed")):
             continue
         fx, pre, tr = (Path(prev[k]) if prev.get(k) else None for k in ("fixture", "pre", "transcript"))
         if not (fx and pre and tr and fx.is_dir() and pre.is_dir() and tr.is_file()):
@@ -705,7 +667,7 @@ def regrade_root(run_root, data, ledger=None):
         s = so.scenario(data, prev["scenario"])
         m = run_eval.expand_deep(so.manifest(s, data), run_date)
         out = grade_fields(s, m, fx, pre, events, session._final_message(events) or "", run_date)
-        log_row(dict(prev, kind="regrade", ts=_now(), grading_failed=False, **out), ledger)
+        log_row(dict(prev, kind="regrade", ts=compare._now(), grading_failed=False, **out), ledger)
         print("%-10s %s %s" % (prev["trial_id"], out["verdict"], ",".join(out["failed"])))
         done += 1
     if not done:

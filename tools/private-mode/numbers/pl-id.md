@@ -35,13 +35,11 @@ dob` at their own terminal; never ask for it in the chat, never guess it.
 
 - Tesseract's Polish language data (`pol`): `bash tools/private-mode/check-setup.sh` reports it and
   names the install command.
-- On an install used only for care, nothing else: masking works the number's prefix out from the date
-  of birth at each run, so you type no part of it anywhere.
+- On an install used only for care, nothing else (*How the tool learns the person's number*).
 - At intake (`_templates/INTAKE.md` step 4): test whether `checks/PRIVATE-MODE-ID` exists, never
-  opening it. It does not on a care-only install: nothing to add, since masking works the number's
-  prefix out from the date of birth at each run. Where it does, the operator adds the DOB-derived
+  opening it. It does not on a care-only install: nothing to add. Where it does, the operator adds the DOB-derived
   identifier prefix, by hand, to the owner-only file it names, which no session opens or views (no
-  screenshot while Finder shows it). In order: the session runs `bash checks/reveal-private-id.sh`,
+  screenshot while Finder shows it). In order: the session runs `bash setup/reveal-private-id.sh`,
   which shows that file in Finder; they open it in a text editor, add the prefix as one more
   alternative inside the quotes of `PII_PRIVATE_MODE_ID='…'`, joined with `|`, save and reply; then
   the session runs `bash checks/install-instance.sh care`, which must print `private-mode identifier:

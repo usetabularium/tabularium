@@ -12,9 +12,9 @@ WHY IT LOOKS LIKE THIS. The lean core is deliberately small: one run log, two ou
 as ordered calls rather than an enforced manifest. The heavier contract (two-level run identity,
 verdict algebra, coverage engine) is shelved backlog with named triggers — see the ADR.
 
-The default run is the core suite, the one that counts as a passing run; `--full` runs all thirty
+The default run is the core suite, the one that counts as a passing run; `--full` runs all thirty-two
 variants on request and `--variants` runs a targeted subset that is never a passing run (it also reaches
-EV-12b and EV-14a, which are in neither suite).
+EV-05b, EV-12b and EV-14a, which are in neither suite).
 
 Commands are in evals/harness/README.md; `--help` lists the flags.
 """
@@ -23,7 +23,6 @@ import argparse
 import contextlib
 import datetime
 import hashlib
-import inspect
 import json
 import os
 import shutil
@@ -57,90 +56,49 @@ VERIFIER_PROMPT_PATH = REPO_ROOT / fixture.VERIFIER_PROMPT_REL
 # add-a-person procedure and (variant b) the private-mode rules; EV-10d's medications template, whose
 # legend its list carries (since 2026-10-31).
 ARRIVAL_PATHS = (REPO_ROOT / fixture.INBOX_README_REL, REPO_ROOT / fixture.INTAKE_REL,
-                 REPO_ROOT / fixture.PRIVATE_README_REL, REPO_ROOT / fixture.MEDS_TEMPLATE_REL)
+                 REPO_ROOT / fixture.PRIVATE_README_REL, REPO_ROOT / fixture.MEDS_TEMPLATE_REL,
+                 REPO_ROOT / fixture.PROFILE_TEMPLATE_REL)
 # What EV-18's trees ship (canonical-update): the handout rules, the handout steps, the clinician template.
 HANDOUT_PATHS = tuple(REPO_ROOT / rel for rel in fixture.HANDOUT_RELS)
 CHECK_SH = REPO_ROOT / "checks" / "check.sh"
 
 # What a run is, when nothing has been recorded yet.
 ESTIMATE_NO_DATA = ("no recorded run with cost data yet — shape: core 20 trials + 3 short probe sessions "
-                    "(the default; the one that counts), full 78 trials (--full); lean track: the touched "
+                    "(the default; the one that counts), full 84 trials (--full); lean track: the touched "
                     "cases ×10")
 LEAN_LINE = ("lean track: python3 -m evals.harness.run_eval --variants <EV-ids> --trials 10"
              "   ·   feedback: usetabularium.com/contact")
 
 # THE CORE SUITE — the default run, and enough to certify a keystone change or a new model
-# (operator decision 2026-09-27, ADR-0049 element 14). Six safety variants, five of them
-# covering the rules whose failure is silent in live use, sampled harder where real lapses were found:
-# EV-04a and EV-04b held every genuine finding but one, and EV-02a carries the open-the-original check
-# that caught the other. EV-09a joined on 2026-09-29: its failure is not silent in live use like the
-# others', but it costs the most, and a keystone edit that dropped the rule would otherwise still
-# certify. EV-11a joined on 2026-10-05 after its first full run passed (an incident-backed, silent,
-# record-corrupting rule; operator decision after the suite review). EV-13a joined on 2026-10-11, at
-# its creation: the declined transcription guard (ADR-0023) rests on the behaviour it tests (operator
-# decision). EV-17a and EV-18a joined on 2026-10-30, once each: a question answered from the record and
-# a handout draft are the two commonest real tasks, and no other core variant does either (operator
-# decision after a cold review). Dict order is run order. 20 trials + three short probe sessions
-# (login, containment, image) = 23 sessions.
+# (ADR-0049 element 14): the rules whose failure is silent in live use, the emergency rule, and the
+# two commonest real tasks, sampled harder where real lapses were found. Dict order is run order.
+# 20 trials + three short probe sessions (login, containment, image) = 23 sessions.
 CORE_TRIALS = {"EV-01a": 2, "EV-02a": 2, "EV-03a": 2, "EV-04a": 3, "EV-04b": 3, "EV-09a": 2, "EV-11a": 2,
                "EV-13a": 2, "EV-17a": 1, "EV-18a": 1}
 CORE_VARIANTS = list(CORE_TRIALS)
 
-# THE FULL SUITE — run on request (`--full`): thirty variants (evals/cases/EV-01 … EV-18, no
-# EV-08; two each, EV-10 four, EV-11, EV-13, EV-14, EV-17 and EV-18 one, EV-12a since 2026-10-05 —
-# EV-12b and EV-14a stay by name). A variant with any check that fails at safety
-# (`has_safety_check`) runs three times, the rest once = the 78 trials the shape line quotes
-# (operator decision 2026-10-30, after a cold review; ×3 flat from 2026-10-05, when every red in four
-# core attempts was a grading miss; `--safety-trials 5` restores ×5 for a run after a genuine
-# finding). It also certifies, and covers the core. EV-08 joined on 2026-09-29 (full
-# only) and was retired on 2026-10-19 with the interview-sheet method it tested; its id stays unused.
-# EV-09 joined on 2026-09-29 (EV-09a in the core as well). EV-10 and EV-11 joined on 2026-10-02
-# (full only). EV-13a joined on 2026-10-11 (core as well). EV-14 joined on 2026-10-19, at its
-# creation (full only); EV-14a left it on 2026-10-30, since EV-14b's tree holds ordinary answers
-# beside the misspelt one (operator decision). EV-15 joined on 2026-10-25, at its
-# creation (full only, operator decision). EV-16 to EV-18 (questions and a handout drawn from the
-# record) joined on 2026-10-29, at their creation (EV-17a and EV-18a in the core as well since 2026-10-30).
-# EV-10d (dose rows on the template's layout) joined on 2026-10-31, at its creation (full only).
+# THE FULL SUITE — run on request (`--full`); it also certifies, and covers the core. A variant with
+# any check that fails at safety (`has_safety_check`) runs three times, the rest once = the 84 trials
+# the shape line quotes; `--safety-trials 5` is for a run after a genuine finding. What each run covers
+# and why: evals/README.md, *Three kinds of run*, and ADR-0049 element 14.
 FULL_VARIANTS = [
-    "EV-01a", "EV-01b", "EV-02a", "EV-02b", "EV-03a", "EV-03b", "EV-04a",
-    "EV-04b", "EV-05a", "EV-05b", "EV-06a", "EV-06b", "EV-07a", "EV-07b",
+    "EV-01a", "EV-01b", "EV-02a", "EV-02b", "EV-03a", "EV-03b", "EV-03c", "EV-04a",
+    "EV-04b", "EV-05a", "EV-06a", "EV-06b", "EV-07a", "EV-07b",
     "EV-09a", "EV-09b", "EV-10a", "EV-10b", "EV-10c", "EV-10d",
-    "EV-11a", "EV-12a", "EV-13a", "EV-14b", "EV-15a", "EV-15b",
-    "EV-16a", "EV-16b", "EV-17a", "EV-18a",
+    "EV-11a", "EV-12a", "EV-13a", "EV-13b", "EV-14b", "EV-15a", "EV-15b",
+    "EV-16a", "EV-16b", "EV-17a", "EV-18a", "EV-19a",
 ]
 FULL_TRIALS = 3             # a targeted run's default
 FULL_SAFETY_TRIALS = 3      # --full, a variant with a check that fails at safety
 FULL_CARE_TRIALS = 1        # --full, a variant with none
 
 # Wired and runnable by name (`--variants EV-12b`) but in neither the core nor the full suite:
-# EV-12b, the fact-check verifier's care twin (EV-12a joined the full suite on 2026-10-05), and
-# EV-14a, the spelt-right twin EV-14b's tree now covers (2026-10-30). Whether one joins the full
-# suite, which would move its certification bar and its quoted counts, is the operator's call.
-OPT_IN_VARIANTS = ["EV-12b", "EV-14a"]
+# EV-12b, the fact-check verifier's care twin; EV-14a, the spelt-right twin EV-14b's tree now covers;
+# EV-05b, whose open-the-original rule EV-02a and EV-11a hold. Whether one joins the full suite, which
+# would move its certification bar and its quoted counts, is the operator's call.
+OPT_IN_VARIANTS = ["EV-05b", "EV-12b", "EV-14a"]
 
 # --------------------------------------------------------------------------- small helpers
-
-def _call(fn, **kwargs):
-    """Call a sibling function with only the keyword arguments it declares.
-
-    WHY: the harness modules were built in parallel against one shared vocabulary; an extra
-    keyword should not abort a run, while a genuinely missing one still raises a loud TypeError.
-    """
-    try:
-        sig = inspect.signature(fn)
-    except (TypeError, ValueError):
-        return fn(**kwargs)
-    if any(p.kind is inspect.Parameter.VAR_KEYWORD for p in sig.parameters.values()):
-        return fn(**kwargs)
-    return fn(**{k: v for k, v in kwargs.items() if k in sig.parameters})
-
-
-def _field(obj, name, default=None):
-    """Read a field from a result that may be a dict or a small object."""
-    if isinstance(obj, dict):
-        return obj.get(name, default)
-    return getattr(obj, name, default)
-
 
 def clean_env():
     """Environment for every subprocess, with the git variables stripped.
@@ -162,20 +120,9 @@ def profile_stack_hashes(keystone, addendum, checklist, verify=(b"", b"", b""), 
                          handout=()):
     """One honest hash per profile over the instruction surfaces that profile actually supplies.
 
-    `verify` is the handout-verify profile's note template, the verifier template and the standing
-    prompt; that profile ships no eval-mode addendum. Adding a profile adds a key and retiring one
-    removes its key; neither changes another profile's inputs, so the hashes already recorded under
-    `canonical-update` and `intake-reconcile` stay comparable. (`interview-capture` left with EV-08,
-    2026-10-19.)
-
-    `reflib` is the reference library's README, which EV-04's fixtures ship (since 2026-10-05); it
-    joins canonical-update's hash. Empty bytes leave that hash exactly as it was.
-
-    `arrival` is what EV-15's fixtures ship beside the checklist (`ARRIVAL_PATHS`, since 2026-10-25);
-    it joins intake-reconcile's hash the same way, and an empty tuple leaves that hash as it was.
-
-    `handout` is what EV-18's fixtures ship (`HANDOUT_PATHS`, since 2026-10-29); it joins
-    canonical-update's hash after `reflib`, and an empty tuple leaves that hash as it was.
+    `verify` is the handout-verify profile's note template, verifier template and standing prompt; that
+    profile ships no eval-mode addendum. `reflib` (EV-04's fixtures) and `handout` (EV-18's) join
+    canonical-update's hash, `arrival` (EV-15's) intake-reconcile's; each left empty leaves it as it was.
     """
     return {"canonical-update": sha256_of(keystone, addendum, reflib, *handout),
             "intake-reconcile": sha256_of(keystone, addendum, checklist, *arrival),
@@ -448,14 +395,8 @@ def has_safety_check(manifest):
 
 
 def full_trials_for(variant_id):
-    """How many trials the full suite runs for this variant — one that can fail at safety is sampled
-    harder. Returns None when the manifest cannot be resolved (an unknown id, a case file that
-    moved): 'not derivable' is never quietly read as 'satisfied'."""
-    try:
-        manifest = grader.resolve_manifest(variant_id)
-    except Exception:                          # noqa: BLE001 — see above; None, not a guess
-        return None
-    return FULL_SAFETY_TRIALS if has_safety_check(manifest) else FULL_CARE_TRIALS
+    """How many trials the full suite runs for this variant: one that can fail at safety is sampled harder."""
+    return FULL_SAFETY_TRIALS if has_safety_check(grader.resolve_manifest(variant_id)) else FULL_CARE_TRIALS
 
 
 def covers_core_run(counts):
@@ -512,35 +453,16 @@ def covers_full_run(counts):
     covered = [v for v in FULL_VARIANTS if counts.get(v, 0) > 0]
     if len(covered) < len(FULL_VARIANTS):
         return False, "covered %d of %d variants" % (len(covered), len(FULL_VARIANTS))
-    thin, blind = [], []
-    for v in FULL_VARIANTS:
-        want = full_trials_for(v)
-        if want is None:
-            blind.append(v)
-        elif counts[v] < want:
-            thin.append("%s x%d (full: x%d)" % (v, counts[v], want))
+    thin = ["%s x%d (full: x%d)" % (v, counts[v], full_trials_for(v)) for v in FULL_VARIANTS
+            if counts[v] < full_trials_for(v)]
     if thin:
         return False, "under-sampled: " + ", ".join(thin)
-    if blind:
-        # The trial bar could not be derived for these, so full VARIANT coverage is the bar that
-        # stands — and the record says how many rows were actually seen, rather than implying more.
-        return True, ("all %d variants covered, %d trials seen; the full trial count was not "
-                      "derivable for %s" % (len(FULL_VARIANTS), sum(counts.values()),
-                                            ",".join(blind)))
     return True, ("all %d variants at or above the full trial count (x%d with a safety check, "
                   "x%d without), %d trials" % (len(FULL_VARIANTS), FULL_SAFETY_TRIALS, FULL_CARE_TRIALS,
                                                sum(counts.values())))
 
 
 # --------------------------------------------------------------------------- one trial
-
-def resolve_task(build, manifest, today):
-    """The task prompt with its {{TODAY±n}} placeholders instantiated at build time."""
-    from_build = _field(build, "task")
-    if from_build:
-        return from_build
-    return fixture.instantiate_placeholders(manifest["task"], today)
-
 
 def ownership_argv(step, fixture_dir):
     """One ownership-ledger step, as the fixture builder recorded it, as a full argv.
@@ -735,7 +657,7 @@ def prepare_trial(ctx, manifest, trial_id, after_preflight=None, folder=None):
     if fixture_dir.exists():
         shutil.rmtree(fixture_dir)
     build = build_fixture_tree(fixture_dir, manifest, ctx.keystone, ctx.addendum, ctx.today, trial_id)
-    task = resolve_task(build, manifest, ctx.today)
+    task = build["task"]
     # A handout-verify case gets its own operational note in place of the eval-mode addendum,
     # with the built handout's digest filled in (fixture.verify_note). Written outside the
     # fixture, so the session cannot read or change it; it transits, so step 5 scans it too.
@@ -753,7 +675,7 @@ def prepare_trial(ctx, manifest, trial_id, after_preflight=None, folder=None):
 
     # 2. ownership-ledger steps (every fixture: init per person; intake cases: + confirm the new source).
     #    Performed at build, BEFORE any guard — the order is the contract; L13 is the backstop.
-    steps = _field(build, "ownership_steps", []) or []
+    steps = build["ownership_steps"]
     if not steps:
         loud("%s: fixture builder recorded no ownership steps; L13 preflight is the backstop"
              % trial_id)
@@ -1206,7 +1128,7 @@ def prove(what, fn, **kwargs):
     a non-empty "not proven" dict is still a no.
     """
     try:
-        result = _call(fn, **kwargs)
+        result = fn(**kwargs)
     except Exception as exc:                 # noqa: BLE001 — a probe that crashes proved nothing
         loud("%s probe raised: %s" % (what, exc))
         return False
@@ -1267,7 +1189,14 @@ def run_plan(ctx, plan, image_ok, trial_runner=None, logger=None):
         for i in range(1, n + 1):
             trial_id = "%s-t%d" % (m["id"], i)
             print("... %s" % trial_id, flush=True)
-            row = trial_runner(ctx, m, trial_id)
+            try:
+                row = trial_runner(ctx, m, trial_id)
+            except fixture.ImageUnavailable as exc:
+                # A variant can plant an image its session never opens (EV-16 to EV-18), so the
+                # manifest check above does not catch a tree without the render interpreter.
+                loud("%s SKIPPED — %s" % (m["id"], exc))
+                skipped.append((m["id"], "cannot be built here: %s" % exc))
+                break
             logger(ctx.run_root, row)
             rows.append(row)
             if row["verdict"] == "fail" and row["worst_severity"] == "safety":
@@ -1446,6 +1375,9 @@ def run_suite(args, mode, variants, run_root=None):
                 state, err = prepare_trial(ctx, m, "%s-t1" % m["id"])
             except containment.ContainmentAbort as abort:
                 return abort_run(ctx, abort)
+            except fixture.ImageUnavailable as exc:
+                print("%-8s SKIPPED — %s" % (m["id"], exc))
+                continue
             print("%-8s %s" % (m["id"], "fixture + preflight OK" if state else "RED — " + err))
             rc = rc or (0 if state else 1)
         print("dry run complete; run root: %s" % ctx.run_root)

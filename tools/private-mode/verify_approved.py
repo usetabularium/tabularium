@@ -1,39 +1,13 @@
 #!/usr/bin/env python3
 """
-Private mode (ADR-0029) — pre-consumption integrity gate. STDLIB ONLY.
+Private mode (ADR-0029) — pre-consumption integrity gate. STDLIB ONLY. What it checks and its exit codes:
+topics/pipeline.md.
 
-`approve_redaction.py` records OPERATOR_APPROVED. But an approved directory can still be tampered
-with AFTER approval — a page swapped, edited, deleted, an extra file dropped, a page replaced by a
-symlink. A directory name, or the mere existence of approval.json, is therefore NEVER authorization
-once the bytes can change. This command is the mandatory deterministic integrity check immediately
-before a model/vision pass: it binds the approval to the current redacted generation, refuses a
-symlinked directory/approval/page, rejects any on-disk page set that is not exactly the attested one
-(missing / extra / stray), and RE-HASHES every page, comparing to the hash approve_redaction sealed
-into approval.json.
-
-The check exits before any consumer reopens the files, so it detects tampering at verification
-time but cannot make a later path reopen atomic. Its exit 0 is necessary, never sufficient, for such
-a consumer.
-
-Approval authenticity, stated honestly: approval.json (and this gate) detect accidental and
-concurrent tampering. They are integrity metadata, NOT an authenticated signature — a same-user
-writer who coherently rewrites source, manifest, pages, and approval together is out of scope by
-the supported threat model (no external trust anchor exists here, and a MAC whose key sat beside
-the writable state would be authentication theater, not authentication).
-
-Workload bounds (fail closed, before/while buffering): approval/manifest JSON size, page count,
-per-page bytes, and per-document total bytes — see the MAX_* constants in redact_ids.py. The
-total-bytes bound is PER DOCUMENT.
-
-Exit-status contract:
-  0  every requested document matched its approval and current redacted generation at verification time
-  30 approval attestation missing / unreadable / failed strict schema validation
-  31 a page's bytes do not match the sealed hash (tamper/swap after approval)
-  32 a page file is missing, a symlink, non-regular, or an unexpected/extra file is present
-  33 nothing to verify — no approval.json found under --approved (for --doc, if given)
-  64 invalid invocation
-
-All output is category only: opaque doc ids and page numbers, never a filename/path/OCR text/digits.
+The check exits before any consumer reopens the files, so it detects tampering at verification time but cannot
+make a later path reopen atomic: exit 0 is necessary, never sufficient. approval.json and this gate detect
+accidental and concurrent tampering; they are integrity metadata, NOT an authenticated signature — a same-user
+writer who coherently rewrites source, manifest, pages and approval together is out of scope (no external trust
+anchor exists here). Output is category only: opaque doc ids and page numbers, never a path, OCR text or digits.
 """
 import argparse, hashlib, os, sys
 
@@ -46,24 +20,6 @@ EXIT_HASH = 31
 EXIT_ARTIFACT = 32
 EXIT_NOTHING = 33
 EXIT_INVALID_INVOCATION = 64
-
-
-def _iter_approvals(approved_root, doc=None):
-    if doc:
-        p = os.path.join(approved_root, doc, 'approval.json')
-        return [p] if (os.path.isfile(p) and not os.path.islink(p)) else []
-    out = []
-    try:
-        entries = sorted(os.listdir(approved_root))
-    except OSError:
-        return out
-    for name in entries:
-        if name.startswith('.'):
-            continue  # .staging / .superseded are not approved documents
-        p = os.path.join(approved_root, name, 'approval.json')
-        if os.path.isfile(p) and not os.path.islink(p):
-            out.append(p)
-    return out
 
 
 def verify_one(approval_path, redacted_root):
@@ -180,7 +136,7 @@ def main(argv=None):
         print('ABORT (invalid invocation): --doc must be an opaque document id (doc-<16 hex>), not a raw name/path')
         return EXIT_INVALID_INVOCATION
 
-    approvals = _iter_approvals(a.approved, a.doc)
+    approvals = R.iter_docs(a.approved, 'approval.json', a.doc)
     if not approvals:
         print('ABORT: no approval.json found under --approved' + (' for --doc ' + a.doc if a.doc else '') +
               ' — nothing to verify')

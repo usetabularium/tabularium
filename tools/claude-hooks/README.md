@@ -55,7 +55,7 @@ and a command that cannot be tokenised is denied when it does.
 The same hook keeps a **private-mode person's unredacted originals** out of every session. A person
 is in scope when their `profile.md` carries the private-mode marker (a profile that exists but cannot
 be read counts as marked), or when their folder holds an identity file of kept details — a durable sign
-that a rewritten or missing profile line does not erase, except after `identity.py off` (ADR-0081: the exact
+that a rewritten or missing profile line does not erase, except after `identity.py off` (ADR-0082: the exact
 off token on the profile and the off day in the identity file). Their originals are everything in their `med/_inbox/` and `med/sources/`
 except Markdown (the checklist, and transcriptions made only from approved redacted rasters, which
 guard L10 scans) and except redacted rasters (`_redacted/`, under `med/sources/` or beside `med/`);
@@ -147,7 +147,7 @@ The installer also keeps the hook-independent **deny rules** in `.claude/setting
 `Read`/`Edit` of the private file and of `./checks/PRIVATE-MODE-ID` always; of the registry and
 `./checks/FIREWALL-REGISTRY` only until the split verifies. It merges, never replaces, and the only
 rules it ever removes are those two registry pairs (once the split verifies) and the pre-A2
-`./checks/publish-skeleton.sh` pair (once that script is token-free).
+`./release/publish-skeleton.sh` pair (once that script is token-free).
 
 ## Proving it
 
@@ -198,10 +198,21 @@ stub, and `checks/selftest.sh` runs both.
 
 A **SessionStart** hook, matcher `startup`, wired by the installer in care trees only and only while
 the release ships this file — a rollback to one without it removes the hook by the leftovers path. It
-runs `checks/release-notice.sh --daily`, the host-neutral check (ADR-0055 companion; mechanics in its
+runs `setup/release-notice.sh --daily`, the host-neutral check (ADR-0055 companion; mechanics in its
 header), and speaks only when a release raising MINOR or MAJOR waits: one fixed line naming the newer
 release, the release in use and `/update`, as the hook's user-facing message — the desktop app shows it
 on screen (host test, ADR-0055 point 6) — and in the session's context, marked as already
 shown so the session does not repeat it. A patch-only gap, an up-to-date pin, an opted-out machine
 (`~/.config/tabularium/release-notice-off`), a check already made today and any failure print nothing;
-it always exits 0. Proof: the release-notice cases in `checks/selftest.sh`.
+it always exits 0. Proof: the release-notice cases in `checks/selftest.sh`, the worktree notice's
+included.
+
+**A session starting in a worktree of the care folder** (ROADMAP F23) gets a worktree notice instead.
+The desktop app runs this hook from the main care folder even for a worktree session, and passes the
+session's own folder as `cwd`; `checks/check.sh --instance-mode` on that folder answering a linked
+worktree of a verified care family is the only trigger. One fixed line on screen says the worktree
+holds no records and to start a new session on the Tabularium folder with Worktree off; the context
+adds the folder's path and asks the first reply to say the same in one line, in the operator's
+language. It does not move the session: Claude Code's `ExitWorktree` leaves only a worktree the
+session entered itself, and a session started from a care worktree opens in a worktree again, so the
+context also asks the session not to start the new one itself.

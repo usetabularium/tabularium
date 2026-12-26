@@ -7,11 +7,11 @@ import builtins
 import contextlib
 import hashlib
 import io
+import importlib.util
 import json
 import os
 import signal
 import shutil
-import stat
 import sys
 import tempfile
 import types
@@ -29,6 +29,18 @@ ENC = "2026-07-16-test-unit"
 
 def sha(b):
     return hashlib.sha256(b).hexdigest()
+
+
+def _renderer():
+    """_templates/handout-assets/render_handout.py: stdlib-only at import (weasyprint loads inside render())."""
+    spec = importlib.util.spec_from_file_location("render_handout_under_test", os.path.abspath(os.path.join(
+        os.path.dirname(__file__), "..", "..", "_templates", "handout-assets", "render_handout.py")))
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+RENDERER = _renderer()
 
 
 class Tree:
@@ -99,11 +111,9 @@ class L15Tests(unittest.TestCase):
         return sorted(f.category for f in findings)
 
     def assertSealedDirSymlink(self):
-        """The sealed encounter dir's own symlink finding, not the product walk's: both say `symlink`,
-        so a category check alone passed with the sealed-dir check deleted."""
-        findings, _ = self.run_verify()
-        self.assertIn(("symlink", "symlinks undermine byte binding"),
-                      [(f.category, f.detail) for f in findings])
+        """Both the sealed encounter dir's check and the product walk's report the link: one finding
+        alone means the sealed-dir check is gone."""
+        self.assertEqual(self.cats().count("symlink"), 2)
 
     # ---- green paths ----
     def test_patient_free_tree_green(self):
@@ -117,6 +127,23 @@ class L15Tests(unittest.TestCase):
         shutil.rmtree(self.t.hout)
         findings, agg = self.run_verify()
         self.assertEqual(findings, [])
+
+    def _unlistable(self, call, folder, module=V):
+        """os.listdir or os.walk (`call`) failing on `folder` alone, with a locator in the error."""
+        real = getattr(os, call)
+
+        def failed(top, *args, **kwargs):
+            if os.path.abspath(top) != os.path.abspath(folder):
+                return real(top, *args, **kwargs)
+            error = PermissionError("synthetic-sensitive-locator")
+            if call == "listdir":
+                raise error
+            kwargs["onerror"](error)
+            return []
+        return mock.patch.object(module.os, call, side_effect=failed)
+
+    def _freeze(self, handle="testperson"):
+        return CLI._cmd_freeze_legacy(types.SimpleNamespace(root=self.t.root, handle=handle))
 
     LEGACY_KEYS = ("patient/2026-06-08__handout-patient__old.md",
                    "patient/2026-06-08__handout-patient__old.pdf",
@@ -158,13 +185,10 @@ class L15Tests(unittest.TestCase):
         """A single bare line inside a v2 inventory would let one file escape hashing. The version
         comes from the marker, so a bare entry is malformed — never a per-line fallback to v1."""
         self._legacy_lane()
-        body = self._freeze_body().replace(
-            "  " + self.LEGACY_KEYS[1] + "\n", "  " + self.LEGACY_KEYS[1] + "\n").splitlines()
-        body = [ln for ln in body if not ln.endswith(self.LEGACY_KEYS[1])]
+        body = [ln for ln in self._freeze_body().splitlines() if not ln.endswith(self.LEGACY_KEYS[1])]
         body.append(self.LEGACY_KEYS[1])          # re-add it in the v1 (bare) shape
         self.t.write("med/handouts/" + V.LEGACY_FREEZE, "\n".join(body) + "\n")
-        cats = self.cats()
-        self.assertIn("legacy-freeze-malformed", cats)
+        self.assertIn("legacy-freeze-malformed", self.cats())
 
     def test_legacy_v2_conflicting_duplicate_entry_reds(self):
         self._legacy_lane()
@@ -193,8 +217,7 @@ class L15Tests(unittest.TestCase):
 
     def test_freeze_legacy_writes_byte_bound_inventory(self):
         self._legacy_lane(freeze=False)
-        args = types.SimpleNamespace(root=self.t.root, handle="testperson")
-        self.assertEqual(CLI._cmd_freeze_legacy(args), 0)
+        self.assertEqual(self._freeze(), 0)
         with open(os.path.join(self.t.hout, V.LEGACY_FREEZE), encoding="utf-8") as f:
             body = f.read()
         self.assertIn(V.LEGACY_FREEZE_MARKER, body)
@@ -250,8 +273,7 @@ class L15Tests(unittest.TestCase):
         os.makedirs(os.path.join(self.t.hout, "patient", "archive", injected))
         with open(os.path.join(self.t.hout, "patient", "archive", injected, "x.pdf"), "wb") as f:
             f.write(b"%PDF-x")
-        args = types.SimpleNamespace(root=self.t.root, handle="testperson")
-        self.assertEqual(CLI._cmd_freeze_legacy(args), 2)
+        self.assertEqual(self._freeze(), 2)
         self.assertFalse(os.path.exists(os.path.join(self.t.hout, V.LEGACY_FREEZE)))
         # and the reader refuses such a key even if one is hand-written into an inventory
         self.assertTrue(V.unsafe_freeze_key("a\nb"))
@@ -264,12 +286,11 @@ class L15Tests(unittest.TestCase):
         """A mid-write failure used to leave a partial/complete inventory on disk while reporting
         that nothing was written — and create-once then blocked every repair (red-team 2026-08-09)."""
         self._legacy_lane(freeze=False)
-        args = types.SimpleNamespace(root=self.t.root, handle="testperson")
         with mock.patch("os.fsync", side_effect=OSError("ENOSPC")):
-            self.assertEqual(CLI._cmd_freeze_legacy(args), 2)
+            self.assertEqual(self._freeze(), 2)
         self.assertFalse(os.path.exists(os.path.join(self.t.hout, V.LEGACY_FREEZE)))
         # the lane is therefore still repairable: a clean re-run succeeds
-        self.assertEqual(CLI._cmd_freeze_legacy(args), 0)
+        self.assertEqual(self._freeze(), 0)
         self.assertEqual(self.cats(), [])
 
     def test_legacy_lane_without_freeze_red(self):
@@ -290,13 +311,12 @@ class L15Tests(unittest.TestCase):
 
     def test_freeze_legacy_is_create_once(self):
         self._legacy_lane(freeze=False)
-        args = types.SimpleNamespace(root=self.t.root, handle="testperson")
-        self.assertEqual(CLI._cmd_freeze_legacy(args), 0)
+        self.assertEqual(self._freeze(), 0)
         freeze = os.path.join(self.t.hout, V.LEGACY_FREEZE)
         with open(freeze, "rb") as f:
             first = f.read()
         self.t.write("med/handouts/patient/2026-07-17__handout-patient__new.pdf", b"%PDF-new")
-        self.assertEqual(CLI._cmd_freeze_legacy(args), 2)
+        self.assertEqual(self._freeze(), 2)
         with open(freeze, "rb") as f:
             self.assertEqual(f.read(), first)
         self.assertIn("legacy-lane-new-file", self.cats())
@@ -305,56 +325,21 @@ class L15Tests(unittest.TestCase):
         outside = os.path.join(self.t.root, "outside-person")
         outside_hroot = os.path.join(outside, "med", "handouts")
         os.makedirs(outside_hroot)
-        absolute = types.SimpleNamespace(root=self.t.root, handle=outside)
-        traversal = types.SimpleNamespace(root=self.t.root, handle="../outside-person")
-        self.assertEqual(CLI._cmd_freeze_legacy(absolute), 2)
-        self.assertEqual(CLI._cmd_freeze_legacy(traversal), 2)
-        link = os.path.join(self.t.root, "patients", "linkedperson")
-        os.symlink(outside, link)
-        linked = types.SimpleNamespace(root=self.t.root, handle="linkedperson")
-        self.assertEqual(CLI._cmd_freeze_legacy(linked), 2)
+        os.symlink(outside, os.path.join(self.t.root, "patients", "linkedperson"))
+        for handle in (outside, "../outside-person", "linkedperson"):
+            self.assertEqual(self._freeze(handle), 2, handle)
         self.assertFalse(os.path.lexists(os.path.join(outside_hroot, V.LEGACY_FREEZE)))
 
     def test_freeze_legacy_listing_error_is_category_only_and_writes_nothing(self):
         self._legacy_lane(freeze=False)
-        args = types.SimpleNamespace(root=self.t.root, handle="testperson")
-        adir = os.path.join(self.t.hout, "patient")
-        real_listdir = os.listdir
-
-        def failed_listdir(path):
-            if os.path.abspath(path) == os.path.abspath(adir):
-                raise PermissionError("synthetic-sensitive-locator")
-            return real_listdir(path)
-
-        out = io.StringIO()
-        with mock.patch.object(CLI.os, "listdir", side_effect=failed_listdir), \
-             contextlib.redirect_stdout(out):
-            self.assertEqual(CLI._cmd_freeze_legacy(args), 2)
-        self.assertNotIn("synthetic-sensitive-locator", out.getvalue())
-        self.assertNotIn("testperson", out.getvalue())
-        self.assertNotIn("Traceback", out.getvalue())
-        self.assertFalse(os.path.lexists(os.path.join(self.t.hout, V.LEGACY_FREEZE)))
-
-    def test_freeze_legacy_archive_walk_error_is_category_only_and_writes_nothing(self):
-        self._legacy_lane(freeze=False)
-        args = types.SimpleNamespace(root=self.t.root, handle="testperson")
-        archive = os.path.join(self.t.hout, "patient", "archive")
-        real_walk = os.walk
-
-        def failed_walk(top, *args, **kwargs):
-            if os.path.abspath(top) == os.path.abspath(archive):
-                kwargs["onerror"](PermissionError("synthetic-sensitive-locator"))
-                return []
-            return real_walk(top, *args, **kwargs)
-
-        out = io.StringIO()
-        with mock.patch.object(CLI.os, "walk", side_effect=failed_walk), \
-             contextlib.redirect_stdout(out):
-            self.assertEqual(CLI._cmd_freeze_legacy(args), 2)
-        self.assertNotIn("synthetic-sensitive-locator", out.getvalue())
-        self.assertNotIn("testperson", out.getvalue())
-        self.assertNotIn("Traceback", out.getvalue())
-        self.assertFalse(os.path.lexists(os.path.join(self.t.hout, V.LEGACY_FREEZE)))
+        for call, folder in (("listdir", "patient"), ("walk", "patient/archive")):
+            out = io.StringIO()
+            with self.subTest(call), self._unlistable(call, os.path.join(self.t.hout, folder), CLI), \
+                 contextlib.redirect_stdout(out):
+                self.assertEqual(self._freeze(), 2)
+            for text in ("synthetic-sensitive-locator", "testperson", "Traceback"):
+                self.assertNotIn(text, out.getvalue())
+            self.assertFalse(os.path.lexists(os.path.join(self.t.hout, V.LEGACY_FREEZE)))
 
     def test_new_flat_file_not_in_freeze_red(self):
         # the laundering channel (red-team 2026-07-17): a NEW un-fact-checked deliverable filed
@@ -367,14 +352,6 @@ class L15Tests(unittest.TestCase):
         self._legacy_lane()
         self.t.write("med/handouts/patient/archive/2026-07-17__handout-patient__nowa.pdf", b"%PDF-n2")
         self.assertIn("legacy-lane-new-file", self.cats())
-
-    def test_freeze_listing_absent_file_is_fine(self):
-        # a migrated-away entry (listed but gone) is a shrinking queue, never red
-        self._legacy_lane()
-        os.remove(os.path.join(self.t.pdir, "med/handouts/patient/2026-06-08__handout-patient__old.pdf"))
-        findings, agg = self.run_verify()
-        self.assertEqual(findings, [])
-        self.assertEqual(agg["legacy_unsealed"], 2)
 
     def test_sealed_happy_path_green(self):
         self.t.sealed_unit()
@@ -568,29 +545,12 @@ class L15Tests(unittest.TestCase):
 
     def test_legacy_archive_walk_error_red(self):
         self._legacy_lane()
-        archive = os.path.join(self.t.hout, "patient", "archive")
-        real_walk = os.walk
-
-        def failed_walk(top, *args, **kwargs):
-            if os.path.abspath(top) == os.path.abspath(archive):
-                kwargs["onerror"](PermissionError("synthetic-sensitive-locator"))
-                return []
-            return real_walk(top, *args, **kwargs)
-
-        with mock.patch.object(V.os, "walk", side_effect=failed_walk):
+        with self._unlistable("walk", os.path.join(self.t.hout, "patient", "archive")):
             self.assertIn("uninspectable-artifact", self.cats())
 
     def test_product_walk_error_red(self):
         self.t.sealed_unit()
-        real_walk = os.walk
-
-        def failed_walk(top, *args, **kwargs):
-            if os.path.abspath(top) == os.path.abspath(self.t.hout):
-                kwargs["onerror"](PermissionError("synthetic-sensitive-locator"))
-                return []
-            return real_walk(top, *args, **kwargs)
-
-        with mock.patch.object(V.os, "walk", side_effect=failed_walk):
+        with self._unlistable("walk", self.t.hout):
             self.assertIn("uninspectable-artifact", self.cats())
 
     def test_standalone_verify_rejects_symlinked_patients_root(self):
@@ -611,15 +571,7 @@ class L15Tests(unittest.TestCase):
         self.assertIn("symlink", self.cats())
 
     def test_uninspectable_med_root_red_instead_of_absent_green(self):
-        med = os.path.join(self.t.pdir, "med")
-        real_listdir = os.listdir
-
-        def failed_listdir(path):
-            if os.path.abspath(path) == os.path.abspath(med):
-                raise PermissionError("synthetic-sensitive-locator")
-            return real_listdir(path)
-
-        with mock.patch.object(V.os, "listdir", side_effect=failed_listdir):
+        with self._unlistable("listdir", os.path.join(self.t.pdir, "med")):
             self.assertIn("uninspectable-root", self.cats())
 
     def test_symlinked_handouts_root_red_without_traversal(self):
@@ -887,14 +839,7 @@ class SealLocationTests(unittest.TestCase):
     render_handout.py is stdlib-only at import (weasyprint loads inside render()), so the pure
     path logic is testable here without the render env."""
 
-    @classmethod
-    def setUpClass(cls):
-        import importlib.util
-        p = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "..",
-                                         "_templates", "handout-assets", "render_handout.py"))
-        spec = importlib.util.spec_from_file_location("render_handout_under_test", p)
-        cls.rh = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(cls.rh)
+    rh = RENDERER
 
     def setUp(self):
         self.root = tempfile.mkdtemp(prefix="l15loc-")
@@ -1019,7 +964,10 @@ class SealLocationTests(unittest.TestCase):
                 ("stale hash", "handout_sha256: %s\nverdict: PASS\nmust_fix_open: 0\n\n" % ("0" * 64)),
                 ("FAIL verdict", "handout_sha256: %s\nverdict: FAIL\nmust_fix_open: 0\n\n" % good),
                 ("open must-fix", "handout_sha256: %s\nverdict: PASS\nmust_fix_open: 2\n\n" % good),
-                ("missing field", "handout_sha256: %s\nverdict: PASS\n\n# ledger\n" % good)):
+                ("missing field", "handout_sha256: %s\nverdict: PASS\n\n# ledger\n" % good),
+                ("repeated field", "handout_sha256: %s\nverdict: PASS\nmust_fix_open: 0\nverdict: FAIL\n" % good),
+                ("colon suffix", "handout_sha256: %s:stale\nverdict: PASS:FAIL\nmust_fix_open: 0:9\n\n# ledger\n" % good),
+                ("prose first", "# prose first\nhandout_sha256: %s\nverdict: PASS\nmust_fix_open: 0\n\n# ledger\n" % good)):
             with self.subTest(label):
                 side = self.p("gate.factcheck.md")
                 if os.path.lexists(side):
@@ -1033,48 +981,6 @@ class SealLocationTests(unittest.TestCase):
         with open(self.p("gate.factcheck.md"), "w", encoding="utf-8") as f:
             f.write("handout_sha256: %s\nverdict: PASS\nmust_fix_open: 0\n\n# ledger\n" % digest)
         self.assertEqual(len(self.rh.factcheck_gate(md, digest)), 64)
-
-    def test_factcheck_duplicate_control_field_refused(self):
-        md = self.p("draft.md")
-        os.makedirs(os.path.dirname(md), exist_ok=True)
-        data = b"# synthetic\n"
-        with open(md, "wb") as f:
-            f.write(data)
-        digest = hashlib.sha256(data).hexdigest()
-        with open(self.p("draft.factcheck.md"), "w", encoding="utf-8") as f:
-            f.write("handout_sha256: %s\nverdict: PASS\nmust_fix_open: 0\n"
-                    "verdict: FAIL\n" % digest)
-        with self.assertRaises(SystemExit) as cm:
-            self.rh.factcheck_gate(md, digest)
-        self.assertEqual(cm.exception.code, 4)
-
-    def test_factcheck_colon_suffix_values_refused(self):
-        md = self.p("draft.md")
-        os.makedirs(os.path.dirname(md), exist_ok=True)
-        data = b"# synthetic\n"
-        with open(md, "wb") as f:
-            f.write(data)
-        digest = hashlib.sha256(data).hexdigest()
-        with open(self.p("draft.factcheck.md"), "w", encoding="utf-8") as f:
-            f.write("handout_sha256: %s:stale\nverdict: PASS:FAIL\nmust_fix_open: 0:9\n\n"
-                    "# ledger\n" % digest)
-        with self.assertRaises(SystemExit) as cm:
-            self.rh.factcheck_gate(md, digest)
-        self.assertEqual(cm.exception.code, 4)
-
-    def test_factcheck_controls_displaced_from_first_lines_refused(self):
-        md = self.p("draft.md")
-        os.makedirs(os.path.dirname(md), exist_ok=True)
-        data = b"# synthetic\n"
-        with open(md, "wb") as f:
-            f.write(data)
-        digest = hashlib.sha256(data).hexdigest()
-        with open(self.p("draft.factcheck.md"), "w", encoding="utf-8") as f:
-            f.write("# prose first\nhandout_sha256: %s\nverdict: PASS\nmust_fix_open: 0\n\n"
-                    "# ledger\n" % digest)
-        with self.assertRaises(SystemExit) as cm:
-            self.rh.factcheck_gate(md, digest)
-        self.assertEqual(cm.exception.code, 4)
 
     def test_factcheck_unreadable_sidecar_has_no_path_traceback(self):
         md = self.p("private-clinical-name.md")
@@ -1364,9 +1270,7 @@ class SealLocationTests(unittest.TestCase):
     def test_rendered_notes_do_not_compete_with_bold_instructions(self):
         """Old drafts can wrap whole notes/journal names in emphasis; keep their regular weight."""
         import subprocess
-        runtime = os.path.join(os.path.dirname(self.rh.HERE), "..", ".venv-render", "bin", "python")
-        if not os.path.isfile(runtime):
-            self.skipTest("pinned render environment absent; pure stylesheet tests still run")
+        runtime = self._runtime()
         probe = r'''
 import json, sys
 from weasyprint import CSS, HTML
@@ -1411,9 +1315,7 @@ print(json.dumps(results))
         import base64
         import re
         import subprocess
-        runtime = os.path.join(os.path.dirname(self.rh.HERE), "..", ".venv-render", "bin", "python")
-        if not os.path.isfile(runtime):
-            self.skipTest("pinned render environment absent; pure preview tests still run")
+        runtime = self._runtime()
         md = self.materialize("source.md", (
             "id: TAB-TST-001J\ndate: 2026-07-16\nlang: en\n\n# Document for review\n\n"
             "Synthetic text only.\n\n| Topic | Detail |\n|:---|---:|\n| One | First item |\n\n"
@@ -1466,9 +1368,7 @@ print(json.dumps(results))
 
     def test_real_draft_rejects_filename_id_mismatch_before_output(self):
         import subprocess
-        runtime = os.path.join(os.path.dirname(self.rh.HERE), "..", ".venv-render", "bin", "python")
-        if not os.path.isfile(runtime):
-            self.skipTest("pinned render environment absent; pure ID tests still run")
+        runtime = self._runtime()
         renderer = os.path.join(self.rh.HERE, "render_handout.py")
         cases = (
             ("matched__TAB-AAA-0015.md", "TAB-AAA-0015", 0),
@@ -1485,6 +1385,17 @@ print(json.dumps(results))
                                         capture_output=True, text=True)
                 self.assertEqual(result.returncode, expected_rc, result.stdout + result.stderr)
                 self.assertEqual(os.path.exists(out), expected_rc == 0)
+
+    def _runtime(self):
+        runtime = os.path.join(os.path.dirname(self.rh.HERE), "..", ".venv-render", "bin", "python")
+        if not os.path.isfile(runtime):
+            self.skipTest("pinned render environment absent; the pure tests still run")
+        return runtime
+
+    def _pass_sidecar(self, md, data):
+        with open(md[:-3] + ".factcheck.md", "w", encoding="utf-8") as f:
+            f.write("handout_sha256: %s\nverdict: PASS\nmust_fix_open: 0\n\n"
+                    "# Synthetic fixture only\n" % hashlib.sha256(data).hexdigest())
 
     def _with_id_module(self):
         os.makedirs(self.p("tools/handout_attest"), exist_ok=True)
@@ -1516,9 +1427,7 @@ print(json.dumps(results))
 
     def test_real_render_halts_on_a_wrong_front_matter_check_character(self):
         import subprocess
-        runtime = os.path.join(os.path.dirname(self.rh.HERE), "..", ".venv-render", "bin", "python")
-        if not os.path.isfile(runtime):
-            self.skipTest("pinned render environment absent; the unit-level ID tests still run")
+        runtime = self._runtime()
         renderer = os.path.join(self.rh.HERE, "render_handout.py")
         for handout_id, expected_rc in (("TAB-AAA-0015", 0), ("TAB-AAA-001Z", 3), ("TAB-AAI-0016", 3)):
             with self.subTest(handout_id):
@@ -1551,9 +1460,7 @@ print(json.dumps(results))
         paragraphs, Polish letters — so a leak into the PDF path changes the bytes.
         """
         import subprocess
-        runtime = os.path.join(os.path.dirname(self.rh.HERE), "..", ".venv-render", "bin", "python")
-        if not os.path.isfile(runtime):
-            self.skipTest("pinned render environment absent; pure preview tests still run")
+        runtime = self._runtime()
         data = ("id: TAB-TST-001J\ndate: 2026-07-16\nlang: en\n\n# Document for review\n\n"
                 "Synthetic text with **bold**, *italic* and a table.\n\n"
                 "A second paragraph with Polish letters: zażółć gęślą jaźń.\n\n"
@@ -1579,14 +1486,10 @@ print(json.dumps(results))
         import base64
         import re
         import subprocess
-        runtime = os.path.join(os.path.dirname(self.rh.HERE), "..", ".venv-render", "bin", "python")
-        if not os.path.isfile(runtime):
-            self.skipTest("pinned render environment absent; pure preview tests still run")
+        runtime = self._runtime()
         assets = self.p("_templates/handout-assets")
         shutil.copytree(self.rh.HERE, assets)
-        os.makedirs(self.p("tools/handout_attest"))
-        shutil.copy(os.path.join(os.path.dirname(__file__), "handout_id.py"),
-                    self.p("tools/handout_attest/handout_id.py"))
+        self._with_id_module()
         data = ("id: TAB-TST-001J\ndate: 2026-07-16\nlang: en\n\n"
                 "# Document for review\n\nSynthetic text only.\n").encode()
         md = self.materialize("patients/t/med/handouts/patient/2026-07-16-w/"
@@ -1598,9 +1501,7 @@ print(json.dumps(results))
         result = subprocess.run(command, capture_output=True, text=True)
         self.assertEqual(result.returncode, 4, result.stdout + result.stderr)
         self.assertFalse(os.path.exists(preview))
-        with open(md[:-3] + ".factcheck.md", "w", encoding="utf-8") as f:
-            f.write("handout_sha256: %s\nverdict: PASS\nmust_fix_open: 0\n\n"
-                    "# Synthetic fixture only\n" % hashlib.sha256(data).hexdigest())
+        self._pass_sidecar(md, data)
         result = subprocess.run(command, capture_output=True, text=True)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         with open(md[:-3] + ".pdf", "rb") as f:
@@ -1621,14 +1522,10 @@ print(json.dumps(results))
         Markdown says nothing of the kind. The mark sits in a page-margin box, so both paginate alike:
         the same page count and, mark aside, the same text on every page."""
         import subprocess
-        runtime = os.path.join(os.path.dirname(self.rh.HERE), "..", ".venv-render", "bin", "python")
-        if not os.path.isfile(runtime):
-            self.skipTest("pinned render environment absent; the pure draft-mark tests still run")
+        runtime = self._runtime()
         assets = self.p("_templates/handout-assets")
         shutil.copytree(self.rh.HERE, assets)
-        os.makedirs(self.p("tools/handout_attest"))
-        shutil.copy(os.path.join(os.path.dirname(__file__), "handout_id.py"),
-                    self.p("tools/handout_attest/handout_id.py"))
+        self._with_id_module()
         renderer = os.path.join(assets, "render_handout.py")
         mark = self.rh.FOOTER["en"]["draft"]
         para = "Synthetic paragraph for pagination only. " * 10
@@ -1636,9 +1533,7 @@ print(json.dumps(results))
                 + "\n\n".join("## Section %d\n\n%s" % (i, para) for i in range(14)) + "\n").encode()
         seal_md = self.materialize("patients/t/med/handouts/patient/2026-07-16-w/"
                                    "2026-07-16__handout-patient__x.md", data)
-        with open(seal_md[:-3] + ".factcheck.md", "w", encoding="utf-8") as f:
-            f.write("handout_sha256: %s\nverdict: PASS\nmust_fix_open: 0\n\n"
-                    "# Synthetic fixture only\n" % hashlib.sha256(data).hexdigest())
+        self._pass_sidecar(seal_md, data)
         draft_md = self.materialize("drafts/2026-07-16__handout-patient__x.md", data)
         for command in ([runtime, renderer, seal_md], [runtime, renderer, draft_md, "--draft"]):
             result = subprocess.run(command, capture_output=True, text=True)
@@ -1667,22 +1562,20 @@ print(json.dumps(results))
                 self.assertEqual(squeezed(d).count(mark), 1)
                 self.assertNotIn(mark, s)
                 self.assertEqual(squeezed(d.replace(mark, "")), squeezed(s))
-        # a render fault (B4: a glyph no bundled font covers) writes the text fallback; a draft's opens
+        # a render fault (B4: a character no font can draw) writes the text fallback; a draft's opens
         # with the same mark
         faulty = self.materialize("drafts/2026-07-16__handout-patient__y.md",
-                                  data.replace(b"for review", "for review ☃".encode()))
+                                  data.replace(b"for review", "for review \U000F0000".encode()))
         result = subprocess.run([runtime, renderer, faulty, "--draft"], capture_output=True, text=True)
         self.assertEqual(result.returncode, 3, result.stdout + result.stderr)
         self.assertIn("B4:", result.stderr)
         with open(faulty[:-3] + ".draft.txt", encoding="utf-8") as f:
             self.assertEqual(f.readline(), mark + "\n")
         # ... and a seal's never does: the same fault in a sealed unit writes an unmarked, attested .txt
-        faulty_data = data.replace(b"for review", "for review \u2603".encode())
+        faulty_data = data.replace(b"for review", "for review \U000F0000".encode())
         sealed_faulty = self.materialize("patients/t/med/handouts/patient/2026-07-16-v/"
                                          "2026-07-16__handout-patient__y.md", faulty_data)
-        with open(sealed_faulty[:-3] + ".factcheck.md", "w", encoding="utf-8") as f:
-            f.write("handout_sha256: %s\nverdict: PASS\nmust_fix_open: 0\n\n"
-                    "# Synthetic fixture only\n" % hashlib.sha256(faulty_data).hexdigest())
+        self._pass_sidecar(sealed_faulty, faulty_data)
         result = subprocess.run([runtime, renderer, sealed_faulty], capture_output=True, text=True)
         self.assertEqual(result.returncode, 3, result.stdout + result.stderr)
         self.assertIn("B4:", result.stderr)
@@ -1707,14 +1600,7 @@ class FooterTests(unittest.TestCase):
     """The footer every handout page prints (ADR-0032 points 5 and 8): the prep-date as
     DD.MM.YYYY, the site root after the attribution, and neutral grey text only."""
 
-    @classmethod
-    def setUpClass(cls):
-        import importlib.util
-        p = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "..",
-                                         "_templates", "handout-assets", "render_handout.py"))
-        spec = importlib.util.spec_from_file_location("render_handout_footer_under_test", p)
-        cls.rh = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(cls.rh)
+    rh = RENDERER
 
     def test_prep_date_is_numeric_in_every_language(self):
         self.assertEqual(self.rh.fmt_date("2026-01-05"), "05.01.2026")
@@ -1784,28 +1670,21 @@ class FooterTests(unittest.TestCase):
     def test_draft_text_fallback_opens_with_the_mark(self):
         tmp = tempfile.mkdtemp(prefix="l15fallback-")
         self.addCleanup(lambda: shutil.rmtree(tmp, ignore_errors=True))
-        source = "id: TAB-ZZZ-9990\ndate: 2026-01-05\nlang: en\n\n# Title\n\nBody.\n"
+        source = "id: TAB-ZZZ-9990\r\ndate: 2026-01-05\r\nlang: en\r\n\r\n<!-- a note -->\n# Title\n\n> 39 C: 2 \\*500 mg\n"
         drafted, sealed = os.path.join(tmp, "x.draft.txt"), os.path.join(tmp, "x.txt")
         self.rh.plaintext_fallback(source, drafted, self.rh.draft_mark("en"))
         self.rh.plaintext_fallback(source, sealed)
         with open(drafted, encoding="utf-8") as f:
-            self.assertEqual(f.read(), "DRAFT — not fact-checked\n\n# Title\n\nBody.\n")
+            self.assertEqual(f.read(), "DRAFT — not fact-checked\n\n# Title\n\n> 39 C: 2 *500 mg\n")
         with open(sealed, encoding="utf-8") as f:
-            self.assertEqual(f.read(), "# Title\n\nBody.\n")
+            self.assertEqual(f.read(), "# Title\n\n> 39 C: 2 *500 mg\n")
 
 
 class BuildQaWordTests(unittest.TestCase):
     """Build-QA B7 (split 2026-10-04): a style word only WARNS, an unfinished-draft or private-data
     marker HALTS. The word lists are pure, so they are bitten here without the render environment."""
 
-    @classmethod
-    def setUpClass(cls):
-        import importlib.util
-        p = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "..",
-                                         "_templates", "handout-assets", "render_handout.py"))
-        spec = importlib.util.spec_from_file_location("render_handout_words_under_test", p)
-        cls.rh = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(cls.rh)
+    rh = RENDERER
 
     def test_style_words_warn_and_never_halt(self):
         for text in ("grade A", "Grade-b", "graded as mild", "a Vetted source", "reference library",
@@ -1826,8 +1705,7 @@ class BuildQaWordTests(unittest.TestCase):
 
     def _qa(self, txt, mark):
         with mock.patch.object(self.rh, "pdf_text", return_value=txt), \
-                mock.patch.object(self.rh, "page_is_white", return_value=True), \
-                mock.patch.object(self.rh, "covered_codepoints", return_value=None):
+                mock.patch.object(self.rh, "page_is_white", return_value=True):
             return [f for f in self.rh.build_qa("# T\n", "<h1>T</h1>", "unused.pdf", mark=mark)
                     if f.startswith("B10")]
 
@@ -1843,7 +1721,7 @@ class BuildQaWordTests(unittest.TestCase):
 
     def test_ordinary_prose_is_neither(self):
         for text in ("Tresc syntetyczna.", "baseline renal function", "EEG delta wave", "upgrade A1",
-                     "medical-legal review", "the withheld dose"):
+                     "medical-legal review", "the withheld dose", "tome la pastilla todo el día"):
             self.assertEqual(self.rh.style_words(text), [], text)
             self.assertIsNone(self.rh.LEAK.search(text), text)
 

@@ -1,6 +1,6 @@
 # ADR-0057 — A portable core with small agent-host adapters
 
-- **Status:** Proposed 2026-09-12
+- **Status:** Accepted 2026-12-07
 - **Date:** 2026-09-12
 - **Deciders:** operator (+ assistant)
 - **Migrated under ADR-0061: 2026-11-01** (source revision `12572a0`; the amendment history is in
@@ -37,12 +37,6 @@ manifest proves neither equal behaviour nor equal protection on another host.
    file-tools-only launch for synthetic trials on that host (operator, 2026-12-05). A model that
    declines to try proves nothing, and there is no override. The work starts only on the
    operator's word. What it still needs: `evals/topics/codex-host.md`.
-
-**What settles this proposal** (operator, 2026-12-05). It is accepted once two things are shown:
-the plugin adapter (ADR-0083) has shipped with no core file changed, and an eval arm that loads the
-plugin has run the shared emergency scenarios through the eval fixture and grader unchanged, with
-only the launch differing. Both show the adapter boundary on one host and one model family, and no
-more than that.
 
 ## Alternatives considered
 

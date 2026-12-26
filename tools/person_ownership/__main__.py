@@ -61,62 +61,49 @@ def _cmd_verify(a):
     return 0
 
 
-def _cmd_init(a):
+def _run(verb, stopped, op, done):
+    """Run one writer call; category-only output and exit 3 on a refusal."""
     from . import append as _append
     try:
-        _append.init_ledger(a.root, a.handle)
+        op(_append)
     except _append.AppendStop as e:
-        print('init STOPPED (no certainty invented): ' + str(e))
+        print(stopped + str(e))
         return 3
     except OSError:
-        print('init STOPPED: filesystem operation failed (locator withheld)')
+        print(verb + ' STOPPED: filesystem operation failed (locator withheld)')
         return 3
-    print('init: done (one patient); first ledger written — later sources go through '
-          '`append <handle> add`')
+    print(done)
     return 0
+
+
+def _cmd_init(a):
+    return _run('init', 'init STOPPED (no certainty invented): ',
+                lambda w: w.init_ledger(a.root, a.handle),
+                'init: done (one patient); first ledger written — later sources go through '
+                '`append <handle> add`')
+
+
+def _append_op(w, a):
+    if a.op == 'add':
+        w.add_source(a.root, a.handle, a.relpath, confirmed=a.confirmed,
+                     identity_source=a.identity_source)
+    elif a.op == 'rename':
+        w.rename(a.root, a.handle, a.old_relpath, a.new_relpath, identity_source=a.identity_source)
+    elif a.op in ('retranscribe', 'transcribe'):
+        getattr(w, a.op)(a.root, a.handle, a.relpath)
+    else:   # confirm, rehash, wrong-owner
+        getattr(w, a.op.replace('-', '_'))(a.root, a.handle, a.relpath,
+                                           identity_source=a.identity_source)
 
 
 def _cmd_append(a):
-    from . import append as _append
-    try:
-        if a.op == 'add':
-            _append.add_source(a.root, a.handle, a.relpath, confirmed=a.confirmed,
-                               identity_source=a.identity_source)
-        elif a.op == 'confirm':
-            _append.confirm(a.root, a.handle, a.relpath, identity_source=a.identity_source)
-        elif a.op == 'rename':
-            _append.rename(a.root, a.handle, a.old_relpath, a.new_relpath,
-                           identity_source=a.identity_source)
-        elif a.op == 'rehash':
-            _append.rehash(a.root, a.handle, a.relpath, identity_source=a.identity_source)
-        elif a.op == 'wrong-owner':
-            _append.wrong_owner(a.root, a.handle, a.relpath, identity_source=a.identity_source)
-        elif a.op == 'retranscribe':
-            _append.retranscribe(a.root, a.handle, a.relpath)
-        elif a.op == 'transcribe':
-            _append.transcribe(a.root, a.handle, a.relpath)
-    except _append.AppendStop as e:
-        print('append STOPPED (no certainty invented): ' + str(e))
-        return 3
-    except OSError:
-        print('append STOPPED: filesystem operation failed (locator withheld)')
-        return 3
-    print('append: done (one patient); category/queue detail withheld from stdout')
-    return 0
+    return _run('append', 'append STOPPED (no certainty invented): ', lambda w: _append_op(w, a),
+                'append: done (one patient); category/queue detail withheld from stdout')
 
 
 def _cmd_refresh(a):
-    from . import append as _append
-    try:
-        _append.prefix_finalize(a.root, a.handle)
-    except _append.AppendStop as e:
-        print('finalize STOPPED: ' + str(e))
-        return 3
-    except OSError:
-        print('finalize STOPPED: filesystem operation failed (locator withheld)')
-        return 3
-    print('finalize: checkpoint re-blessed to the current MANIFEST (prefix-validated)')
-    return 0
+    return _run('finalize', 'finalize STOPPED: ', lambda w: w.prefix_finalize(a.root, a.handle),
+                'finalize: checkpoint re-blessed to the current MANIFEST (prefix-validated)')
 
 
 def build_parser():

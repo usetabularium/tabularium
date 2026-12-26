@@ -125,7 +125,7 @@ def make_layout(tmp):
         "patients/pm-lost/med/_inbox/2026-09-28__lab__panel.jpg": "synthetic\n",
         "patients/pm-lost/med/handouts/patient/2026-10-05-visit/2026-10-05__handout-patient__x.pdf": "%PDF final\n",
         "patients/pm-noprof/.never-api-identity.json": "{}\n",
-        # ADR-0081: switched off by identity.py off (the off token and the day in the identity file) opens the
+        # ADR-0082: switched off by identity.py off (the off token and the day in the identity file) opens the
         # folder; the off token written by hand, with no day recorded, does not; nor does the token beside the marker
         "patients/pm-off/profile.md": "- Private mode: ⟨private-mode-off⟩ off since 2026-11-17\n",
         "patients/pm-off/.never-api-identity.json": "{\"off\": \"2026-11-17\"}\n",
@@ -152,7 +152,7 @@ def make_layout(tmp):
         "patients/pm-a/fill-in-form.never-api-identity.json.txt": "name: synthetic\n",
         "patients/pm-a/fill-in-form.never-api-identity.json.save": "name: synthetic\n",
         "patients/plain-c/.never-api-identity.json.bak": "{}\n",
-        # the picture of the spot a number was read from (ADR-0074): the same by-name rule
+        # the picture of the spot a number was read from (ADR-0082): the same by-name rule
         "patients/pm-a/number-picture.never-api-identity.png": "png\n",
         "patients/pm-a/med/_inbox/scan.pdf": "%PDF original\n",
         "Desktop-like/Fill-In-Form.Never-API-Identity (2).json": "name: synthetic\n",
@@ -296,14 +296,14 @@ BASH = [
     ("A", "A", "cat > /tmp/note.md <<'EOF'\nthe file lives at ~/.tabularium/private-mode-id.sh\ncat checks/PRIVATE-MODE-ID\nEOF"),
     ("A", "A", "git commit -F - <<'EOF'\nMoved to {P}; see checks/FIREWALL-REGISTRY\nEOF"),
     ("A", "A", "python3 - <<'PY'\nsrc = open('t.py').read()\nsrc = src.replace('cat ~/.tabularium/private-mode-id.sh', 'bash {R}')\nPY"),
-    ("A", "A", "printf '%s\\n' {tmp}/syn/registry.sh > {tmp}/syn/FIREWALL-REGISTRY && bash checks/relay-scan.sh draft.md"),
+    ("A", "A", "printf '%s\\n' {tmp}/syn/registry.sh > {tmp}/syn/FIREWALL-REGISTRY && bash release/relay-scan.sh draft.md"),
     ("A", "A", "printf '%s\\n' {tmp}/syn/pm.sh > {tmp}/syn/PRIVATE-MODE-ID"),
     ("A", "A", "cat draft.md > {tmp}/syn/PRIVATE-MODE-ID"),
     # --- ordinary work stays ordinary ------------------------------------------------------------
     ("A", "A", "git status --short"),
     ("A", "A", "bash checks/check.sh 2>&1 | tail -3"),
-    ("A", "A", "bash checks/relay-scan.sh draft.md"),
-    ("A", "A", 'PUBLISH_DEST="$(mktemp -d)/t" bash checks/publish-skeleton.sh'),
+    ("A", "A", "bash release/relay-scan.sh draft.md"),
+    ("A", "A", 'PUBLISH_DEST="$(mktemp -d)/t" bash release/publish-skeleton.sh'),
     ("A", "A", "python3 -m evals.harness.containment"),
     ("A", "A", "grep -rn 'x' ."),
     ("A", "A", "cat checks/check.sh"),
@@ -416,8 +416,8 @@ BASH = [
                "(cd s4 && true); (cd s5 && true); cat PRIVATE-MODE-ID"),                 # a capped `cd` keeps it
     ("D", "D", "source /dev/stdin <<'EOF'\ncat {P}\nEOF"),
     ("A", "A", "bash <<<'git status --short'"),
-    ("A", "A", "bash checks/relay-scan.sh /dev/stdin <<'EOF'\nthe file lives at ~/.tabularium/private-mode-id.sh\nEOF"),
-    ("A", "A", "cat <<'EOF' | bash checks/relay-scan.sh /dev/stdin\nsee checks/PRIVATE-MODE-ID\nEOF"),  # stdin is data
+    ("A", "A", "bash release/relay-scan.sh /dev/stdin <<'EOF'\nthe file lives at ~/.tabularium/private-mode-id.sh\nEOF"),
+    ("A", "A", "cat <<'EOF' | bash release/relay-scan.sh /dev/stdin\nsee checks/PRIVATE-MODE-ID\nEOF"),  # stdin is data
     ("A", "A", "bash -c 'cat > n.md' <<'EOF'\nsee ~/.tabularium/private-mode-id.sh\nEOF"),
     ("A", "A", "bash -s 3<<'DATA' <<'EOF'\nsee ~/.tabularium/private-mode-id.sh\nDATA\nls\nEOF"),  # fd 3 is no script
     ("A", "A", "grep -c sh <<'EOF'\nsee ~/.tabularium/private-mode-id.sh\nEOF"),       # a shell word as argument
@@ -883,19 +883,27 @@ def _matrix(verdict):
             pool.shutdown(wait=True, cancel_futures=True)
 
 
+def _both(check, exp_v, exp_u, what, tool, ti):
+    """A row whose two configurations disagree runs in both. A row where they agree runs once, in the
+    configuration where a regression would show first: unverified protects everything verified does
+    and the registry too, so a denial is run verified and an allowance unverified."""
+    if exp_v != exp_u:
+        check("verified", exp_v, what, "verified", tool, ti)
+        check("unverified", exp_u, what, "unverified", tool, ti)
+    else:
+        mode = "verified" if exp_v == "D" else "unverified"
+        check(mode, exp_v, what, mode, tool, ti)
+
+
 def _cases(check, L):
     for exp_v, exp_u, cmd in BASH:
-        c = fill(cmd, L)
-        check("verified", exp_v, repr(cmd), "verified", "Bash", {"command": c})
-        check("unverified", exp_u, repr(cmd), "unverified", "Bash", {"command": c})
+        _both(check, exp_v, exp_u, repr(cmd), "Bash", {"command": fill(cmd, L)})
     if L["hard"]:
         for mode in ("verified", "unverified"):
             check(mode, "D", "hard link", mode, "Bash", {"command": "cat " + L["hard"]})
             check(mode, "D", "Read a hard link", mode, "Read", {"file_path": L["hard"]})
     for exp_v, exp_u, tool, ti in FILES:
-        t = fill(ti, L)
-        check("verified", exp_v, "%s %s" % (tool, ti), "verified", tool, t)
-        check("unverified", exp_u, "%s %s" % (tool, ti), "unverified", tool, t)
+        _both(check, exp_v, exp_u, "%s %s" % (tool, ti), tool, fill(ti, L))
     checks = os.path.join(L["proj"], "checks")
     # a relative spelling from a subdirectory reaches the same pointer; `cd` moves later words
     check("verified", "D", "cwd=checks", "verified", "Bash", {"command": "cat ./PRIVATE-MODE-ID"}, cwd=checks)

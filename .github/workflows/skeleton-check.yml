@@ -7,12 +7,8 @@ name: skeleton-check
 # lands (so the branch CARE pulls from stays continuously attested), and a release tag is checked as
 # the artifact CARE adopts (ADR-0050). A push to a working branch does not run on its own; open the PR.
 #
-# WHAT THIS FILE CANNOT DO. Requiring a pull request, and requiring the `guards` check to pass before
-# merge, is a REMOTE repository setting, and the operator declined it. So this workflow REPORTS rather
-# than BLOCKS by decision: a red PR can still be merged by hand, and the rule that work lands on a
-# branch through a pull request lives in `CONTRIBUTING.md` → *How a change lands*. Do not re-derive
-# the server-side proposal (it is closed).
-#
+# This workflow REPORTS rather than BLOCKS, by decision: a required check is a remote setting the
+# operator declined (`CONTRIBUTING.md` → *How a change lands*). Do not re-propose it.
 # ADR-ONLY PULL REQUESTS DO NOT RUN (to cut billed minutes). The filter names the ADR documents only —
 # `adr/README.md` and the numbered `adr/NNNN-*.md` — not the whole folder: the board's record-shape
 # scan (L20) walks every path, `adr/` included, by NAME (a `MANIFEST`, a `sources` directory, a
@@ -67,8 +63,7 @@ jobs:
       # ADR-0050: CI runs as a record-free DEV instance — a runner never receives a patient tree.
       # The marker only ASSERTS the mode L20 derives from the observable (records present or absent).
       # Gated on the record set shipping: a skeleton exported without checks/RECORD-SET runs as a
-      # record-free tree WITHOUT a marker (L20's "nothing asserted, nothing derived" branch) rather than
-      # asserting a mode whose observable is missing (review 2026-09-06, finding 3).
+      # record-free tree WITHOUT a marker (L20's "nothing asserted, nothing derived" branch).
       - name: instance marker — this runner is a DEV instance (ADR-0050)
         run: if [ -f checks/RECORD-SET ]; then echo dev > .tabularium-instance; else echo "no checks/RECORD-SET in this export — running as a record-free tree without a marker"; fi
       - name: check.sh — all guards green (zero-patient tree)
@@ -79,7 +74,7 @@ jobs:
       # PR minutes): a PR that breaks the gate on Linux shows red on `main` after it lands, and that red holds the
       # release, which is tagged only on a green `main` commit (contributing/releases.md). To get the matrix for a
       # branch before merging, start this workflow by hand on that branch.
-      # Locally, `selftest.sh --export` stays required before any export and after changing publish-skeleton.sh.
+      # Locally, `selftest.sh --export` stays required before any export and after changing release/publish-skeleton.sh.
       # Synthetic registries only — the fixtures write their own — so the matrix needs nothing the exported
       # skeleton lacks.
       # EXPECTED SELF-SKIPS — the `--expect-skips` list on the run line below is the one home of

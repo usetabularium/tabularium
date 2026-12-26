@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# checks/reveal-private-id.sh — show the private-mode identifier file in Finder, for the operator to
+# setup/reveal-private-id.sh — show the private-mode identifier file in Finder, for the operator to
 # edit by hand (the setup of a number whose page asks for it: tools/private-mode/numbers/).
 #
 # A session runs it; the operator opens the file. It resolves the file through checks/PRIVATE-MODE-ID
@@ -13,7 +13,7 @@
 # Portable: bash 3.2 / BSD userland.
 set -uo pipefail
 
-here="$(cd "$(dirname "$0")" && pwd)" || exit 2
+here="$(cd "$(dirname "$0")/../checks" && pwd)" || exit 2
 # shellcheck source=checks/config-paths.sh
 { [ -f "$here/config-paths.sh" ] && [ -r "$here/config-paths.sh" ] && . "$here/config-paths.sh"; } \
   || { echo 'reveal-private-id: checks/config-paths.sh is missing or unreadable'; exit 2; }

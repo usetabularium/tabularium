@@ -89,12 +89,12 @@ skill installed; its absence is the refusal.
 
 **In a scratch worktree** the instance is the **main checkout's** — L20 prints `inherited`. Never
 write `.tabularium-instance` in a worktree; install marker and hooks only in the main checkout, since
-one hooks directory serves every worktree. The rest: `contributing/instances.md` → *Scratch worktrees*.
+one hooks directory serves every worktree. Its other limits: `contributing/instances.md` → *Scratch worktrees*.
 
-- **What a build session may load:** `checks/`, `tools/`, `_templates/`, `adr/`, `evals/`, `docs/`
-  — and CARE, records included, when the operator asks it to look into care sessions: read-only,
-  never the private-mode identifier's file, its pointer or the registry's. How, and what may come
-  back: `contributing/instances.md` → *Reading CARE from a build session*.
+- **What a build session may load:** `checks/`, `release/`, `setup/`, `tools/`, `_templates/`, `adr/`,
+  `evals/`, `docs/` — and CARE, records included, when the operator asks it to look into care
+  sessions: read-only, never the private-mode identifier's file, its pointer or the registry's. How,
+  and what may come back: `contributing/instances.md` → *Reading CARE from a build session*.
 - **What it may write:** tracked product only, ending in a gated commit.
 - **Its workflow:** green board → edit → green board → commit on a **branch** →
   `bash checks/selftest.sh` on the clean, committed tree (no hook runs it) → for a key structural
@@ -163,7 +163,7 @@ Sessions share one repository, one hooks directory and one `main`, as normal (AD
   committing from.
 - **A red board in a shared tree is a claim about that instant**, often a sibling's half-finished
   ceremony. Re-run it and read `git status` before diagnosing a guard.
-- **Retire a worktree only through `checks/retire-worktree.sh`, never while its session runs** —
+- **Retire a worktree only through `setup/retire-worktree.sh`, never while its session runs** —
   archive the session first, which cleans its tree; a session cannot retire the tree it stands in.
 - **A shell block in a reply runs in the session's own directory.** Steps meant for another checkout
   carry an explicit `cd <absolute path> &&`, or say which session to run them from.
@@ -174,7 +174,7 @@ Before a session ends, certify it in prose, by looking (no script, by choice: th
 cover what a script can, and the rest is judgement):
 
 - the board is green (`checks/check.sh`), and the bite suite too if anything under `checks/`,
-  `tools/` or `_templates/` was touched;
+  `release/`, `setup/`, `tools/` or `_templates/` was touched;
 - nothing is uncommitted that should have landed, and nothing is committed that should not have;
 - the **installed** hooks match the **main checkout's** `checks/git-hooks/` — copies a hook commit
   does not update; compare each installed hook read-only with its counterpart there
@@ -191,7 +191,7 @@ cover what a script can, and the rest is judgement):
 **DEV** never holds a record, a handle, a real date or a token list, and is the only place tracked
 files change; **CARE** is a pull-only checkout of a release tag plus the records and never edits a
 tracked file. CARE knowledge enters DEV's tracked files, commit messages or pull requests only as
-abstract prose, never a file copy or a line copied word for word, and only once `checks/relay-scan.sh`
+abstract prose, never a file copy or a line copied word for word, and only once `release/relay-scan.sh`
 has passed it clean of names, handles, dates of birth and the private-mode identifier. The token registry lives
 outside every repository; the private-mode identifier's file is never read into a model session.
 Full rules, recovery exception included: `contributing/instances.md`.

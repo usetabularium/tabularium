@@ -16,18 +16,16 @@ the build gates and hooks; `checks/README.md` → *Commit gate* has the mechanic
   its green line with the platform, so a green is attributable (ADR-0020/0021).
 - **L19/L20 hold the two-instance shape**: `contributing/instances.md`; the installer and the marker:
   `checks/topics/instances.md`.
-- **Commits are gated structurally** (ADR-0022): `pre-commit` blocks a red working tree; which hooks
-  cover what, what stays ungated, the push hook and installing them: `checks/README.md` → *Commit
-  gate*. **Merges only:** never rebase or force-push a DEV branch; bring it up to date by merging `main`
-  into it. The bite suite runs before a pull request, not in a hook (`CONTRIBUTING.md` → *Opening a
-  build session*).
+- **Commits are gated structurally** (ADR-0022): `pre-commit` blocks a red working tree; what stays
+  ungated, the push hook and installing them: `checks/README.md` → *Commit gate*. Merges only,
+  never a rebase or force-push: `CONTRIBUTING.md` → *Safeguards — the short form*.
 - **No hook judges what `CLAUDE.md` says**; the development tree's context-health hook only counts the
   lines of the docs that enter a session's context (`tools/claude-hooks/README.md`). A behavioural run
   after a load-bearing change to `CLAUDE.md` is **strongly recommended, not required** (cost and kinds
   of run: `evals/README.md` → *Three kinds of run*).
-- **The sanctioned bypass** is `TABULARIUM_SKIP_GUARD=1`, named in the commit message (how it is
-  audited: *Commit gate*). Never use or advise `--no-verify` (or `-n`) on a commit, merge or push: it
-  skips the hooks and leaves no mark. Client-side hooks are a discipline aid, not an enforcement boundary.
+- **The sanctioned bypass** is `TABULARIUM_SKIP_GUARD=1`, named in the commit message; `--no-verify`
+  is never used or advised (`CONTRIBUTING.md`). Client-side hooks are a discipline aid, not an
+  enforcement boundary.
 
 **A notice that repeats without a decision path trains dismissal.** The scrutiny here is deliberate —
 the LOUD lines and the holds make a one-collaborator project auditable, and are not to be

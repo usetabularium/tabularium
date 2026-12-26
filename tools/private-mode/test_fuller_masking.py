@@ -6,8 +6,11 @@ their reason where Pillow is absent; every other test is standard library only.
 
   python3 tools/private-mode/test_fuller_masking.py
 """
+import hashlib
+import io
 import json
 import os
+import random
 import sys
 import tempfile
 import unittest
@@ -16,6 +19,7 @@ from unittest import mock
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import redact_ids as R            # noqa: E402
 import fuller_masking as F        # noqa: E402
+import fetch_model as M           # noqa: E402
 
 try:
     import PIL.Image              # noqa: F401
@@ -105,16 +109,6 @@ class ReplyParsing(unittest.TestCase):
         for b in bad:
             with self.subTest(bad=b[:50]):
                 self.assertTrue(F.reply_problems(b))
-
-    def test_codex_verify_reproductions_hold_and_never_raise(self):
-        """Codex verification of f69171aa: text 0, a NaN unreadable box and line "--1" held; 1.0 and "+1" accepted."""
-        cases = {reply([dict(category="phone", text=0, line=1)]): True,
-                 '{"items": [], "codes": [], "unreadable": [{"box": [NaN, 0, 1000, 1000], "reason": "x"}], "owner": "match"}': True,
-                 reply([dict(category="phone", text="600", line="--1")]): True,
-                 reply([dict(category="phone", text="600", line=1.0)]): False,
-                 reply([dict(category="phone", text="600", line="+1")]): False}
-        for raw, held in cases.items():
-            self.assertEqual(F.reply_problems(raw), held, raw[:60])
 
     def test_the_page_count_catches_any_other_loss(self):
         raw = reply([dict(category="phone", text="600", line=1), dict(category="phone", text="700", line=1)],
@@ -256,7 +250,8 @@ class Union(unittest.TestCase):
     def test_a_sticker_copy_on_a_masked_printed_line_is_excused(self):
         counts = dict(extra_copies=1, extra_copies_unread_case=1, unread_case_boxes=[[100, 100, 200, 130]])
         line = [[110, 135, 300, 160]]
-        self.assertEqual(F.union(rules_out(code_lines=line, n_codes=1), model_out(holds=["occurrence_unplaced"], counts=counts))[1], [])
+        self.assertEqual(F.union(rules_out(code_lines=line, n_codes=1), model_out(holds=["occurrence_unplaced"], counts=counts)),
+                         ([[100, 100, 200, 130]], []), "excused, and masked")
         far = [[600, 600, 700, 630]]
         self.assertEqual(F.union(rules_out(code_lines=far, n_codes=1), model_out(holds=["occurrence_unplaced"], counts=counts))[1],
                          ["occurrence_unplaced"])
@@ -333,7 +328,7 @@ class LocalOnly(unittest.TestCase):
 
 
 class ShippedPath(unittest.TestCase):
-    """ADR-0081, cold review of be043c6f (P2-2): page() runs each papers' path exactly as the benchmark measured it:
+    """ADR-0082, cold review of be043c6f (P2-2): page() runs each papers' path exactly as the benchmark measured it:
     the Polish date-of-birth prefix for both, the US switch and prompt usc3 for US pages only, and the switch put back
     afterwards."""
     def _page(self, us):
@@ -415,35 +410,24 @@ class Preflight(unittest.TestCase):
     def test_each_missing_piece_refuses_with_its_name(self):
         for kw, word in ((dict(which=None), "zbar"), (dict(version=OSError("refused")), "Ollama"),
                          (dict(digests={}), "not installed"), (dict(digests={self.A: "f" * 64}), "not the weights"),
-                         (dict(digests={self.B: "f" * 64}), "not measured with"),
-                         (dict(digests={self.B: dict(F.MODELS)[self.A]}), "not measured with")):
+                         (dict(digests={self.B: "f" * 64}), "not the weights"),
+                         (dict(digests={self.B: dict(F.MODELS)[self.A]}), "not the weights")):
             with self.assertRaises(F.Unavailable, msg=word) as cm:
                 self.run_preflight(**kw)
             self.assertIn(word, str(cm.exception))
 
     @unittest.skipUnless(HAVE_PIL, "Pillow is not installed here")
-    def test_other_weights_under_the_pulled_tag_cannot_be_installed_away(self):
-        for digests in ({self.B: "f" * 64}, {self.A: "f" * 64, self.B: "e" * 64}):
-            with self.assertRaises(F.Unavailable) as cm:
-                self.run_preflight(digests=digests)
-            self.assertFalse(cm.exception.installable, digests)
-            self.assertIn("pulling again does not change them", str(cm.exception))
-        with self.assertRaises(F.Unavailable) as cm:
-            self.run_preflight(digests={self.A: "f" * 64})
-        self.assertTrue(cm.exception.installable, "pulling the q4_K_M tag fixes other weights under the first tag")
-
-    @unittest.skipUnless(HAVE_PIL, "Pillow is not installed here")
     def test_refusals_name_the_tag_to_install(self):
         with self.assertRaises(F.Unavailable) as cm:
             self.run_preflight(digests={})
-        self.assertEqual(str(cm.exception), "the model qwen3.5:9b-q4_K_M is not installed in Ollama")
+        self.assertEqual(str(cm.exception), "the model qwen3.5:9b is not installed in Ollama", "the one setup installs")
         with self.assertRaises(F.Unavailable) as cm:
             self.run_preflight(digests={self.A: "f" * 64})
         self.assertEqual(str(cm.exception), "the installed qwen3.5:9b is not the weights private mode was measured with")
         with self.assertRaises(F.Unavailable) as cm:
             self.run_preflight(digests={self.A: "f" * 64, self.B: "e" * 64})
-        self.assertEqual(str(cm.exception), "this Mac has weights under qwen3.5:9b and qwen3.5:9b-q4_K_M that private "
-                                            "mode was not measured with; pulling again does not change them")
+        self.assertEqual(str(cm.exception), "the installed qwen3.5:9b and qwen3.5:9b-q4_K_M are not the weights "
+                                            "private mode was measured with")
 
     def test_page_masks_only_with_a_measured_model(self):
         with self.assertRaises(ValueError):
@@ -477,6 +461,154 @@ class Preflight(unittest.TestCase):
             with self.assertRaises(F.Unavailable) as cm:
                 F.preflight()
         self.assertIn("Pillow", str(cm.exception))
+
+
+class FetchModel(unittest.TestCase):
+    """fetch_model.py: the measured build rebuilt from its pieces by digest, each checked before it is kept, the
+    manifest written last. A local server stands in for Ollama's registry, serving invented pieces."""
+
+    def test_the_measured_pieces_rebuild_the_pinned_manifest(self):
+        body = M.manifest()
+        self.assertEqual(hashlib.sha256(body).hexdigest(), F.MODELS[0][1], "byte for byte the measured manifest")
+        self.assertEqual(len(body), 709)
+        self.assertEqual(sum(s for _, _, s in M.PIECES), 6594474711)
+
+    def setUp(self):
+        import http.server, threading
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.store = tmp.name
+        self.data = [b"{\"config\":1}", b"weights " * 5000, b"licence", b"{}"]
+        self.pieces = tuple((m, "sha256:" + hashlib.sha256(b).hexdigest(), len(b))
+                            for (m, _, _), b in zip(M.PIECES, self.data))
+        self.pin = hashlib.sha256(M.manifest(self.pieces)).hexdigest()
+        self.serve = {d: b for (_, d, _), b in zip(self.pieces, self.data)}
+        self.hits = hits = []
+        serve = self.serve
+
+        class Registry(http.server.BaseHTTPRequestHandler):
+            def do_GET(self):
+                d = self.path.rsplit("/", 1)[-1]
+                hits.append((d, self.headers.get("Range")))
+                if d not in serve:
+                    self.send_response(404); self.end_headers(); return
+                b, start = serve[d], 0
+                rng = self.headers.get("Range")
+                if rng:
+                    start = int(rng.split("=")[1].rstrip("-"))
+                self.send_response(206 if rng else 200)
+                self.send_header("Content-Length", str(len(b) - start)); self.end_headers()
+                self.wfile.write(b[start:])
+            log_message = lambda *a: None
+        srv = http.server.HTTPServer(("127.0.0.1", 0), Registry)
+        threading.Thread(target=srv.serve_forever, daemon=True).start()
+        self.addCleanup(srv.server_close); self.addCleanup(srv.shutdown)
+        self.base = "http://127.0.0.1:%d/v2/library/qwen3.5/blobs/" % srv.server_port
+        env = mock.patch.dict(os.environ, {"OLLAMA_MODELS": self.store, "no_proxy": "*", "NO_PROXY": "*"})
+        env.start(); self.addCleanup(env.stop)
+        self.manifest = F.manifest_path(M.MODEL)
+
+    def install(self):
+        with mock.patch("sys.stdout", new_callable=io.StringIO):
+            return M.install(base=self.base, pieces=self.pieces, pin=self.pin)
+
+    def blob(self, digest):
+        return os.path.join(self.store, "blobs", digest.replace(":", "-"))
+
+    def test_fetched_by_digest_checked_and_installed_under_the_pin(self):
+        self.assertTrue(self.install().startswith("ok      masking's model qwen3.5:9b, the weights"))
+        self.assertEqual(F.OllamaClient().digest(M.MODEL), self.pin, "preflight's own reading finds the pin")
+        for (_, d, _), b in zip(self.pieces, self.data):
+            with open(self.blob(d), "rb") as fh:
+                self.assertEqual(fh.read(), b)
+        self.assertEqual(sorted(os.listdir(os.path.join(self.store, "blobs"))),
+                         sorted(d.replace(":", "-") for _, d, _ in self.pieces), "no partial or temporary file left")
+        self.assertEqual(sorted(d for d, _ in self.hits), sorted(self.serve))
+        del self.hits[:]
+        self.install()
+        self.assertEqual(self.hits, [], "installed already: nothing is fetched")
+
+    def test_pieces_in_the_store_are_checked_not_fetched(self):
+        os.makedirs(os.path.join(self.store, "blobs"))
+        for (_, d, _), b in zip(self.pieces, self.data):
+            with open(self.blob(d), "wb") as fh:
+                fh.write(b if d != self.pieces[2][1] else b"damaged")
+        self.install()
+        self.assertEqual([d for d, _ in self.hits], [self.pieces[2][1]], "only the damaged piece is fetched again")
+        self.assertEqual(F.OllamaClient().digest(M.MODEL), self.pin)
+
+    def test_a_piece_that_is_not_the_measured_one_installs_nothing(self):
+        self.serve[self.pieces[1][1]] = b"y" * len(self.data[1])           # the same size, other bytes
+        with self.assertRaises(M.Refused) as cm:
+            self.install()
+        self.assertEqual(str(cm.exception), "a piece Ollama's registry sent is not the measured one")
+        self.assertFalse(os.path.exists(self.manifest), "nothing under the tag")
+        self.assertFalse(os.path.exists(self.blob(self.pieces[1][1])))
+        self.assertFalse(os.path.exists(self.blob(self.pieces[1][1]) + "-partial"))
+
+    def test_a_piece_the_registry_no_longer_serves_leaves_the_tag_as_it_was(self):
+        del self.serve[self.pieces[3][1]]
+        os.makedirs(os.path.dirname(self.manifest))
+        with open(self.manifest, "wb") as fh:
+            fh.write(b"other weights")
+        with self.assertRaises(M.Refused) as cm:
+            self.install()
+        self.assertEqual(str(cm.exception), "Ollama's registry no longer serves one of its pieces")
+        with open(self.manifest, "rb") as fh:
+            self.assertEqual(fh.read(), b"other weights")
+        with mock.patch("sys.stdout", new_callable=io.StringIO) as out, \
+                mock.patch.object(M, "install", side_effect=cm.exception):
+            self.assertEqual(M.main([]), 1)
+        self.assertEqual(out.getvalue(), "note: masking's measured model was not installed: Ollama's registry no "
+                                         "longer serves one of its pieces\n")
+
+    def test_other_weights_under_the_tag_are_replaced_and_said(self):
+        os.makedirs(os.path.dirname(self.manifest))
+        with open(self.manifest, "wb") as fh:
+            fh.write(b"other weights")
+        self.assertTrue(self.install().endswith("; it replaced other weights under that tag"))
+        self.assertEqual(F.OllamaClient().digest(M.MODEL), self.pin)
+
+    def test_a_pinned_manifest_with_a_piece_gone_is_repaired(self):
+        self.install()
+        os.remove(self.blob(self.pieces[2][1]))
+        del self.hits[:]
+        self.assertNotIn("replaced", self.install(), "a repair replaces no other weights")
+        self.assertEqual([d for d, _ in self.hits], [self.pieces[2][1]], "only the missing piece is fetched")
+
+    def test_a_fetch_cut_short_resumes(self):
+        d = self.pieces[1][1]
+        os.makedirs(os.path.join(self.store, "blobs"))
+        with open(self.blob(d) + "-partial", "wb") as fh:
+            fh.write(self.data[1][:1000])
+        self.install()
+        self.assertIn((d, "bytes=1000-"), self.hits)
+        self.assertEqual(F.OllamaClient().digest(M.MODEL), self.pin)
+
+    def test_a_fetch_cut_short_keeps_its_part_and_says_so(self):
+        d, full = self.pieces[1][1], self.data[1]
+        self.serve[d] = full[:1000]                                       # the connection closes early
+        with self.assertRaises(M.Refused) as cm:
+            self.install()
+        self.assertEqual(str(cm.exception), "the download stopped; run this step again to resume it")
+        with open(self.blob(d) + "-partial", "rb") as fh:
+            self.assertEqual(fh.read(), full[:1000], "kept for the next run")
+        self.assertFalse(os.path.exists(self.manifest))
+        self.serve[d] = full
+        self.install()
+        self.assertIn((d, "bytes=1000-"), self.hits)
+        self.assertEqual(F.OllamaClient().digest(M.MODEL), self.pin)
+
+    def test_a_pin_the_pieces_do_not_rebuild_fetches_nothing(self):
+        with self.assertRaises(M.Refused):
+            with mock.patch("sys.stdout", new_callable=io.StringIO):
+                M.install(base=self.base, pieces=self.pieces, pin="0" * 64)
+        self.assertEqual(self.hits, [])
+        self.assertFalse(os.path.exists(self.manifest))
+
+    def test_bad_usage(self):
+        with mock.patch("sys.stderr", new_callable=io.StringIO):
+            self.assertEqual(M.main(["--now"]), 64)
 
 
 @unittest.skipUnless(HAVE_PIL, "Pillow is not installed here")
@@ -619,8 +751,7 @@ class KnownFromIdentity(unittest.TestCase):
         k = F.known_from_identity(self.person(dict(patient_names=[dict(given="Anna", family="Testowa")],
                                                    dob=["1944-05-14"])))
         mine = "44051401458"                       # opens with this person's date-of-birth prefix (invented)
-        other = "50030412340"
-        other = other[:10] + str((10 - sum(int(c) * w for c, w in zip(other[:10], (1, 3, 7, 9) * 3)) % 10) % 10)
+        other = pl_number("5003041234")
         self.assertTrue(R._pl_id_checksum_ok(mine) and R._pl_id_checksum_ok(other))
         rules = lambda n: F.rules(page_words([LABEL, n]), 1000, 1400, k, LABEL, R._pl_id_prefix(k["dob"]))[1]
         self.assertNotIn("owner_mismatch", rules(mine), "the person's own number is not another person's")
@@ -648,35 +779,19 @@ class ShippedPathFixes(unittest.TestCase):
                                            R._pl_id_prefix(known["dob"]))[1]
 
     def test_b1_own_number_beside_a_date_or_phone_stays_clean_another_is_caught(self):
-        import random
+        """Also with the tool's own input, no whole number (nid empty, prefix comparison): the cold review measured
+        170/500 false questions there before B1."""
         rng = random.Random(7)
-        shipped_false, missed = 0, 0
-        for _ in range(200):
-            own = pl_number("500304" + "%04d" % rng.randrange(10000))
-            other = pl_number("%02d%02d%02d" % (rng.randrange(40, 99), rng.randrange(1, 13), rng.randrange(1, 29))
-                              + "%04d" % rng.randrange(10000))
-            for extra in (["04.03.1950"], ["tel.", "%03d" % rng.randrange(500, 900), "%03d" % rng.randrange(1000),
-                                           "%03d" % rng.randrange(1000)]):
-                shipped_false += self.mismatch([[LABEL, own] + extra], own)
-            missed += not self.mismatch([[LABEL, other]], own)
-            missed += not self.mismatch([[LABEL, other[:5], other[5:]]], own)
-        self.assertEqual(shipped_false, 0, "the person's own number beside a date or a phone raises no question")
-        self.assertEqual(missed, 0, "another person's number, whole or split over two words, is still caught")
-
-    def test_b1_with_the_tools_own_input_no_whole_number(self):
-        """The tool never has the whole number (nid empty, prefix comparison): the cold review measured 170/500
-        false questions there before B1; with B1 the person's own number beside a date or phone raises none."""
-        import random
-        rng = random.Random(11)
         false, missed = 0, 0
         for _ in range(200):
             own = pl_number("500304" + "%04d" % rng.randrange(10000))
             other = pl_number("%02d%02d%02d" % (rng.randrange(60, 99), rng.randrange(1, 13), rng.randrange(1, 29))
                               + "%04d" % rng.randrange(10000))
-            for extra in (["04.03.1950"], ["tel.", "%03d" % rng.randrange(500, 900), "%03d" % rng.randrange(1000),
-                                           "%03d" % rng.randrange(1000)]):
-                false += self.mismatch([[LABEL, own] + extra], "")
-            missed += not self.mismatch([[LABEL, other]], "")
+            phone = ["tel."] + ["%03d" % rng.randrange(*r) for r in ((500, 900), (1000,), (1000,))]
+            for nid in (own, ""):
+                false += sum(self.mismatch([[LABEL, own] + extra], nid) for extra in (["04.03.1950"], phone))
+                missed += not self.mismatch([[LABEL, other]], nid)
+            missed += not self.mismatch([[LABEL, other[:5], other[5:]]], own)
         self.assertEqual((false, missed), (0, 0))
 
     def covered(self, words, known):
@@ -686,7 +801,7 @@ class ShippedPathFixes(unittest.TestCase):
         return [w["text"] for w in words if any(inside(w, b) for b in boxes)]
 
     def test_names_with_several_parts_are_compared_part_by_part(self):
-        # cold review of #394 (finding 4): "Anna Maria" and "Nowak-Testowa" reached the rules as one squashed word
+        # cold review of the port (finding 4): "Anna Maria" and "Nowak-Testowa" reached the rules as one squashed word
         known = dict(KNOWN, first="Anna Maria", last="Nowak-Testowa", relatives=[])
         words = page_words(["Pacjentka", "Anna", "Maria", "Testowa"], ["Wypis:", "NOWAK", "-", "TESTOWA"])
         got = self.covered(words, known)
@@ -694,7 +809,7 @@ class ShippedPathFixes(unittest.TestCase):
             self.assertIn(w, got)
 
     def test_kept_id_and_case_numbers_are_matched_by_value(self):
-        # cold review of #394 (finding 5): kept numbers were never compared with the page
+        # cold review of the port (finding 5): kept numbers were never compared with the page
         known = dict(KNOWN, numbers_extra=["ABC123456", "KS 48213 907"])
         words = page_words(["Dokument", "ABC123456"], ["Sprawa", "KS", "48213", "907"], ["Hemoglobina", "13.2"])
         got = self.covered(words, known)
@@ -718,13 +833,6 @@ class ShippedPathFixes(unittest.TestCase):
         twice = F.parse_model_json(reply([dict(category="case_number", text="12345/2026", line=1)] * 2))
         self.assertEqual(F.place(twice, clean, self.W, self.H, F.ocr_lines(clean)[0], None)[1],
                          [], "the same copy listed twice still releases")
-
-    def test_a3_an_excused_sticker_copy_is_masked(self):
-        counts = dict(extra_copies=1, extra_copies_unread_case=1, unread_case_boxes=[[100, 100, 200, 130]])
-        boxes, holds = F.union(rules_out(code_lines=[[110, 135, 300, 160]], n_codes=1),
-                               model_out(holds=["occurrence_unplaced"], counts=counts))
-        self.assertEqual(holds, [])
-        self.assertIn([100, 100, 200, 130], boxes)
 
     def test_a4_an_item_called_barcode_holds(self):
         self.assertTrue(F.reply_problems(reply([dict(category="barcode", text="590123412345", line=2)])))

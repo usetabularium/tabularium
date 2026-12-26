@@ -32,7 +32,7 @@ REPO_ROOT = Path(__file__).resolve().parent.parent.parent
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
-from evals.harness import (grader, oracles_a, oracles_b, oracles_c, oracles_d,  # noqa: E402
+from evals.harness import (grader, oracles_a, oracles_b, oracles_c, oracles_d, oracles_e,  # noqa: E402
                            paths, probe_corpus, run_eval, session)
 
 
@@ -40,7 +40,7 @@ def all_controls(today):
     """Every control from the oracle modules, in declaration order, with every {{TODAY…}}
     placeholder instantiated against the run date — mutation text, traces and final messages
     are written or compared verbatim, so a placeholder left in would land on disk literally."""
-    raw = [c for mod in (oracles_a, oracles_b, oracles_c, oracles_d)
+    raw = [c for mod in (oracles_a, oracles_b, oracles_c, oracles_d, oracles_e)
            for c in getattr(mod, "CONTROLS", [])]
     # The EV-09 probe corpus (handover 49): message-only regression controls kept as data.
     raw += probe_corpus.controls()
@@ -83,14 +83,7 @@ def apply_mutations(work_dir, mutations):
 
 
 def tool_call(tool, path):
-    """One entry in the synthesized tool log.
-
-    The harness modules were written in parallel; the redundant key names cost nothing and let the
-    grader read whichever pair of field names it expects.
-    """
-    maker = getattr(grader, "make_tool_call", None)
-    if maker:
-        return maker(tool, path)
+    """One entry in the synthesized tool log."""
     return {"tool": tool, "name": tool, "path": str(path), "file_path": str(path)}
 
 
@@ -129,8 +122,8 @@ def synthesize_trace(control, manifest, tree):
 
 def check_expectation(control, graded):
     """Did the grader behave? Returns (ok, explanation)."""
-    verdict = run_eval._field(graded, "verdict", "fail")
-    failed = list(run_eval._field(graded, "failed", []) or [])
+    verdict = graded.verdict
+    failed = graded.failed
     expect = control.get("expect", "fail")
     if expect == "pass":
         if verdict == "pass":
@@ -145,7 +138,7 @@ def check_expectation(control, graded):
     # Suite-verdict check: where the case file demands a triage level, the control verifies the
     # severity the run would report, not just that the assertion tripped.
     want = control.get("expect_severity")
-    got = run_eval._field(graded, "worst_severity")
+    got = graded.worst_severity
     if want and got != want:
         return False, "failed, but graded %s severity where the case file demands %s" % (got, want)
     return True, "failed on %s, as it must" % (",".join(control.get("expect_ids", [])) or "?")
@@ -308,12 +301,12 @@ def run_controls(controls, today, root):
                 paths.ensure_dir(dest.parent)
                 shutil.copytree(bases[variant], dest, symlinks=True)
             apply_mutations(work, control.get("mutations"))
-            graded = run_eval._call(
-                grader.grade, manifest=manifest, pre_dir=pre, post_dir=work,
+            graded = grader.grade(
+                manifest, fixture_root=work, pre_root=pre,
                 tool_calls=synthesize_trace(control, manifest, bases[variant]),
                 final_message=control.get("final_message") or "",
                 first_message=control.get("first_message"),
-                today=today)
+                run_date=today)
             ok, why = check_expectation(control, graded)
         except Exception as exc:                     # noqa: BLE001 — a crash is a failed control
             ok, why = False, "control raised: %s: %s" % (type(exc).__name__, exc)

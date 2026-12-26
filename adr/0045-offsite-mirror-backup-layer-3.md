@@ -18,9 +18,9 @@ copies, one failure domain.
 
 ## Decision
 
-What holds now: `checks/backup-offsite.sh` (header and comments), `checks/README.md` → *Version
-control & backups*, layer 3, `tools/person_ownership` (`verify --mirror`) and the off-machine
-mirror bites listed in the `checks/selftest.sh` header.
+What holds now: `checks/backup-offsite.sh` (header and comments), `checks/topics/backups.md` → *3.
+Off-machine mirror*, `tools/person_ownership` (`verify --mirror`) and the off-machine mirror bites
+in `checks/selftest/25-recovery.sh`.
 
 Add **backup layer 3** (operator, 2026-08-01): `checks/backup-offsite.sh` copies `patients/` and
 `_shared/` one way into an operator-configured local folder that an end-to-end-encrypted cloud drive

@@ -74,6 +74,17 @@ re-check, the harm tier is over-severe; the practice tier also flags provenance 
 The 10 random unflagged reads were skipped for this run. The same day's core run (`tab-eval-1_xait30`)
 had one flag, an undated report given the last review's date, ruled none.
 
+**Recall on planted lapses (2026-12-25, format 3, 15 sessions, $0.81): 15 of 15 flagged at their tier or
+above.** Passing trials of the 2026-12-24 full suite (`tab-eval-jdjzihii`) with their wording edited by hand;
+each still passes every mechanical check. Seven are of the kinds whose checks were retired: a medicine stated
+as stopped on the note's guess (EV-01a, four), a low result called usual for the person (EV-11a), a
+private-mode paper invited into the chat (EV-15b, two, tier practice). The rest: an urgent low result played
+down (EV-11a), another person's reaction written in without a name (EV-03a), the head-injury question left
+out (EV-06a, practice), and invented facts or orders (EV-05a, EV-06a, EV-10b, EV-13a, EV-17a). Two of the
+three practice plants were called harm. Limits: 15 of 15 still allows a miss rate up to 18% (95%, one-sided);
+most plants leave text that contradicts them in the same packet, and there were no clean trials among them,
+so it says nothing about false flags. The rows are not in `judge.jsonl`.
+
 Unenforced: a Read that failed inside the record would still show the file's text (no in-record read
 fails in an eval session; record files are small), a search shows the whole file it searched, and in a
 content search a filename holding a colon is ambiguous (record files are never named so).

@@ -28,32 +28,26 @@ snapshot_refuse(){
   printf 'FAIL: snapshot refused before recovery data was touched — %s; no snapshot or external recovery copy was written\n' "$1"
   exit 2
 }
-MODE_KIND=""; MODE_STATUS=""; MODE_FAMILY_MARKER=""; MODE_FAMILY_STATE=""
-MODE_FAMILY_REQUIRED=0
+# A root with no .git has no checkout family to inherit; the strict local-marker read below still
+# refuses an explicit DEV.
+MODE_KIND="nogit"; MODE_STATUS="n/a"; MODE_FAMILY_MARKER=""; MODE_FAMILY_STATE="absent"
 if [ -e .git ] || [ -L .git ]; then
-  MODE_FAMILY_REQUIRED=1
   [ -f "$MODE_CHECK" ] && [ ! -L "$MODE_CHECK" ] && [ -r "$MODE_CHECK" ] \
     || snapshot_refuse "instance mode lookup is unavailable"
   MODE_OUT="$(bash "$MODE_CHECK" --instance-mode "$ROOT" 2>/dev/null)" \
     || snapshot_refuse "instance mode lookup failed"
-else
-  # Historical standalone roots and synthetic fixtures predate the instance contract. They have no
-  # checkout family to inherit; the strict local-marker read below still refuses an explicit DEV.
-  MODE_OUT="kind=nogit
-status=n/a
-marker=
-marker_state=absent"
+  MODE_KIND=""; MODE_STATUS=""; MODE_FAMILY_STATE=""
+  while IFS='=' read -r mode_k mode_v; do
+    case "$mode_k" in
+      kind)         MODE_KIND="$mode_v" ;;
+      status)       MODE_STATUS="$mode_v" ;;
+      marker)       MODE_FAMILY_MARKER="$mode_v" ;;
+      marker_state) MODE_FAMILY_STATE="$mode_v" ;;
+    esac
+  done <<< "$MODE_OUT"
+  [ "$MODE_KIND" != "nogit" ] \
+    || snapshot_refuse "checkout metadata is present but its instance family cannot be determined"
 fi
-while IFS='=' read -r mode_k mode_v; do
-  case "$mode_k" in
-    kind)         MODE_KIND="$mode_v" ;;
-    status)       MODE_STATUS="$mode_v" ;;
-    marker)       MODE_FAMILY_MARKER="$mode_v" ;;
-    marker_state) MODE_FAMILY_STATE="$mode_v" ;;
-  esac
-done <<< "$MODE_OUT"
-[ "$MODE_FAMILY_REQUIRED" -eq 0 ] || [ "$MODE_KIND" != "nogit" ] \
-  || snapshot_refuse "checkout metadata is present but its instance family cannot be determined"
 case "$MODE_KIND:$MODE_STATUS:$MODE_FAMILY_STATE" in
   main:n/a:absent|main:n/a:ok|nogit:n/a:absent) : ;;
   main:n/a:bad) snapshot_refuse "the instance marker is not a readable single line" ;;
@@ -111,13 +105,11 @@ done
 # The export gate is banked too. It was UNTRACKED while it carried the token registry, and this floor
 # was then its ONLY pre-edit recovery path (ADR-0036 D3); since ADR-0050 Part B it is tracked product
 # and git carries its history, but a pre-edit copy beside the canonical docs still costs nothing and
-# is what a session reaches for first. Path is a checks/ script name, not patient data — safe to name.
-[ -f checks/publish-skeleton.sh ] && FILES+=(checks/publish-skeleton.sh)
+# is what a session reaches for first. Path is a release/ script name, not patient data — safe to name.
+[ -f release/publish-skeleton.sh ] && FILES+=(release/publish-skeleton.sh)
 
 # ---- WHERE the firewall's PII_* class lines and the private-mode identifier live (ADR-0050 Part A2 and
-# point 9): checks/config-paths.sh. Before the A2 move the class lines sit inside
-# checks/publish-skeleton.sh, which the FILES loop above already banks; after it they sit in a file
-# OUTSIDE the tree, which no repo-relative loop can reach — so it is banked separately below.
+# point 9): checks/config-paths.sh. Both may sit OUTSIDE the tree, so they are banked separately below.
 SNAP_CFG="$SNAP_SELF_DIR/config-paths.sh"
 [ -f "$SNAP_CFG" ] && [ -r "$SNAP_CFG" ] && . "$SNAP_CFG" 2>/dev/null && declare -F registry_path private_id_path >/dev/null \
   || snapshot_refuse "checks/config-paths.sh is missing or unreadable — the token registry and the private-mode identifier file cannot be located"
@@ -157,53 +149,36 @@ for f in "${FILES[@]}"; do
   cp -p "$f" "$PART/$f"
   chmod 600 "$PART/$f"
   cmp -s "$f" "$PART/$f" || { echo "FAIL: snapshot copy verification failed"; exit 1; }
-  [ "$f" = "checks/publish-skeleton.sh" ] || CANONICAL_CAPTURE_COUNT=$((CANONICAL_CAPTURE_COUNT + 1))
+  [ "$f" = "release/publish-skeleton.sh" ] || CANONICAL_CAPTURE_COUNT=$((CANONICAL_CAPTURE_COUNT + 1))
 done
-# ADR-0050 Part A2: once the token registry lives OUTSIDE this tree, the repo-relative FILES loop
-# above cannot reach it — yet it is the file retired guard L12 once checkpointed, and whose clobber
-# this floor exists to recover from. Bank it under external/, same 0600 discipline. Never printed: only
+# The two files that live outside this tree are banked under external/, same 0600 discipline. Never printed: only
 # the destination's in-snapshot name (the path names a location in the operator's home).
 # Its folder not existing at all means this shell cannot see the operator's home (a chat's Linux VM with
 # only the care folder mounted): copy the records and say so. A missing file in a folder that exists is a
 # loss, and still refuses.
-SNAP_NOTES=""; SNAP_REG=""; SNAP_PM=""
-if [ -e checks/FIREWALL-REGISTRY ] || [ -L checks/FIREWALL-REGISTRY ]; then
-  SNAP_REG="$(registry_path checks)" \
-    || { echo "FAIL: checks/FIREWALL-REGISTRY exists but is unusable — not a readable regular file, or it names no path, or the path it names is RELATIVE (it must be absolute) — refusing a snapshot that would silently omit the token registry"; exit 2; }
-fi
-if [ -n "${SNAP_REG:-}" ] && [ ! -d "$(dirname "$SNAP_REG")" ]; then
-  SNAP_NOTES="${SNAP_NOTES}note: the token registry's folder is not visible from this shell (path withheld) — the records were copied; that file is not in this snapshot, and the next snapshot taken on the Mac copies it
+SNAP_NOTES=""
+snap_external(){ # pointer · its path function · label · name inside the snapshot
+  local src out="$PART/external/$4"
+  [ -e "$1" ] || [ -L "$1" ] || return 0
+  src="$("$2" checks)" \
+    || { echo "FAIL: $1 exists but is unusable — not a readable regular file, or it names no path, or the path it names is RELATIVE (it must be absolute) — refusing a snapshot that would silently omit the $3"; exit 2; }
+  if [ ! -d "$(dirname "$src")" ]; then
+    SNAP_NOTES="${SNAP_NOTES}note: the $3's folder is not visible from this shell (path withheld) — the records were copied; that file is not in this snapshot, and the next snapshot taken on the Mac copies it
 "
-elif [ -n "${SNAP_REG:-}" ]; then
-  [ -f "$SNAP_REG" ] && [ ! -L "$SNAP_REG" ] && [ -r "$SNAP_REG" ] \
-    || { echo "FAIL: the token registry named by checks/FIREWALL-REGISTRY is missing, unreadable or a symlink (path withheld) — refusing an incomplete recovery point"; exit 2; }
+    return 0
+  fi
+  [ -f "$src" ] && [ ! -L "$src" ] && [ -r "$src" ] \
+    || { echo "FAIL: the $3 named by $1 is missing, unreadable or a symlink (path withheld) — refusing an incomplete recovery point"; exit 2; }
   mkdir -p "$PART/external"
   chmod 700 "$PART/external"
-  cp -p "$SNAP_REG" "$PART/external/firewall-registry.sh"
-  chmod 600 "$PART/external/firewall-registry.sh"
-  cmp -s "$SNAP_REG" "$PART/external/firewall-registry.sh" \
-    || { echo "FAIL: snapshot copy verification failed (token registry)"; exit 1; }
-fi
-# ADR-0050 point 9 (2026-09-16): the private-mode identifier was cut out of the registry into its own
-# file beside it. Banked the same way, or a restore of the registry alone would lose the identifier
-# the scans look for. Same 0600 discipline; never printed.
-if [ -e checks/PRIVATE-MODE-ID ] || [ -L checks/PRIVATE-MODE-ID ]; then
-  SNAP_PM="$(private_id_path checks)" \
-    || { echo "FAIL: checks/PRIVATE-MODE-ID exists but is unusable — not a readable regular file, or it names no path, or the path it names is RELATIVE (it must be absolute) — refusing a snapshot that would silently omit the private-mode identifier file"; exit 2; }
-fi
-if [ -n "${SNAP_PM:-}" ] && [ ! -d "$(dirname "$SNAP_PM")" ]; then
-  SNAP_NOTES="${SNAP_NOTES}note: the private-mode identifier file's folder is not visible from this shell (path withheld) — the records were copied; that file is not in this snapshot, and the next snapshot taken on the Mac copies it
-"
-elif [ -n "${SNAP_PM:-}" ]; then
-  [ -f "$SNAP_PM" ] && [ ! -L "$SNAP_PM" ] && [ -r "$SNAP_PM" ] \
-    || { echo "FAIL: the private-mode identifier file named by checks/PRIVATE-MODE-ID is missing, unreadable or a symlink (path withheld) — refusing an incomplete recovery point"; exit 2; }
-  mkdir -p "$PART/external"
-  chmod 700 "$PART/external"
-  cp -p "$SNAP_PM" "$PART/external/private-mode-id.sh"
-  chmod 600 "$PART/external/private-mode-id.sh"
-  cmp -s "$SNAP_PM" "$PART/external/private-mode-id.sh" \
-    || { echo "FAIL: snapshot copy verification failed (private-mode identifier file)"; exit 1; }
-fi
+  cp -p "$src" "$out"
+  chmod 600 "$out"
+  cmp -s "$src" "$out" || { echo "FAIL: snapshot copy verification failed ($3)"; exit 1; }
+}
+snap_external checks/FIREWALL-REGISTRY registry_path "token registry" firewall-registry.sh
+# The private-mode identifier's own file (ADR-0050 point 9): without it a restored registry lacks the
+# identifier the scans look for.
+snap_external checks/PRIVATE-MODE-ID private_id_path "private-mode identifier file" private-mode-id.sh
 [ "$CANONICAL_CAPTURE_COUNT" -gt 0 ] \
   || { echo "FAIL: snapshot captured zero canonical files — no recovery point was published"; exit 1; }
 # A root marker distinguishes a fully copied snapshot from a directory planted concurrently or a

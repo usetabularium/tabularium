@@ -1,8 +1,5 @@
 #!/usr/bin/env bash
-# The ONE sanctioned worktree-teardown path (ADR-0040). Born 2026-07-19: two sessions issued the
-# same teardown target raced — one force-removed a worktree holding 10 uncommitted modified files
-# seconds after the other had read them mid-verification. End-state was correct by adjudication
-# luck, not mechanism. This script makes the teardown protocol executable and a lost race harmless:
+# The ONE sanctioned worktree-teardown path (ADR-0040): it makes a lost teardown race harmless.
 #   LOCK        one retirement at a time (mkdir lock in the COMMON git dir — atomic on POSIX;
 #               macOS has no flock(1)). Never auto-broken: a stale lock is reported, not stolen.
 #   MERGED      the worktree's HEAD must be an ancestor of main. Squash/rebase merges false-fail
@@ -23,7 +20,7 @@
 #               machine-local). The race loser gets a proof, not a trap.
 #   KEEP        the branch ref is never deleted (history/audit stays).
 # Exit: 0 quarantined or verified no-op; 1 gate refusal (unmerged/dirty/unknown/locked); 2 precondition.
-# Usage: bash checks/retire-worktree.sh <name-or-path> [--bank]
+# Usage: bash setup/retire-worktree.sh <name-or-path> [--bank]
 set -uo pipefail
 
 # Hooks and other callers export GIT_DIR / GIT_INDEX_FILE / GIT_WORK_TREE; inherited, they OVERRIDE
@@ -37,7 +34,7 @@ git -C "$ROOT" rev-parse --git-dir >/dev/null 2>&1 || { echo "FAIL: '$ROOT' is n
 git -C "$ROOT" rev-parse --verify -q main >/dev/null 2>&1 || { echo "FAIL: no 'main' branch — this protocol verifies against main"; exit 2; }
 
 ARG="${1:-}"; BANK="${2:-}"
-[ -n "$ARG" ] || { echo "usage: bash checks/retire-worktree.sh <worktree-name-or-path> [--bank]"; exit 2; }
+[ -n "$ARG" ] || { echo "usage: bash setup/retire-worktree.sh <worktree-name-or-path> [--bank]"; exit 2; }
 case "$BANK" in ""|--bank) ;; *) echo "FAIL: unknown option '$BANK' (only --bank)"; exit 2;; esac
 while [ "$ARG" != "/" ] && [ "${ARG%/}" != "$ARG" ]; do ARG="${ARG%/}"; done
 NAME="${ARG##*/}"
@@ -113,9 +110,7 @@ while IFS= read -r line; do
     "branch "*) [ "$in_target" -eq 1 ] && REG_BR="${line#branch }" ;;
     "locked"*)  [ "$in_target" -eq 1 ] && REG_LOCKED=1 ;;
   esac
-done <<EOF
-$(git -C "$ROOT" worktree list --porcelain)
-EOF
+done <<< "$(git -C "$ROOT" worktree list --porcelain)"
 [ -n "$MAIN_WT" ] || { echo "FAIL: could not read the worktree registry"; exit 2; }
 [ "$REG_MATCHES" -le 1 ] || { echo "FAIL: worktree name '$NAME' is ambiguous in the registry — pass an explicit path"; exit 1; }
 
@@ -231,7 +226,7 @@ QROOT="$COMMON/retired-worktrees"
 case "$WT" in
   "$QROOT"/*)
     if [ "$REG_LOCKED" -ne 1 ]; then
-      git -C "$ROOT" worktree lock --reason "retired by checks/retire-worktree.sh; bytes retained" "$RM" \
+      git -C "$ROOT" worktree lock --reason "retired by setup/retire-worktree.sh; bytes retained" "$RM" \
         || { echo "FAIL: quarantined worktree could not be locked — bytes retained; inspect manually"; exit 1; }
     fi
     echo "OK: worktree already quarantined and retained (HEAD $WTHEAD ancestor of main; branch kept)"
@@ -253,7 +248,7 @@ QDEST="$QROOT/$NAME"
 : >> "$TOMB" || { echo "FAIL: retirement audit log is not writable ($TOMB) — refusing quarantine"; exit 1; }
 git -C "$ROOT" worktree move "$RM" "$QDEST"; rrc=$?
 [ "$rrc" -eq 0 ] || { echo "FAIL: git worktree move to quarantine refused (rc=$rrc) — original retained; re-inspect"; exit 1; }
-git -C "$ROOT" worktree lock --reason "retired by checks/retire-worktree.sh; bytes retained" "$QDEST" \
+git -C "$ROOT" worktree lock --reason "retired by setup/retire-worktree.sh; bytes retained" "$QDEST" \
   || { echo "FAIL: worktree moved to quarantine but could not be locked — bytes retained; inspect manually"; exit 1; }
 post_dirty="$(git -C "$QDEST" status --porcelain --untracked-files=no --ignore-submodules=none)" \
   || { echo "FAIL: worktree quarantined but post-move status failed — bytes retained; inspect manually"; exit 1; }

@@ -54,7 +54,6 @@ Sources: each source was opened and checked for the claim it supports; each pape
 
 <!-- HANDOUT-RULES.md standard closing note, English — keep its sentences as written (the AI-assistance
      sentence, then the stamped scope in NOTICE.md's own words) and add nothing. Tag it with the metodyka class (the marker line below) —
-     muted and smaller, set apart from the patient data. Do not spell the marker inside this comment:
-     build-QA B3 reads comments too and falls back to plaintext. -->
+     muted and smaller, set apart from the patient data. -->
 This document was prepared with the help of an AI assistant, using **Tabularium**, a personal record-keeping and care-coordination methodology for patients and informal caregivers. It is not a medical device and is not intended for diagnosis or treatment decisions; clinical decisions belong to qualified clinicians. Outputs may contain errors and must be verified against source documents. About this document: [usetabularium.com/clinicians](https://usetabularium.com/clinicians/)
 {: .metodyka}

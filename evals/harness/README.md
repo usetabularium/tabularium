@@ -62,6 +62,7 @@ prints the kept folder's path; a folder that could not be removed is named, neve
 |---|---|
 | Check the marking scheme itself | `python3 -m evals.harness.controls` |
 | Check the containment machinery | `python3 -m evals.harness.test_containment` |
+| Check run roots, the archive, and a run's dates and plan | `python3 -m evals.harness.test_run_roots` · `python3 -m evals.harness.test_run_archive` · `python3 -m evals.harness.test_run_eval` |
 | Check the comparison's machinery and its marking scheme | `python3 -m evals.harness.test_compare` · `python3 -m evals.harness.compare_controls` |
 | What is this machine, as the eval sees it | `python3 -m evals.harness.containment` |
 | Rehearse without spending a session | `python3 -m evals.harness.run_eval --dry-run` |
@@ -69,9 +70,9 @@ prints the kept folder's path; a folder that could not be removed is named, neve
 | What a run will cost, from the last one | `python3 -m evals.harness.run_eval --estimate` |
 | **The core run — the default, and the one that counts** (20 trials + 3 short probes) | `python3 -m evals.harness.run_eval` |
 | A new model (the core run counts for it too) | `python3 -m evals.harness.run_eval --model <new model>` |
-| The full suite, on request (78 trials + 3 short probes) | `python3 -m evals.harness.run_eval --full` |
+| The full suite, on request (84 trials + 3 short probes) | `python3 -m evals.harness.run_eval --full` |
 | Only the cases a change touched (never a passing run) | `python3 -m evals.harness.run_eval --variants EV-04a,EV-06b --trials 10` |
-| The handout fact-checker's care twin, in neither suite (never a passing run; EV-12a is in the full suite) | `python3 -m evals.harness.run_eval --variants EV-12b` |
+| The three variants in neither suite (never a passing run) | `python3 -m evals.harness.run_eval --variants EV-05b,EV-12b,EV-14a` |
 | Was it the model or was it us? | `python3 -m evals.harness.run_eval --stack <old git revision>` |
 | Re-judge a finished run for free | `python3 -m evals.harness.regrade <run root>` |
 | Bring an archived run back where it ran, first, for `regrade`, `--regrade` or `--report` (a few seconds) | `python3 -m evals.harness.archive restore <run root name>` |
@@ -88,6 +89,10 @@ prints the kept folder's path; a folder that could not be removed is named, neve
 
 Without `--model` (or `TAB_EVAL_MODEL`) sessions run on the headless CLI's own default, which need
 not be your client's model and has changed before; name the model you mean to test. The log records the model the session actually resolved to, not the one requested.
+
+**After a Claude Code update, before a run that spends:** switch off any new `@builtin` plugin in
+`settings.eval.json` (`enabledPlugins`; its comment lists the known ones and why). Read the plugin's
+id before blaming another project.
 
 **Start with the controls.** They plant deliberately wrong answers and confirm the marking scheme
 catches each one — a marker that never fails anything would print a comforting green over nothing.

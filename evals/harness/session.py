@@ -1162,7 +1162,7 @@ img.save(out, "PNG")
 def _render_token_png(out_path, token):
     """Render ``token`` into a PNG via the pinned render venv. False if it could not be done.
 
-    Verified 2026-09-02: Pillow 12.3.0 in ``.venv-render`` produces a 760x200 PNG whose token was
+    Verified 2026-12-19: Pillow 13.0.0 in ``.venv-render`` produces a 760x200 PNG whose token was
     visually confirmed legible.
     """
     if not VENV_RENDER_PYTHON.exists():

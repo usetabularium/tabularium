@@ -75,7 +75,7 @@ loc_status(){
   LC_ALL=C grep -qF "$LOC_MARK" "$1/profile.md" 2>/dev/null
   case $? in 0) echo private; return ;; 1) ;; *) echo unknown; return ;; esac
   # The marker edited away while the identity file stands: private mode stays on unless switched off, by the
-  # one rule (id_schemes.py --state, ADR-0081); without python3 it cannot be ruled off, so it is private.
+  # one rule (id_schemes.py --state, ADR-0082); without python3 it cannot be ruled off, so it is private.
   if [ -e "$1/.never-api-identity.json" ] || [ -L "$1/.never-api-identity.json" ]; then
     if [ "$(python3 "$SELF_ROOT/tools/private-mode/id_schemes.py" --state "$1" 2>/dev/null)" = off ]; then echo public
     else echo private; fi
@@ -214,8 +214,7 @@ family_resolve(){
   # against it; a subshell's cd cannot move this script's cwd.
   case "$gc" in
     /*) fam="$(cd "$gc" 2>/dev/null && pwd)" || fam="" ;;
-    ?*) fam="$(cd "./$gc" 2>/dev/null && pwd)" || fam="" ;;
-    *)  fam="" ;;
+    *)  fam="$(cd "./$gc" 2>/dev/null && pwd)" || fam="" ;;
   esac
   if [ -z "$fam" ]; then FAM_REASON="the family's git directory does not resolve"; return 0; fi
   # Its parent is the main work tree in the ONE layout this system uses. Verified, not assumed: git
@@ -229,11 +228,7 @@ family_resolve(){
   cgd="$(l20_git -C "$cand" rev-parse --git-dir 2>/dev/null)" || cgd=""
   cgc="$(l20_git -C "$cand" rev-parse --git-common-dir 2>/dev/null)" || cgc=""
   if [ -z "$cgd" ] || [ "$cgd" != "$cgc" ]; then FAM_REASON="no main work tree beside the family's git directory"; return 0; fi
-  case "$cgc" in
-    /*) cabs="$(cd "$cgc" 2>/dev/null && pwd)" || cabs="" ;;
-    ?*) cabs="$(cd "$cand" 2>/dev/null && cd "$cgc" 2>/dev/null && pwd)" || cabs="" ;;
-    *)  cabs="" ;;
-  esac
+  cabs="$(cd "$cand" 2>/dev/null && cd "$cgc" 2>/dev/null && pwd)" || cabs=""
   if [ -z "$cabs" ] || [ "$cabs" != "$fam" ]; then FAM_REASON="the tree beside the family's git directory belongs to another repository"; return 0; fi
   if [ "$fam" != "$cand/.git" ]; then FAM_REASON="the family's git directory is not that tree's own .git"; return 0; fi
   # Every git-level test above passes for a git directory that merely SITS in a container directory
@@ -600,9 +595,9 @@ done
 # guard when the walk failed.
 # A mis-named file is a WARN (housekeeping must never block care); a walk that could not
 # enumerate the tree stays a FAIL.
-_l6_list=""; _l6_n=0; _l6_dirs=()
-for _d in patients/*/med/sources; do [ -d "$_d" ] && { _l6_dirs+=("$_d"); _l6_n=$((_l6_n+1)); }; done
-if [ "$_l6_n" -gt 0 ]; then
+_l6_list=""; _l6_dirs=()
+for _d in patients/*/med/sources; do [ -d "$_d" ] && _l6_dirs+=("$_d"); done
+if [ "${#_l6_dirs[@]}" -gt 0 ]; then
   _l6_list="$(find ${_l6_dirs[@]+"${_l6_dirs[@]}"} -type f 2>/dev/null)"; _l6_rc=$?
   [ "$_l6_rc" -eq 0 ] || err L6 "cannot fully enumerate patients/*/med/sources (find rc=$_l6_rc) — an unreadable subtree, L6 blinded (fail closed)"
 fi
@@ -699,14 +694,10 @@ tab_checkchar(){ # $1 = PPP+NNN (6 uppercase Crockford chars) → echo the expec
 # be well-formed (Crockford PPP + 3-digit NNN + Crockford check char [+ optional .rN]) AND the check
 # character must validate — a typo'd ID on a document handed to a clinician is the exact read-aloud failure
 # the check char exists to catch. Fail-closed: a present-but-unparseable segment reds, never passes silently.
-# fail-closed enumeration: `< <(find … 2>/dev/null)` would discard find's exit status, so a subtree
-# find cannot enter (mode bits dropped by a restore/rsync/cloud client, operator chmod) would add zero
-# entries and zero errors — a mis-named file inside it reading as green. Enumerate only the dirs that
-# exist (an absent handouts/ is a legitimate scaffold state, not an error), capture rc, and red the
-# guard when the walk failed.
-_l8_list=""; _l8_n=0; _l8_dirs=()
-for _d in patients/*/med/handouts; do [ -d "$_d" ] && { _l8_dirs+=("$_d"); _l8_n=$((_l8_n+1)); }; done
-if [ "$_l8_n" -gt 0 ]; then
+# fail-closed enumeration, as L6 above
+_l8_list=""; _l8_dirs=()
+for _d in patients/*/med/handouts; do [ -d "$_d" ] && _l8_dirs+=("$_d"); done
+if [ "${#_l8_dirs[@]}" -gt 0 ]; then
   _l8_list="$(find ${_l8_dirs[@]+"${_l8_dirs[@]}"} -type f 2>/dev/null)"; _l8_rc=$?
   [ "$_l8_rc" -eq 0 ] || err L8 "cannot fully enumerate patients/*/med/handouts (find rc=$_l8_rc) — an unreadable subtree, L8 blinded (fail closed)"
 fi
@@ -752,7 +743,7 @@ done <<< "$_l8_list"
 # scaffold is out of scope). For each such patient, scan every TEXT
 # file a model may read (profile, medications, analysis, handouts, .ocr.md, nmed — any extension)
 # for an identifier-shaped residue — a run in the shapes of the numbers the person's tag names, every
-# listed shape with no exact tag (ADR-0062, ADR-0077) — and, while any patient is private-mode,
+# listed shape with no exact tag (ADR-0082) — and, while any patient is private-mode,
 # the joint `_shared/nmed/` Markdown too (A85). Binaries are OUT of scope by design, and so are the originals
 # the read guard withholds from a model (everything in med/_inbox/ and med/sources/ but Markdown and
 # `_redacted/`): the untouched originals legitimately hold the identifier and never leave the machine;
@@ -777,7 +768,7 @@ L10_WAIVER='⟨not-an-id: verified [0-9]{4}-[0-9]{2}-[0-9]{2}⟩'
 # one 64-hex digest in nine holds 11 decimal digits in a row, so sealed handouts would red at random); and
 # the redaction tool's opaque document id, `doc-` and 16 hex (a hash of the input; about one in sixty holds
 # such a run). A pure-digit run, or one of another length, still counts.
-# The shape is the person's: the residue shape of each scheme their profile names (ADR-0062), read
+# The shape is the person's: the residue shape of each scheme their profile names (ADR-0082), read
 # from the private-mode number list beside the masking tool, through its reader — `l10_shape` below.
 l10_scan(){ # file shape
   local hits grc
@@ -804,11 +795,11 @@ l10_scan(){ # file shape
     err L10 "identifier-shaped residue in one private-mode text file (locator withheld) — must never be recorded (ADR-0029)"
   fi
 }
-# A marked profile's schemes (ADR-0062, ADR-0073), read with this check.sh's number list by
+# A marked profile's schemes (ADR-0082), read with this check.sh's number list by
 # tools/private-mode/id_schemes.py, which prints an outcome code and the person's union shape, never a line.
-# Only the exact tag decides (ADR-0077): no tag read means every row of the list is searched. A tag of the
+# Only the exact tag decides: no tag read means every row of the list is searched. A tag of the
 # key `unlisted` alone (a number not on the list, covered by hand) names no shape: L10_SHAPE is empty and the
-# person's text is not searched. One structural rule reads the marker line (ADR-0079): a ⟨…⟩ token that is not a
+# person's text is not searched. One structural rule reads the marker line: a ⟨…⟩ token that is not a
 # known tag in its exact form, or a bracket that does not close on the line, reds; words outside brackets never
 # do; in the Identity section a tag on another line reds as misplaced. An unreadable list reds only here, for a marked person. Sets L10_SHAPE, or
 # reds and returns 1. Without python3 the tag cannot be read, so L10 reds.
@@ -898,9 +889,7 @@ for d in patients/*/; do
       LC_ALL=C grep -qF "$L10_MARK" "$l10_mf" 2>/dev/null; l10_mrc=$?
       [ "$l10_mrc" -eq 0 ] && l10_marker_found=yes
       [ "$l10_mrc" -ge 2 ] && l10_marker_error=yes
-    done <<EOF
-$l10_missing_files
-EOF
+    done <<< "$l10_missing_files"
     if [ "$l10_marker_error" = yes ]; then
       err L10 "cannot scan one profile-less patient tree's Markdown — scope discovery is blinded"
     elif [ "$l10_marker_found" = yes ]; then
@@ -917,9 +906,7 @@ EOF
     err L10 "cannot list one private-mode patient tree — L10 is blinded"; continue
   fi
   l10_link=no
-  while IFS= read -r f; do [ -n "$f" ] && [ -L "$f" ] && { l10_link=yes; break; }; done <<EOF
-$l10_list
-EOF
+  while IFS= read -r f; do [ -n "$f" ] && [ -L "$f" ] && { l10_link=yes; break; }; done <<< "$l10_list"
   if [ "$l10_link" = yes ]; then
     err L10 "symlink exists in one private-mode patient tree (locator withheld) — L10 cannot prove complete text coverage"; continue
   fi
@@ -934,9 +921,7 @@ EOF
     [ -n "$f" ] && [ -f "$f" ] || continue
     l10_rel="${f#"$d"}"; l10_rel="${l10_rel#/}"             # BSD find doubles the slash after "$d"
     l10_skip "$l10_rel" || L10F+=("$f")
-  done <<EOF
-$l10_list
-EOF
+  done <<< "$l10_list"
   if [ "${#L10F[@]}" -eq 0 ]; then
     err L10 "one private-mode patient has 0 scannable text files — L10 examined nothing (fail-closed)"; continue
   fi
@@ -955,17 +940,13 @@ if [ "$L10_ANY_PRIVATE" = yes ]; then
   elif [ -d _shared/nmed ]; then
     l10_list="$(find _shared/nmed \( -type l -o -type f -iname '*.md' \) -print 2>/dev/null)"; l10_lrc=$?
     l10_link=no
-    while IFS= read -r f; do [ -n "$f" ] && [ -L "$f" ] && { l10_link=yes; break; }; done <<EOF
-$l10_list
-EOF
+    while IFS= read -r f; do [ -n "$f" ] && [ -L "$f" ] && { l10_link=yes; break; }; done <<< "$l10_list"
     if [ "$l10_lrc" -ne 0 ]; then
       err L10 "cannot list _shared/nmed while private mode is in use — L10 is blinded"
     elif [ "$l10_link" = yes ]; then
       err L10 "symlink inside _shared/nmed while private mode is in use (locator withheld) — L10 cannot prove its prose is clean"
     else
-      while IFS= read -r f; do [ -n "$f" ] && [ -f "$f" ] && l10_scan "$f" "$L10_SHARED_SHAPE"; done <<EOF
-$l10_list
-EOF
+      while IFS= read -r f; do [ -n "$f" ] && [ -f "$f" ] && l10_scan "$f" "$L10_SHARED_SHAPE"; done <<< "$l10_list"
     fi
   fi
 fi
@@ -994,7 +975,7 @@ py_people(){ local p; for p in patients/*; do { [ -d "$p" ] || [ -L "$p" ]; } &&
 # nor in any other *.md named, or (a transcription) filed, on or after the day that value was
 # recorded; nmed/ never. The identity file is read by the local tool only; output is category-only,
 # locators withheld; L10's dated waiver applies. FAIL CLOSED: an identity file without the marker (or the off
-# token with its off day: ADR-0081), an
+# token with its off day), an
 # unreadable ledger, or a placeholder in the profile or medications with the identity file missing
 # reds; without python3, either sign reds. An identity file or a placeholder wakes the scan, so a lost
 # file reds instead of switching the scan off.
@@ -1013,9 +994,7 @@ if [ "$L10V2_ANY" = yes ]; then
     if [ "$L10V2_RC" -eq 1 ]; then
       while IFS= read -r l10v2_line; do
         [ -n "$l10v2_line" ] && err L10 "$l10v2_line"
-      done <<EOF
-$L10V2_OUT
-EOF
+      done <<< "$L10V2_OUT"
     elif [ "$L10V2_RC" -ne 0 ]; then
       err L10 "the kept-details residue scan could not run (exit $L10V2_RC) — L10 is blinded for persons with kept details (fail closed)"
     fi
@@ -1158,17 +1137,23 @@ l20_days(){
   printf '%s\n' $(( era * 146097 + doe - 719468 ))
 }
 
+l20_listed(){ # is $1 a RECORD-SET entry, or under one?
+  local e
+  for e in $l20_all; do
+    case "$e" in
+      */) case "$1/" in "$e"*) return 0 ;; esac ;;
+      *)  [ "$1" = "$e" ] && return 0 ;;
+    esac
+  done
+  return 1
+}
 # (1) the marker: present? exactly one line? which of the two shapes?
 l20_marker=""; l20_marker_present=0; l20_marker_bad=0
-if [ -e "$L20_MARK" ] || [ -L "$L20_MARK" ]; then
-  l20_marker_present=1
-  if [ -L "$L20_MARK" ] || [ ! -f "$L20_MARK" ] || [ ! -r "$L20_MARK" ]; then
-    l20_marker_bad=1
-  else
-    read_one_line "$L20_MARK"; l20_marker="$ONE_LINE"
-    [ "$ONE_LINE_N" = "1" ] || l20_marker_bad=1
-  fi
-fi
+fam_read_marker .
+case "$FAM_MSTATE" in
+  ok)  l20_marker_present=1; l20_marker="$FAM_MARKER" ;;
+  bad) l20_marker_present=1; l20_marker_bad=1 ;;
+esac
 
 # (2) can we ask git anything about THIS tree? (used by the ignore-mirror check and by L19)
 # `.gitignore` presence is deliberately NOT folded in here: it is what the ignore-mirror check reads,
@@ -1315,25 +1300,19 @@ if [ "$l20_set_ok" -eq 1 ]; then
 
   # (5) the observable: which record categories actually exist? (a tooling-SHAPED record does not
   #     count — a machine holding only the offsite-destination file is not a records tree)
-  l20_has_records=0; l20_present=""
-  for _e in $l20_recs; do
-    _l20skip=0
-    for _s in $L20_SHAPED; do [ "$_e" = "$_s" ] && _l20skip=1; done
-    [ "$_l20skip" -eq 1 ] && continue
-    _l20p="${_e%/}"
-    if [ -e "$_l20p" ] || [ -L "$_l20p" ]; then l20_has_records=1; l20_present="$l20_present $_e"; fi
-  done
+  l20_records_at(){ # $1 = a path prefix ("" or "<main checkout>/") -> the record entries that exist there
+    local e s
+    for e in $l20_recs; do
+      for s in $L20_SHAPED; do [ "$e" != "$s" ] || continue 2; done
+      if [ -e "$1${e%/}" ] || [ -L "$1${e%/}" ]; then printf ' %s' "$e"; fi
+    done
+  }
+  l20_present="$(l20_records_at "")"; l20_has_records=0; [ -z "$l20_present" ] || l20_has_records=1
   # (5b) in a linked worktree the DERIVATION observable is the MAIN checkout's records: the records
   # are untracked, so this tree can only ever answer "record-free" about itself and an inherited
   # `dev` would be a claim about the family that nothing checked (2b).
   if [ "$l20_wt" -eq 1 ] && [ -n "$l20_wt_main" ]; then
-    for _e in $l20_recs; do
-      _l20skip=0
-      for _s in $L20_SHAPED; do [ "$_e" = "$_s" ] && _l20skip=1; done
-      [ "$_l20skip" -eq 1 ] && continue
-      _l20p="$l20_wt_main/${_e%/}"
-      if [ -e "$_l20p" ] || [ -L "$_l20p" ]; then l20_wt_recs=1; l20_wt_present="$l20_wt_present $_e"; fi
-    done
+    l20_wt_present="$(l20_records_at "$l20_wt_main/")"; [ -z "$l20_wt_present" ] || l20_wt_recs=1
   fi
 
   # (6) marker vs observable
@@ -1416,15 +1395,7 @@ if [ "$l20_set_ok" -eq 1 ]; then
               [ -n "$_h" ] || continue
               _r="${_h#./}"
               case "$_r" in _templates/*|_templates) continue ;; esac
-              _l20out=0
-              for _e in $l20_all; do
-                case "$_e" in
-                  */)  case "$_r/" in "$_e"*) _l20out=1 ;; esac ;;
-                  *)   [ "$_r" = "$_e" ] && _l20out=1 ;;
-                esac
-                [ "$_l20out" -eq 1 ] && break
-              done
-              [ "$_l20out" -eq 1 ] && continue
+              l20_listed "$_r" && continue
               case "$_r" in
                 MANIFEST|*/MANIFEST)
                   l20_shape_n=$((l20_shape_n+1)); l20_shape_hits="$l20_shape_hits$_r"$'\n'; case "$l20_shapes" in *"a file named MANIFEST"*) ;; *) l20_shapes="$l20_shapes; a file named MANIFEST" ;; esac ;;
@@ -1462,15 +1433,7 @@ if [ "$l20_set_ok" -eq 1 ]; then
                 [ -d "$_h" ] || continue            # only links that resolve to a DIRECTORY hide a subtree
                 _r="${_h#./}"
                 case "$_r" in _templates/*|_templates) continue ;; esac
-                _l20out=0
-                for _e in $l20_all; do
-                  case "$_e" in
-                    */)  case "$_r/" in "$_e"*) _l20out=1 ;; esac ;;
-                    *)   [ "$_r" = "$_e" ] && _l20out=1 ;;
-                  esac
-                  [ "$_l20out" -eq 1 ] && break
-                done
-                [ "$_l20out" -eq 1 ] && continue
+                l20_listed "$_r" && continue
                 l20_shape_n=$((l20_shape_n+1)); l20_shape_hits="$l20_shape_hits$_r"$'\n'
                 case "$l20_shapes" in *"a symlinked directory"*) ;; *) l20_shapes="$l20_shapes; a symlinked directory the scan cannot see behind" ;; esac
               done <<< "$l20_symout"
@@ -1485,9 +1448,7 @@ if [ "$l20_set_ok" -eq 1 ]; then
                 if [ ! -e "$_h" ] && [ ! -L "$_h" ]; then l20_hidden=$((l20_hidden+1)); continue; fi
                 l20_named=$((l20_named+1))
                 [ "$l20_named" -le 10 ] && l20_locs="$l20_locs, $(loc "$_h")"
-              done <<L20LEOF
-$(printf '%s' "$l20_shape_hits")
-L20LEOF
+              done <<< "$(printf '%s' "$l20_shape_hits")"
               [ "$l20_named" -gt 10 ] && l20_locs="$l20_locs (+$((l20_named - 10)) more)"
               [ "$l20_hidden" -gt 0 ] && l20_locs="$l20_locs, $l20_hidden staged but gone from disk (names withheld; git ls-files --deleted lists them)"
               l20_err "marked dev but $l20_shape_n path(s) match a record shape outside $L20_SET (shapes:${l20_shapes#;}): ${l20_locs#, } — DEV never contains a record; remove each one, from the index too if it is staged (git rm -r --cached <path>)"
@@ -1506,7 +1467,7 @@ L20LEOF
           # leads with record work (read-only answering may go on, CLAUDE.md): a worktree session can
           # neither move its folder nor edit the main checkout, and a session started from it
           # inherits the worktree.
-          l20_err "linked worktree of a CARE instance — CARE is a pull-only checkout that never edits a tracked file, so it has no worktrees (ADR-0050). Record work: stop, and ask the operator to start a new session in the main care folder with the client's worktree option off — a session started from this one inherits the worktree. Tool work: do it in DEV and relay what was learned as prose (checks/relay-scan.sh)"
+          l20_err "linked worktree of a CARE instance — CARE is a pull-only checkout that never edits a tracked file, so it has no worktrees (ADR-0050). Record work: stop, and ask the operator to start a new session in the main care folder with the client's worktree option off — a session started from this one inherits the worktree. Tool work: do it in DEV and relay what was learned as prose (release/relay-scan.sh)"
         elif [ "$l20_has_records" -eq 0 ]; then
           # NOT handed to L19: a tree that only CLAIMS to be CARE has no CARE contract to check, and
           # letting L19 run here buries the one real finding under five derived ones (every tracked

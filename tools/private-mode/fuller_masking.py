@@ -1,13 +1,10 @@
 #!/usr/bin/env python3
 """
-Private mode's masking (EXPERIMENTAL; one level since ADR-0081): after the number's masking, a rules layer and
+Private mode's masking (EXPERIMENTAL; one level, ADR-0082): after the number's masking, a rules layer and
 a local model on this Mac add masks over the other personal details on a page, and add holds. Every
 private-mode run takes this step; neither part ever removes a mask or a hold.
 
-What it covers (operator decision 2026-09-29): names, ID and case/visit numbers, addresses, phones,
-e-mails, dates of birth and barcodes, for the person and any relative or contact named. Clinicians,
-facilities, document dates and all medical content stay readable. Polish and US papers (page's `us`), each
-read with its measured path.
+What it covers: topics/masking.md. Polish and US papers (page's `us`), each read with its measured path.
 
   rules layer   today's number rules, pattern rules (phones, e-mails, other checksum-valid numbers,
                 labelled case numbers, addresses, dates of birth), fuzzy matching of the person's known
@@ -27,17 +24,17 @@ read with its measured path.
                 code's printed line the rules masked (the sticker's number beside its barcode). A page
                 where the model saw more codes than the reader found holds.
 
-This is the method measured on invented pages in evals/local-masking/ (rounds 3 to 6), moved here so that
-what the benchmark measures is what ships: the harness calls these functions. The frozen variant is
-round 6's: the model below, thinking off, temperature 0, seed 42, 16 384-token context, 1,500-token reply
-cap, prompt c3 (usc3 on US pages), the reply schema sent, occurrence policy line0, the owner verdict held, no
-second read.
+This is the method measured on invented pages in masking rounds 3 to 6 (development repository only; they
+do not ship), moved here so that what the benchmark measures is what ships: the harness calls these
+functions. The frozen variant is round 6's: the model below, thinking off, temperature 0, seed 42,
+16 384-token context, 1,500-token reply cap, prompt c3 (usc3 on US pages), the reply schema sent, occurrence
+policy line0, the owner verdict held, no second read.
 
 Local only: the model is reached at 127.0.0.1 alone (proxy settings ignored), nothing is downloaded, and
 the model's manifest is read by its own name, never by listing the model store. Temporary page copies go
 to the caller's work folder. Nothing here prints a detail; holds are categories.
 Needs: Pillow (Python imaging), zbar (zbarimg), tesseract with Polish data, ImageMagick, Ollama with the
-pinned model. redact_ids.py calls `preflight` once and `page` per page for every private-mode run (ADR-0081).
+pinned model. redact_ids.py calls `preflight` once and `page` per page for every private-mode run.
 """
 import base64
 import datetime
@@ -61,12 +58,25 @@ import redact_ids as R  # noqa: E402  today's number rules and OCR word shape, b
 
 # ---- the frozen variant (round 6, 2026-11-12) ---------------------------------------------------------
 # The two models private mode accepts, in the order preflight tries them: each tag with the sha256 of its manifest
-# in this Mac's Ollama store, the weights measured. (a) is the measured qwen3.5:9b; (b) the same model's q4_K_M build
-# under its exact tag, measured too (2026-11-17). Setup installs (b) by that tag, never the plain one: on a Mac the
-# plain tag can serve an MLX build that fails the reply schema under Homebrew Ollama 0.40.16.
+# in this Mac's Ollama store, the weights measured. (a) is the measured qwen3.5:9b, which setup installs piece by
+# piece by digest (fetch_model.py), since the registry's tag now serves other weights; (b) the same model's q4_K_M
+# build under its exact tag, measured too (2026-11-17), which earlier setups installed and which is still accepted.
 MODELS = (("qwen3.5:9b", "6488c96fa5faab64bb65cbd30d4289e20e6130ef535a93ef9a49f42eda893ea7"),
           ("qwen3.5:9b-q4_K_M", "7dd7bb310c1f18ad132c7fd72e73d4f6cff2e916c596a818701d2a1269037c7f"))
 MODEL, MODEL_DIGEST = MODELS[0]  # the benchmark's model; private mode runs the one preflight chose
+
+
+def model_store():
+    """This Mac's Ollama model store: OLLAMA_MODELS, else Ollama's own default."""
+    return os.environ.get("OLLAMA_MODELS") or os.path.expanduser("~/.ollama/models")
+
+
+def manifest_path(model):
+    """Where the store keeps the named model's manifest (a tag like qwen3.5:9b)."""
+    name, _, tag = model.partition(":")
+    if "/" not in name:
+        name = "library/" + name
+    return os.path.join(model_store(), "manifests", "registry.ollama.ai", name, tag or "latest")
 OPTIONS = {"temperature": 0, "seed": 42, "num_ctx": 16384, "num_predict": 1500}
 MAX_SIDE = 1600                 # px of the whole page's longer side; the ink crop keeps that scale
 PILLOW_VERSION = "12.3.0"       # the Pillow the measured rounds ran with; another one is re-measured before it ships
@@ -104,12 +114,7 @@ def norm(s):
     return re.sub(r"[^a-z0-9@]", "", fold(s).lower())
 
 def lines_of(words):
-    lines = {}
-    for w in words:
-        lines.setdefault(w["line_key"], []).append(w)
-    for k in lines:
-        lines[k].sort(key=lambda w: w["left"])
-    return list(lines.values())
+    return list(R._group_lines(words).values())
 
 def wbox(ws):
     return R.union([[w["left"], w["top"], w["width"], w["height"]] for w in ws])
@@ -145,7 +150,7 @@ LABEL_CASE = ("nrksiegiglownej", "nrbadania", "nrzlecenia", "nrskierowania", "nr
 LABEL_DOB = ("dataurodzenia", "ur", "urodzona", "urodzony")
 
 PHONE_RE = re.compile(r"(?:\+48[\s-]?)?(?<!\d)[5-8]\d{2}[\s-]?\d{3}[\s-]?\d{3}(?!\d)")
-# US pages (2026-11-12, round 6 diagnosis; shipped by ADR-0081): the US record-number label and the US phone
+# US pages (2026-11-12, round 6 diagnosis; shipped 2026-11-17, ADR-0082): the US record-number label and the US phone
 # shape (3-3-4 digits), so the rules arm covers US case refs and contact phones, not the model alone. The
 # benchmark sets the switch for a run (a1 --us-rules); the shipped step sets it for a US page only (page).
 US_RULES = False
@@ -275,7 +280,7 @@ def rules(words, W, H, known, label, prefix):
     names = [(known["first"], known["last"])] + [(r["first"], r["last"]) for r in known["relatives"]]
     surnames = {norm(l) for _, l in names if len(norm(l)) >= 3}
     firsts = {norm(f) for f, _ in names if len(norm(f)) >= 3}
-    # cold review of #394 (finding 4): each part of a name with several parts, as well as the whole
+    # cold review of the port (finding 4): each part of a name with several parts, as well as the whole
     part = lambda v: {norm(x) for x in re.split(r"[\s-]+", v) if len(norm(x)) >= 3}
     surnames |= {x for _, l in names for x in part(l)}
     firsts |= {x for f, _ in names for x in part(f)}
@@ -332,11 +337,11 @@ def rules(words, W, H, known, label, prefix):
         joined = " ".join(texts)
         for rx in ((PHONE_RE, US_PHONE_RE) if US_RULES else (PHONE_RE,)):
             for m in rx.finditer(joined):
-                boxes += _words_in_span(line, texts, m.start(), m.end())
+                boxes += [wbox([w]) for w in _word_objs_in_span(line, texts, m.start(), m.end())]
         if US_RULES:    # a phone with a letter read for a digit (O for 0, l for 1): same token positions
             conf_texts = [t.translate(R.DIGITS_CONFUSE) if sum(ch.isdigit() for ch in t) >= 3 else t for t in texts]
             for m in US_PHONE_RE.finditer(" ".join(conf_texts)):
-                boxes += _words_in_span(line, conf_texts, m.start(), m.end())
+                boxes += [wbox([w]) for w in _word_objs_in_span(line, conf_texts, m.start(), m.end())]
             for w in line:  # the label joined to its number ("MRN:48213907")
                 n = norm(w["text"])
                 if n.startswith(US_LABEL_CASE) and sum(ch.isdigit() for ch in n) >= 4:
@@ -382,7 +387,7 @@ def rules(words, W, H, known, label, prefix):
                 tok = next((w for w in rest[:2] if DATE_TXT.search(w["text"])), None)
                 if tok:
                     boxes.append(wbox([tok]))     # round 2: masks only; a different date no longer flags
-        # cold review of #394 (finding 5): kept ID-document and case numbers, matched by their value
+        # cold review of the port (finding 5): kept ID-document and case numbers, matched by their value
         for v in known.get("numbers_extra", ()):
             boxes += place_text(v, [line])
         # the P1 gap: a digit-rich word read below the confidence floor holds the page, unless
@@ -410,15 +415,6 @@ def _inside(box, masks):
     x, y, w, h = box
     return any(m[0] <= x and m[1] <= y and m[2] >= x + w and m[3] >= y + h for m in masks)
 
-def _words_in_span(line, texts, start, end):
-    out, pos = [], 0
-    for w, t in zip(line, texts):
-        ws, we = pos, pos + len(t)
-        if we > start and ws < end:
-            out.append(wbox([w]))
-        pos = we + 1
-    return out
-
 def _word_objs_in_span(line, texts, start, end):
     out, pos = [], 0
     for w, t in zip(line, texts):
@@ -430,7 +426,7 @@ def _word_objs_in_span(line, texts, start, end):
 
 # ---- the prompt (round 6's c3, Polish pages) ------------------------------------------------------------
 # Measured as is: a change to this text is a new method and needs a new measuring round
-# (evals/local-masking/README.md). The harness sends this text itself.
+# (the development repository's masking README; it does not ship). The harness sends this text itself.
 PROMPT_PL = """You are a privacy filter running locally on one page of a scanned Polish medical document.
 You get the page image and the text a local OCR read from it, as numbered lines. The OCR can miss or garble handwriting, stamps, stickers and faint print; the image is the truth.
 
@@ -454,7 +450,7 @@ Reply with one JSON object (no code fences) with these keys:
 "unreadable": regions that probably hold a personal detail of a private person that you cannot read reliably, each {{"box", "reason"}}; [] if none. Signatures and doctors' stamps are not such regions.
 "owner": "match" if the page is about the known patient, "mismatch" if it is clearly about someone else (another name, date of birth or national ID than the known ones), "unsure" otherwise."""
 
-# US pages (ADR-0081): the measured prompt usc3, which the harness sends itself (evals/local-masking/arms.py)
+# US pages (ADR-0082): the measured prompt usc3, which the harness sends itself (development repository only; it does not ship)
 PROMPT_US = """You are a privacy filter running locally on one page of a scanned US medical document.
 You get the page image and the text a local OCR read from it, as numbered lines. The OCR can miss or garble handwriting, stamps, stickers and faint print; the image is the truth.
 
@@ -560,8 +556,7 @@ def parse_model_json(text):
             items.append(dict(category="barcode", text="", box=box, line=0))
     unread = [u for u in (out.get("unreadable") or []) if isinstance(u, dict)]
     owner = out.get("owner") if out.get("owner") in ("match", "mismatch", "unsure") else "unsure"
-    filing = out.get("filing") if isinstance(out.get("filing"), dict) else {}
-    return dict(items=items, unreadable=unread, owner=owner, filing=filing)
+    return dict(items=items, unreadable=unread, owner=owner)
 
 class _DuplicateKey(ValueError):
     pass
@@ -828,11 +823,6 @@ REPLY_SCHEMA = {   # the prompt's reply shape, sent as Ollama's "format"
                        "properties": {"box": _BOX, "reason": {"type": "string"}}}},
         "owner": {"type": "string", "enum": ["match", "mismatch", "unsure"]}}}
 
-def _boxes_meet(a, b):
-    """Do two (x, y, w, h) word boxes overlap at all?"""
-    return a[0] < b[0] + b[2] and b[0] < a[0] + a[2] and a[1] < b[1] + b[3] and b[1] < a[1] + a[3]
-
-
 def _confident_words_under(b, words):
     """How many words the OCR read at or above its floor lie under an (x1, y1, x2, y2) box."""
     return sum(1 for w in words if w["text"].strip() and w["conf"] >= R.CONF_MIN and w["left"] < b[2]
@@ -906,7 +896,7 @@ def place(parsed, words, W, H, numbered=None, frame=None):
     extra_all, extra = extra, [k for k in extra if unread.get(k)]
     # cold review A1: unless a named line holds a loose match that no found box covers
     extra += [k for k in extra_all if k not in extra and any(
-        b and not any(_boxes_meet(b, f) for f in where.get(k, ())) for t, c, ln in named.get(k, ())
+        b and not any(R.overlaps(b, f) for f in where.get(k, ())) for t, c, ln in named.get(k, ())
         for b in locate_loose(t, c, ln))]
     if len(extra) < len(extra_all):
         trace.append(dict(cat="any", mech="extra_listing_released", line0=False, n=len(extra_all) - len(extra)))
@@ -1111,12 +1101,6 @@ REGION_SCALE = 2
 
 SAME_WORD = 0.3      # a re-read word overlapping a page-OCR word this much (of the smaller) is dropped
 
-def _area_overlap(a, b):
-    ix = max(0, min(a[2], b[2]) - max(a[0], b[0]))
-    iy = max(0, min(a[3], b[3]) - max(a[1], b[1]))
-    small = min((a[2] - a[0]) * (a[3] - a[1]), (b[2] - b[0]) * (b[3] - b[1])) or 1
-    return ix * iy / small
-
 def _group_lines(words, tag):
     """Sparse-text OCR puts words on lines of their own; regroup them by vertical overlap."""
     lines = []
@@ -1189,7 +1173,7 @@ def read_regions(png, regions, page_words, blank=(), timeout=120, tag="reg", *, 
             except (ValueError, KeyError, TypeError):
                 continue
             box = (x, y, x + ww, y + hh)
-            if any(_area_overlap(box, k) >= SAME_WORD for k in known):
+            if any(_overlap(box, k) >= SAME_WORD for k in known):
                 continue
             known.append(box)
             got.append(dict(text=row["text"].strip(), conf=float(row["conf"]), left=x, top=y, width=ww, height=hh))
@@ -1229,14 +1213,9 @@ class OllamaClient:
     def digest(self, model):
         """The named model's digest: the sha256 of its own manifest in the local store. Reads that
         one file only, never the list of installed models."""
-        import hashlib, os
-        name, _, tag = model.partition(":")
-        if "/" not in name:
-            name = "library/" + name
-        store = os.environ.get("OLLAMA_MODELS") or os.path.expanduser("~/.ollama/models")
-        p = os.path.join(store, "manifests", "registry.ollama.ai", name, tag or "latest")
+        import hashlib
         try:
-            with open(p, "rb") as fh:
+            with open(manifest_path(model), "rb") as fh:
                 return hashlib.sha256(fh.read()).hexdigest()
         except OSError:
             return None
@@ -1309,7 +1288,7 @@ def model_page(work_png, words, known, client=None, *, model=MODEL, prompt=None,
     placed by `place`. A reply that cannot be read holds the page (model_failed), one cut off at the reply
     cap too (model_truncated). `fetch(prompt, image_b64, timing)` returns the reply text and may fill
     `timing` (default: one chat turn on `client`). Returns a dict: boxes (x1,y1,x2,y2), holds, counts,
-    owner, filing, raw, timing, prep_s, sent_px."""
+    owner, raw, timing, prep_s, sent_px."""
     from PIL import Image
     prompt = PROMPT_PL if prompt is None else prompt
     img = Image.open(work_png).convert("RGB")
@@ -1345,10 +1324,10 @@ def model_page(work_png, words, known, client=None, *, model=MODEL, prompt=None,
         timing.setdefault("wall_s", round(time.monotonic() - t0, 3))   # a failure still costs time
     if parsed is None:
         boxes, holds, counts = [], ["model_failed"], {}
-        owner, filing = "unsure", {}
+        owner = "unsure"
     else:
         boxes, holds, counts = place(parsed, words, W, H, numbered, frame)
-        owner, filing = parsed["owner"], parsed["filing"]
+        owner = parsed["owner"]
         if timing.get("done_reason") == "length":      # cut off: what it did not list is unknown
             holds = sorted(set(holds) | {"model_truncated"})
         if reply_problems(raw):   # what ships; the rounds ran "lenient"
@@ -1361,7 +1340,7 @@ def model_page(work_png, words, known, client=None, *, model=MODEL, prompt=None,
             holds = sorted(set(holds) | {"reply_unaccounted"})
     if code_fail:
         holds = sorted(set(holds) | {"codes_unavailable"})
-    return dict(boxes=boxes, holds=holds, counts=counts, owner=owner, filing=filing, raw=raw, timing=timing,
+    return dict(boxes=boxes, holds=holds, counts=counts, owner=owner, raw=raw, timing=timing,
                 prep_s=prep_s, sent_px=list(img.size), failed=parsed is None)
 
 
@@ -1468,12 +1447,7 @@ def known_from_identity_data(data):
 
 
 class Unavailable(Exception):
-    """Private mode's masking cannot run on this Mac now. The message names what is missing, never a detail.
-    `installable`: False when no install or start can fix it (the tag setup would pull already holds weights
-    private mode was not measured with: pulling again fetches the same ones)."""
-    def __init__(self, message, installable=True):
-        super().__init__(message)
-        self.installable = installable
+    """Private mode's masking cannot run on this Mac now. The message names what is missing, never a detail."""
 
 
 def preflight(base=DEFAULT_BASE, models=MODELS):
@@ -1506,17 +1480,14 @@ def preflight(base=DEFAULT_BASE, models=MODELS):
             return client
         if got is not None:
             other.append(model)
-    if models[-1][0] in other:      # the tag setup pulls: pulling it again fetches the same weights
-        raise Unavailable("this Mac has weights under %s that private mode was not measured with; pulling again "
-                          "does not change them" % " and ".join(other), installable=False)
     if other:
         raise Unavailable("the installed %s %s not the weights private mode was measured with"
                           % (" and ".join(other), "is" if len(other) == 1 else "are"))
-    raise Unavailable("the model %s is not installed in Ollama" % models[-1][0])
+    raise Unavailable("the model %s is not installed in Ollama" % models[0][0])   # the one setup installs
 
 
 def page(work_png, words, W, H, known, label, client, *, tmpdir, model, us=False):
-    """Private mode's masking on one page today's number masking has done (ADR-0081): (boxes to add as
+    """Private mode's masking on one page today's number masking has done (ADR-0082): (boxes to add as
     x1,y1,x2,y2, flags to add). Never removes a mask or a hold; every flag holds the page for the operator.
     `us`: US papers, read with the measured US path (the US rules, the split numbers and prompt usc3), exactly
     as the benchmark ran it; otherwise the Polish path (prompt c3). As measured for both papers (arms.py passes

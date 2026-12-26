@@ -5,7 +5,7 @@
 # git versions the skeleton only and is NOT a patient-data backup. Run this as an operator habit —
 # there is deliberately no daemon (ADR-0031 point 2: no reliance on local scheduled jobs).
 #
-# Usage: checks/backup-tree.sh [ROOT]
+# Usage: setup/backup-tree.sh [ROOT]
 set -uo pipefail
 # Recovery artifacts contain the complete private tree. Do not let a permissive caller umask make
 # them group/world-readable (the 2026-07-26 backup audit found historical 0644 tarballs).
@@ -75,10 +75,6 @@ if [ "$rc" -ne 0 ] || [ ! -s "$PART" ]; then
   echo "FAIL: tarball not created cleanly (tar rc=$rc) — layer-2 backup NOT written"
   exit 1
 fi
-chmod 600 "$PART" || {
-  echo "FAIL: cannot restrict staged backup archive permissions — layer-2 backup NOT written"
-  exit 1
-}
 # Verify the archive is READABLE (not merely non-empty) and capture its member list.
 members="$(tar tzf "$PART" 2>/dev/null)"; vrc=$?
 n="$(printf '%s\n' "$members" | grep -c .)"
@@ -94,14 +90,9 @@ if ! ln "$PART" "$OUT" 2>/dev/null; then
 fi
 rm -f "$PART" || { echo "WARN: complete backup published but staging link remains ($PART)" >&2; }
 PART=""
-# NOTE — deliberately NO filename-level "every med/sources file is in the tarball" assert here. An
-# earlier version diffed `find` output against `tar tzf` members; that FALSE-FAILED on any non-ASCII scan
-# name (find emits raw UTF-8; bsdtar list-mode octal-escapes + NFD-normalizes when the locale is unset)
-# and then DELETED the good tarball — worse than the bug it chased, and a live hazard for accented scan
-# filenames. Coverage is instead guaranteed STRUCTURALLY: the member-selection above cannot
-# drop a nested dir (there is no name-matching exclude to over-match), `tar`'s own nonzero rc catches an
-# unreadable/omitted file, and the readability + member-count check above catches an empty/corrupt archive.
-# Do not re-add a name-diff coverage check without solving find-vs-tar encoding normalization. (Red-team 2026-07-07.)
+# Deliberately NO check that every med/sources name is in the tarball: `find` and `tar tzf` encode
+# non-ASCII names differently, so such a diff fails a good backup. The member selection above cannot drop
+# a nested directory, and tar's own rc catches an unreadable file.
 echo "backup -> $OUT ($(du -h "$OUT" 2>/dev/null | cut -f1), $n entries)"
 # Advisory rotation ONLY — never auto-delete (safety over tidiness, same stance as snapshot.sh). These
 # tarballs can be large, so DO prune old ones by hand once you've confirmed a newer one is good.

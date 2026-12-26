@@ -1,7 +1,7 @@
 # Private mode (EXPERIMENTAL) — local identifier redaction before any AI pass
 
 > **Status: early experiment** — a working method under evaluation, not a guarantee. A session mentions it
-> once at intake and never sets it; the operator asks for it (decision records: ADR-0029, ADR-0081). On, it
+> once at intake and never sets it; the operator asks for it (decision records: ADR-0029, ADR-0082). On, it
 > masks the person's number and every other personal detail it is built for, on their pages and in the
 > record; off, it masks nothing new.
 
@@ -53,7 +53,7 @@ tool learns the person's number; what the guards search for in their notes; what
 of that number, to cover by hand before scanning; what to do when a run is refused for it; and what setup it
 needs beyond the tools every private-mode person needs.
 
-A line with no number tag means every row of the list is searched (ADR-0077), and the person's
+A line with no number tag means every row of the list is searched (ADR-0082), and the person's
 pages wait: masking refuses a run that leaves out a row, so before their next pages offer the operator
 the line with the tag naming their number. Setting it is the
 operator's decision: ask which number the person's papers print, naming each number on the list (Poland's
@@ -63,7 +63,7 @@ by hand on every page before scanning, with any printed code (barcode, QR) that 
 you scan*); name it in the tag with the reserved key `unlisted` (`⟨id-scheme unlisted⟩`; beside a
 listed number `⟨id-scheme pl-id,unlisted⟩`) and its issuing country in words on the same line. Only
 the tag decides: the words carry no machine meaning. Masking then looks for no unlisted number, and
-the operator's look-over at the gate is the only check of their covering (ADR-0076). For `unlisted`
+the operator's look-over at the gate is the only check of their covering. For `unlisted`
 alone the guards search that person's text for no number shape; beside it they still search for each
 listed number tagged.
 The tag changes in a care edit session like any profile fact. Keep the tag on the marker's own
@@ -113,10 +113,12 @@ posture, not a third session kind; the tooling keys on the profile marker, not o
 The number is always kept from the AI service, and so are the person's other details. On their pages,
 masking looks for every kind (names, date of birth, relatives' and contacts' names, other ID and
 document numbers, addresses, phones, e-mails, case, visit and order numbers), whether or not a value is
-recorded. In their record, the values the operator records through the identity form are replaced by
-placeholders, except a number or other short value under five letters or digits, too common to look for
-alone (names and e-mails are always looked for): cover such a value by hand — and sessions see the
-handle, the age and placeholders instead.
+recorded. In their record, sessions write placeholders for the values the operator records through the
+identity form, and see the handle, the age and placeholders instead. The identity tool replaces and looks
+for recorded values in the profile and medication list. It skips values with fewer than five letters or
+digits in total (names and e-mails have no minimum length), and name forms already spelled by the handle.
+Page masking may catch short values but cannot be relied on to do so; on paper, the operator covers them
+by hand before scanning or photographing.
 The sign is `⟨withheld:details-kept⟩` on the private-mode line, which the identity tool writes there:
 then placeholders for every kept kind, never a request for such a detail in the chat, and the session
 rules, setup steps and tooling in `tools/private-mode/topics/kept-details.md`. No sign: the setup is not
@@ -181,7 +183,7 @@ code that may hold it (*Which number*).
 
 ## What it does not protect
 
-- Guards **the designated number** the tag names (ADR-0062) and the person's other details: on Polish and US pages those masking finds, not promised (`topics/masking.md`); in the record, those recorded through the identity form (*Details kept besides the number*). The rest reach the AI service as in normal operation (the profile itself is API-visible context).
+- Guards **the designated number** the tag names (ADR-0082) and the person's other details: on Polish and US pages those masking finds, not promised (`topics/masking.md`); in the record, those recorded through the identity form (*Details kept besides the number*). The rest reach the AI service as in normal operation (the profile itself is API-visible context).
 - Switching it off opens everything: documents that come after are not masked, and the originals of documents masked before become readable to sessions; their masked copies and the record's placeholders stay. To keep a person's old originals closed, keep private mode on.
 - Single-sided: protects the ingestion path, not anything already pasted into a chat.
 - Stops honest slips in Claude Code, not in other apps, copies or screenshots.

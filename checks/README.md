@@ -14,20 +14,21 @@ how to restore under [Recovery](#recovery).
 checks/check.sh         # the session board; green where the care and build contracts require
 checks/snapshot.sh      # care pre-edit recovery point; DEV refuses
 checks/selftest.sh      # after changing checks/, tools/ verifier code or _templates/: guard, queue, hook and render bites, host-portability lint, every tools/*/ and evals/*/ test_*.py; red if a listed suite is missing or a suite is in neither checks/PYTHON-SUITES (shipped) nor checks/PYTHON-SUITES-DEV — list a new suite in the same change
-checks/selftest.sh --export   # before any export and after changing publish-skeleton.sh (CI runs this form on pushes to `main`, pushes of `v*` tags and manual runs; pull requests get the plain form, except those changing only ADR documents, which get no run): the same plus the export gate's full matrix
+checks/selftest.sh --only <family>   # one family while you work (a part in checks/selftest/, named without NN- and .sh); its summary says "(only: <family>)" — not a full run
+checks/selftest.sh --export   # before any export and after changing release/publish-skeleton.sh (CI runs this form on pushes to `main`, pushes of `v*` tags and manual runs; pull requests get the plain form, except those changing only ADR documents, which get no run): the same plus the export gate's full matrix
 checks/confirms.sh      # queue monitor, any time: ⟨confirm by YYYY-MM⟩ tags and dated open items; 1 = overdue or malformed, 2 = incomplete scan
-checks/backup-tree.sh   # periodic: whole-tree recovery tarball (backup layer 2)
+setup/backup-tree.sh   # periodic: whole-tree recovery tarball (backup layer 2)
 checks/backup-offsite.sh [--verify-only]   # periodic, or by the snapshot when due: append-only mirror of patients/ + _shared/ into the configured folder, the only off-machine copy (layer 3)
-checks/retire-worktree.sh <name> [--bank]  # the one sanctioned way to retire a worktree: lock, merged/clean gates, locked quarantine or bank-and-stop; nothing deletes a live worktree recursively
+setup/retire-worktree.sh <name> [--bank]  # the one sanctioned way to retire a worktree: lock, merged/clean gates, locked quarantine or bank-and-stop; nothing deletes a live worktree recursively
 python3 tools/private-mode/real_tools_check.py   # DEV, by hand, before a release and after a Homebrew upgrade of poppler, tesseract or ImageMagick: runs the real masking pipeline on invented pages; `REAL_TOOLS_OK` or a word that holds the tag; not in the bite suite or CI (contributing/releases.md)
-checks/relay-scan.sh <file>…               # CARE, before care prose reaches DEV or a build session: scans for personal details; 0 clean / 1 hit / 2 blinded (topics/relay-and-export.md)
-PUBLISH_DEST="$(mktemp -d)/t" checks/publish-skeleton.sh   # after editing a shipped file, and before a release: build the allow-listed copy from the working tree and scan it; expect "firewall: clean", "deny-list: clean" and commit parity; no commit, no tag; the only firewall scan
-PUBLISH_DEST="$(mktemp -d)/t" checks/publish-skeleton.sh vX.Y.Z   # before a public release: dry release build over the tag's tree and note, then one commit and the tag; REMOTE=<url> builds on the public copy's main, read only; pushing is a separate, held step (topics/relay-and-export.md)
-checks/setup-mac.sh [pre-approve | private-mode <lang> | handouts]   # CARE, a new Mac: no argument changes nothing and reports what is there and missing; `pre-approve` lets the checks, snapshots and filing tools run without asking; the other two install private mode's tools or the handout renderer; a step needing a password or Apple's dialog prints an `in Terminal:` line and exits 2 (procedure: SETUP.md)
+release/relay-scan.sh <file>…               # CARE, before care prose reaches DEV or a build session: scans for personal details; 0 clean / 1 hit / 2 blinded (topics/relay-and-export.md)
+PUBLISH_DEST="$(mktemp -d)/t" release/publish-skeleton.sh   # after editing a shipped file, and before a release: build the allow-listed copy from the working tree and scan it; expect "firewall: clean", "deny-list: clean" and commit parity; no commit, no tag; the only firewall scan
+PUBLISH_DEST="$(mktemp -d)/t" release/publish-skeleton.sh vX.Y.Z   # before a public release: dry release build over the tag's tree and note, then one commit and the tag; REMOTE=<url> builds on the public copy's main, read only; pushing is a separate, held step (topics/relay-and-export.md)
+setup/setup-mac.sh [pre-approve | private-mode <lang> | handouts]   # CARE, a new Mac: no argument changes nothing and reports what is there and missing; `pre-approve` lets the checks, snapshots and filing tools run without asking; the other two install private mode's tools or the handout renderer; a step needing a password or Apple's dialog prints an `in Terminal:` line and exits 2 (procedure: SETUP.md)
 checks/install-instance.sh dev|care [<release-tag>]   # once per instance, idempotent: marker, git hooks, read-guard settings, tool checks; `care <tag>` pins the release last (topics/instances.md)
-checks/adopt-release.sh [vX.Y.Z]            # CARE: fetch tags, check out the newest release (or the one named) without replacing an ignored file, install, board; refuses DEV and a tracked-file change; on failure prints the recovery and rollback; rerun with the same tag to finish (contributing/releases.md)
-checks/reveal-private-id.sh                 # CARE intake (_templates/INTAKE.md step 4): shows the private-mode identifier file in Finder for the operator to edit; never reads it or prints its path
-checks/release-notice.sh [--daily]          # CARE (the session-start hook runs --daily): is a newer minor or major release out? asks origin for tags only; exit 1 = one waits; never fetches or adopts (tools/claude-hooks/README.md)
+setup/adopt-release.sh [vX.Y.Z]            # CARE: fetch tags, check out the newest release (or the one named) without replacing an ignored file, install, board; refuses DEV and a tracked-file change; on failure prints the recovery and rollback; rerun with the same tag to finish (contributing/releases.md)
+setup/reveal-private-id.sh                 # CARE intake (_templates/INTAKE.md step 4): shows the private-mode identifier file in Finder for the operator to edit; never reads it or prints its path
+setup/release-notice.sh [--daily]          # CARE (the session-start hook runs --daily): is a newer minor or major release out? asks origin for tags only; exit 1 = one waits; never fetches or adopts (tools/claude-hooks/README.md)
 ```
 `check.sh` exits nonzero if any guard fires. **Do not end a session red.** `confirms.sh` is a
 **separate queue monitor, not the session gate**: a nonzero means an overdue or malformed item to
@@ -40,9 +41,6 @@ known limits live in the issue list (`docs/KNOWN-ISSUES.md` in the maintainer's 
 **The instance marker** (DEV or CARE, derived from `checks/RECORD-SET`), the care release pin and
 break-glass ticket, and **Install an instance** (`install-instance.sh`):
 [topics/instances.md](topics/instances.md).
-
-A care tree may still hold a `checks/BOARD-LOG` from the retired board log: guard ids and clocks only,
-safe to delete. It stays git-ignored and `tooling` in `RECORD-SET` until a release whose note deletes it.
 
 **Relay, token registry and export.** The CARE→DEV relay scan, keeping the token registry current,
 where the registry and the private-mode identifier's file live and how to set them up, the token move
@@ -89,7 +87,7 @@ Each guard's full rule — scope, exemptions, fail-closed arms, accepted gaps �
 | **L6** | source-file naming drift — **warns** | files in `med/sources/` follow `YYYY-MM-DD__source__desc.ext` (`YYYY-MM__` when the day is unknown); a sources tree it cannot list still reds |
 | **L7** | a moving date stated outside the open-items table | in a doc with the `OPEN-ITEMS:BEGIN`/`END` block, no future date in the live body outside that table; a broken block reds |
 | **L8** | handout-file naming drift | files in `med/handouts/` follow `YYYY-MM-DD__handout-<audience>__<slug>`; an optional `__TAB-…` ID segment must validate, check character included (ADR-0033; the front-matter `id:` is the renderer's to check); `python3 -m tools.handout_attest next-id <handle> [--count N]` prints valid IDs |
-| **L10** | a private-mode identifier recorded in the tree | for a person whose profile carries `⟨never-API⟩`, no run in the shape of the person's number in any text a model may read — the shape of each scheme the profile's `⟨id-scheme KEY⟩` tag names in `tools/private-mode/id-schemes.tsv`, every row of the list without an exact tag, none for a tag of the key `unlisted` alone; a tag that cannot be read, is mistyped on the marker line (a key of the list outside the exact tag included) or sits on another line of the Identity section reds (ADR-0062, ADR-0073, ADR-0077) (a dated `⟨not-an-id: verified YYYY-MM-DD⟩` line is waived), and, for a person with an identity file of kept details, none of its values in text dated on or after each value was recorded, nor a placeholder in the profile or medications with that file missing (ADR-0029, ADR-0075); output is category-only, so locate a hit with a local `LC_ALL=C grep -a`; a separate WARN (never red) when a person in private mode or holding masked output (`_redacted`) is in a tree whose `.claude/settings.local.json` does not name the session read-guard hook, answered by `bash checks/install-instance.sh care` |
+| **L10** | a private-mode identifier recorded in the tree | for a person whose profile carries `⟨never-API⟩`, no run in the shape of the person's number in any text a model may read — the shape of each scheme the profile's `⟨id-scheme KEY⟩` tag names in `tools/private-mode/id-schemes.tsv`, every row of the list without an exact tag, none for a tag of the key `unlisted` alone; a tag that cannot be read, is mistyped on the marker line (a key of the list outside the exact tag included) or sits on another line of the Identity section reds (ADR-0082) (a dated `⟨not-an-id: verified YYYY-MM-DD⟩` line is waived), and, for a person with an identity file of kept details, none of its values in text dated on or after each value was recorded, nor a placeholder in the profile or medications with that file missing (ADR-0029, ADR-0082); output is category-only, so locate a hit with a local `LC_ALL=C grep -a`; a separate WARN (never red) when a person in private mode or holding masked output (`_redacted`) is in a tree whose `.claude/settings.local.json` does not name the session read-guard hook, answered by `bash checks/install-instance.sh care` |
 | **L13** | person-ownership drift: an un-inventoried source, changed bytes, a wrong-person binding | every file under `med/sources/` needs an active record in that person's `med/MANIFEST` matching its SHA-256 and the profile's `person_record_id`, each transcription bound 1:1 to its original; only `python3 -m tools.person_ownership` (`init`, `append`, `refresh-checkpoint`) writes the ledger, and `tools.interview_capture file` calls the same writer (ADR-0037) |
 | **L15** | handed-over bytes that are not the fact-checked Markdown's rendering | every sealed encounter unit carries an attestation whose hashes, person and date match its files, and no product shares bytes with the evidence; a draft lives in `med/analysis/drafts/` or as an unsealed unit; a flat or `archive/` file counts only while the byte-bound `.legacy-frozen` inventory lists it; a new handout is a sealed unit (ADR-0039) |
 | **L19** | a CARE checkout editing the product | runs only where L20 derived `care`: the working tree may change only record-set paths, and `HEAD` must be the release `checks/CARE-RELEASE` pins, reachable from origin; `checks/CARE-EXCEPTION` is the time-boxed, loud break-glass |
@@ -99,9 +97,9 @@ Retired numbers are never reused (L3, L9, L11, L12, L16, L17, L18, L21); each on
 says why it went. No guard checks that a study figure is labelled as one: the reader does.
 
 Beyond the guards, `selftest.sh` bite-tests the non-`check.sh` machinery the same way — one test plus
-one negative control per kept tool; its header lists what each covers. A case that cannot run prints
-`SKIP  [<id>] (LOUD)` and the summary lists the ids; `--expect-skips "<ids>"` fails the run on any other,
-and CI names its set in the workflow.
+one negative control per kept tool; each part in `checks/selftest/` opens with what it covers. A case
+that cannot run prints `SKIP  [<id>] (LOUD)` and the summary lists the ids; `--expect-skips "<ids>"`
+fails the run on any other, and CI names its set in the workflow.
 
 ## Writing a guard or a bite — the traps that fail green
 
@@ -138,12 +136,20 @@ its bite has been made to fail.
   has exited, so a lingering child hangs it forever while the bite passes standalone.
 - **Fixtures are deliberately minimal** (ADR-0038): `mk()` ships no `_templates/`. Scope a
   template-reading guard on a marker the real tree and the skeleton both carry (`_templates/profile.md`),
-  or most existing bites fail closed for a reason their messages will not name.
+  or most existing bites fail closed for a reason their messages will not name. Likewise, a module
+  that loads a sibling rule file by path loads it only where its trigger file is present, or every
+  fixture without that file fails closed.
+- **A stub must pass through the code under test.** A bite that stubs `python3` lets the calls to the
+  script it is about reach the real interpreter (`selftest.sh`'s stub runs `id_schemes.py` for real),
+  or the bite tests only the stub.
 - **No bite is trusted until a negative control proves it MISSes.** Mutate what it guards — one mutation
   per asserted property — confirm the MISS, restore, and `cmp` byte-identical. Run the unmutated fixture
   through the same harness first: a fixture that fails on its own makes every "catch" vacuous. Anchor a
   static bite on the invocation, never on a bare token — a grep bite will match its own explanatory
   comment.
+- **A bite is redundant only when a kept bite fails on the same break for every property it asserts** —
+  exit status, count, file left behind, each printed line. Before cutting one, list those properties and
+  mutate for each; a kept bite that compares verdicts does not hold an exit status.
 - **When two consumers read one derivation, bite both against one fixture** and require the same verdict
   in the states that differ from the happy path; per-consumer bites and byte-identity tests both miss the
   disagreement (the worked example: one fixture bites L20 and `pre-push` together on an unknown marker
@@ -154,7 +160,7 @@ These scripts run in **two** places: the Linux skeleton CI (`.github/workflows/s
 the operator's **macOS host** (bash 3.2, BSD userland). A guard that only runs on Linux is no safety net
 on the host — worse, a half-portable rewrite can leave L5 silently scanning **zero** patients. So: no
 bash-4-only builtins or syntax, no GNU-only flags. `selftest.sh` **lints** for a named list of them
-(`PORT_PATS` in the suite: a list of known traps, not a parser) across every `checks/*.sh`,
+(`PORT_PATS` in the suite: a list of known traps, not a parser) across every `checks/*.sh`, `release/*.sh`, `setup/*.sh`,
 `checks/git-hooks/*` and `tools/private-mode/*.sh`, auto-discovered; it runs on Linux, so CI catches a
 host-only regression. A file grep cannot read is a failure, never portable, and each pattern is bitten
 by a planted sample with a portable twin. L5 carries a discovery tripwire, and `check.sh` **stamps its
@@ -219,16 +225,6 @@ re-date.
   point is not detected, and sudden power loss can still lose data.
 
 ## Version control & backups
-**Git does NOT back up patient data — do not rely on it as one.** Records are never committed
-(ADR-0017, ADR-0050): every `record` path of `checks/RECORD-SET` is git-ignored, so git versions the
-skeleton only. The three recovery layers, what each holds, setup and limits:
-[topics/backups.md](topics/backups.md); backup layer 3, the off-machine mirror, is set up as that
-doc's *3. Off-machine mirror* says. Which instance may push: `pre-push`, under *Commit gate*;
-the two instances and the export: [contributing/instances.md](../contributing/instances.md).
-
-## Deferred controls
-
-Citation-freshness automation (cited papers are not rechecked on a schedule: the top-level `README.md` → *Known limitations*)
-and the L14 INDEX/ID proposal are unbuilt. Neither is an implementation commitment. L4 membership (a
-warning), manual citation review, L8 filename validation, manual INDEX discipline and L15 encounter
-binding continue unchanged.
+**Git does NOT back up patient data — do not rely on it as one**: records are never committed
+(ADR-0017, ADR-0050). The three recovery layers, setup and limits:
+[topics/backups.md](topics/backups.md). Which instance may push: `pre-push`, under *Commit gate*.

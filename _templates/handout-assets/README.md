@@ -35,7 +35,7 @@ top margin (in the footer's language), and a
 draft's `.txt` fallback opens with the same line; a seal never shows it. The margin keeps the draft's
 pages laid out exactly like the seal's.
 
-**Kept details** (ADR-0075): the helper fills the placeholders of a person with kept details from
+**Kept details** (ADR-0082): the helper fills the placeholders of a person with kept details from
 their identity file — the
 handle and neutral labels in a draft, the recorded values in a seal. It refuses (exit 5) a placeholder
 that is unknown, has not exactly one recorded value, belongs to a person with no identity file, or sits in the
@@ -51,7 +51,8 @@ PDF never carries another file.
 Audience is inferred from the canonical `__handout-<audience>__` filename when not passed; it sets body
 density (patient larger, clinician denser). The sealed PDF shares the input stem (guard L8);
 a draft is `<stem>.draft.pdf`, where `<stem>` is the input basename without `.md`. Use the
-repo-local pinned `.venv-render/` (rebuild with `rebuild-render-env.sh`), not a bare `python3`. This
+repo-local pinned `.venv-render/` (rebuild with `bash setup/setup-mac.sh handouts`; on Linux
+`rebuild-render-env.sh`), not a bare `python3`. This
 helper *is* the toolchain HANDOUT-RULES mandates: never hand-roll a Markdown-to-PDF call, which
 breaks tables and the references list.
 
@@ -82,8 +83,9 @@ suits). It holds the person's information: it stays in CARE, never in tracked pr
 input may save its preview beside the fixture. A preview is never replaced and is saved owner-only;
 a patient source from another checkout is refused (run that checkout's renderer).
 
-Preview mode takes prose, tables, lists and explicit web or e-mail links; embedded media, scripts,
-inline styles and relative links refuse before rendering. A failed render or a `.txt` fallback makes
+Preview mode takes prose, tables, lists and explicit web, e-mail or phone links; embedded media, scripts,
+inline styles and a raw `<a>` to any other address refuse before rendering (a Markdown link to one prints
+as written). A failed render or a `.txt` fallback makes
 no HTML. If the preview fails to save after the PDF was made, the PDF is kept: never re-seal a sealed
 unit.
 
@@ -94,8 +96,6 @@ styled automatically. Three attr_list markers are opt-in (already in the templat
 - `{: .provenance}` — on the patient closing note (small muted footnote; the `---` above it is the rule).
 - `{: .metodyka}` — the clinician closing note (muted and smaller; the `---` above it is the rule).
 
-(`.docmeta` remains in the stylesheet as a legacy selector for older files; no template uses it.)
-
 ## Front-matter, footer & build-QA
 Set three fields in the file's front-matter (top of the file, `key: value` lines, then a blank line):
 `id` (the handout ID, ADR-0033), `date` (prep date, `YYYY-MM-DD`), `lang` (`en` default; `pl` also supported). The
@@ -103,10 +103,13 @@ helper prints a footer on every page — `Prepared DD.MM.YYYY · …Tabularium �
 (right); the page numbers are computed by weasyprint, so they are reliable across multi-page handouts.
 
 After rendering, the helper runs a fast non-LLM **build-QA**; each failure prints its code and what
-to fix. A *render* fault (a broken table, a bad glyph, a missing page number …) writes a
+to fix. A *render* fault (a character no font can draw, a missing page number …) writes a
 plain-but-correct `.txt` instead of a suspect PDF and exits non-zero. An *authoring* fault (front
 matter, a leaked unfinished-text or private-data marker such as `{{`, `TODO`, `⟨confirm` or
-`⟨withheld`, a list with no blank line above it, a kept detail that did not reach the PDF intact)
+`⟨withheld`, a list or table with no blank line above it, a reference list without numbers, a style marker
+that is not directly under its paragraph, a table row
+with more cells than its header, a table wider than the page, a kept detail that did not reach the PDF
+intact)
 **halts with no fallback**: fix the source. Style words (`grade B`, `Vetted`, `handout` …) only warn.
 The header, identity and notation standards live in `../HANDOUT-RULES.md`.
 

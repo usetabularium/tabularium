@@ -19,9 +19,10 @@
 # Reported, not needed: the language data of each other scheme in the private-mode number list
 # (id-schemes.tsv beside this script). Only the person whose number needs one needs it, and
 # redact_ids.py names a missing one when it starts, so a machine is never told to install them all.
-# Needed too, since private mode is one level (ADR-0081; tools/private-mode/topics/masking.md): Ollama with one of
+# Needed too, since private mode is one level (ADR-0082; tools/private-mode/topics/masking.md): Ollama with one of
 # the two models masking was measured with, qwen3.5:9b or qwen3.5:9b-q4_K_M (checked by reading each one's manifest
-# by name, never by listing the models; the install line names the second, by its exact tag), zbar, and Pillow for a Python 3.10 or newer at the version the rounds measured
+# by name, never by listing the models; the install line fetches the first by its pieces' digests, fetch_model.py
+# beside this script), zbar, and Pillow for a Python 3.10 or newer at the version the rounds measured
 # (fuller_masking.PILLOW_VERSION, read from the module, its one home). Whether Ollama is running is reported,
 # not counted, and only without --summary: the installer never calls Ollama.
 #
@@ -44,6 +45,7 @@ OS="$(uname -s 2>/dev/null)"
 QWEN_A="qwen3.5:9b";        TESTED_QWEN="${PMS_TEST_QWEN:-6488c96fa5faab64bb65cbd30d4289e20e6130ef535a93ef9a49f42eda893ea7}"
 QWEN_B="qwen3.5:9b-q4_K_M"; TESTED_QWEN_Q4="${PMS_TEST_QWEN_Q4:-7dd7bb310c1f18ad132c7fd72e73d4f6cff2e916c596a818701d2a1269037c7f}"
 QWEN_SIZE="about 6.6 GB"
+QWEN_FETCH="python3 tools/private-mode/fetch_model.py"   # run from the Tabularium folder, like this check
 
 # Tabularium supports macOS only: there, a command prints as given; on any other system it prints
 # nothing, so a missing tool is still named, without an install command.
@@ -98,7 +100,7 @@ if command -v tesseract >/dev/null 2>&1; then
   else need "tesseract's orientation data (osd)" "$(mac "brew reinstall tesseract")"; fi
   if grep -qx 'eng' <<<"$langs"; then row ok "tesseract's language data (eng)"
   else need "tesseract's language data (eng)" "$(mac "brew reinstall tesseract")"; fi
-  # masking re-reads around each code in Polish on every page, US papers included, as measured (ADR-0081)
+  # masking re-reads around each code in Polish on every page, US papers included, as measured (ADR-0082)
   if grep -qx 'pol' <<<"$langs"; then row ok "tesseract's language data (pol)"
   else need "tesseract's language data (pol)" "$(mac "brew install tesseract-lang")" "masking reads in it on every page"; fi
   for l in $SCHEME_LANGS; do
@@ -114,7 +116,7 @@ if command -v magick >/dev/null 2>&1; then row ok "ImageMagick (magick)"
 elif command -v convert >/dev/null 2>&1 && command -v identify >/dev/null 2>&1; then row ok "ImageMagick (convert, identify)"
 else need "ImageMagick" "$(how imagemagick)"; fi
 
-# private mode's masking (ADR-0081): counted like the tools above
+# private mode's masking (ADR-0082): counted like the tools above
 store="${OLLAMA_MODELS:-$HOME/.ollama/models}/manifests/registry.ollama.ai/library/qwen3.5"
 if command -v ollama >/dev/null 2>&1; then
   row ok "Ollama"
@@ -129,17 +131,15 @@ if command -v ollama >/dev/null 2>&1; then
   done
   if [ -n "$found" ]; then row ok "the $found model, the weights masking was measured with"
   elif [ "$unchecked" -eq 1 ]; then need "the local model, checked" "" "shasum is missing, so its weights cannot be checked"
-  elif [ -f "$store/${QWEN_B#*:}" ]; then   # pulling the same tag again fetches the same weights: no install line
-    need "the weights masking was measured with" "" "this Mac has weights under $other that private mode was not measured with; pulling again does not change them; private mode cannot mask on this Mac until a measured model is installed"
   elif [ -n "$other" ]; then
-    need "the weights masking was measured with" "$(mac "ollama pull $QWEN_B")" "this Mac has other weights under $other; masking refuses to run with them; $QWEN_SIZE"
+    need "the weights masking was measured with" "$(mac "$QWEN_FETCH")" "this Mac has other weights under $other; masking refuses to run with them; $QWEN_SIZE"
   else
-    need "the $QWEN_B model" "$(mac "ollama pull $QWEN_B")" "$QWEN_SIZE"
+    need "the $QWEN_A model" "$(mac "$QWEN_FETCH")" "$QWEN_SIZE"
   fi
-elif [ -f "$store/${QWEN_A#*:}" ] || [ -f "$store/${QWEN_B#*:}" ]; then   # a model is in the store already: no pull
+elif [ -f "$store/${QWEN_A#*:}" ] || [ -f "$store/${QWEN_B#*:}" ]; then   # a model is in the store already: no fetch
   need "Ollama" "$(how ollama)" "a model is already in Ollama's store; run this check again once Ollama is installed"
 else
-  need "Ollama and its model" "$(mac "brew install ollama; then: ollama pull $QWEN_B")" "$QWEN_SIZE"
+  need "Ollama and its model" "$(mac "brew install ollama; then: $QWEN_FETCH")" "$QWEN_SIZE"
 fi
 if command -v zbarimg >/dev/null 2>&1; then row ok "zbar (zbarimg)"
 else need "zbar" "$(how zbar)"; fi

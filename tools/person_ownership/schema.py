@@ -165,8 +165,6 @@ def validate_record(rec):
     if not isinstance(sup, str):
         errs.append('malformed supersedes')
     elif sup == '':
-        if reason not in ('', None) or sdate not in ('', None):
-            errs.append('supersede_reason/date set on a non-superseding record')
         if reason != '' or sdate != '':
             errs.append('supersede_reason and supersede_date must be "" when not superseding')
     else:
@@ -255,7 +253,7 @@ def supersession_errors(records):
         if isinstance(sup, str) and sup != '':
             if sup not in seen:
                 errs.append('supersedes references a non-existent record')
-            elif seen[sup] > i:
+            elif seen[sup] >= i:   # every edge points back, so the graph has no cycle either
                 errs.append('supersedes references a later record (forward reference)')
             superseded_by.setdefault(sup, []).append(i)
     # an inactive record = one that some record supersedes
@@ -267,29 +265,6 @@ def supersession_errors(records):
     for parent, children in superseded_by.items():
         if len(children) > 1:
             errs.append('a record is superseded by more than one record (forked/ambiguous ledger)')
-    # cycle detection over the supersedes edges (child -> parent)
-    def _has_cycle():
-        color = {}
-        def visit(idx):
-            color[idx] = 1
-            r = records[idx]
-            sup = r.get('supersedes')
-            if isinstance(sup, str) and sup in seen:
-                nxt = seen[sup]
-                c = color.get(nxt, 0)
-                if c == 1:
-                    return True
-                if c == 0 and visit(nxt):
-                    return True
-            color[idx] = 2
-            return False
-        for i in range(len(records)):
-            if color.get(i, 0) == 0:
-                if visit(i):
-                    return True
-        return False
-    if _has_cycle():
-        errs.append('supersession graph has a cycle')
     # A malformed record id is already a schema error, but must not raise TypeError here when an
     # attacker supplies an unhashable JSON value (array/object). Keep it in the active view so the
     # caller remains fail-closed and can report the ordinary schema finding.

@@ -293,7 +293,7 @@ def pm_named(name, path):
 
 @functools.lru_cache(maxsize=1)
 def pm_rule():
-    """tools/private-mode/id_schemes.py, the one on/off rule (ADR-0081), loaded from beside this hook; None
+    """tools/private-mode/id_schemes.py, the one on/off rule (ADR-0082), loaded from beside this hook; None
     when it cannot be loaded, and then nobody is off (fail closed)."""
     path = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "private-mode", "id_schemes.py")
     try:
@@ -307,7 +307,7 @@ def pm_rule():
 
 
 def pm_switched_off(profile):
-    """ADR-0081: private mode switched off for this person, by `identity.py off` alone: id_schemes.private_state
+    """ADR-0082: private mode switched off for this person, by `identity.py off` alone: id_schemes.private_state
     says off (the exact off token, no marker, a real calendar day recorded in the identity file). A profile edit
     alone never opens the folder: the identity file is refused to sessions. Anything unreadable is not off."""
     mod = pm_rule()

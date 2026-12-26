@@ -5,7 +5,7 @@ Private mode (experimental, ADR-0029) — LOCAL identifier redaction before any 
 Purpose: when the operator declares that a patient's government identity number must never
 transit the AI service's API, this tool locates and masks that identifier on scanned documents
 LOCALLY (poppler + tesseract + ImageMagick — no LLM, no network; for a private-mode person also a local
-model on this Mac, fuller_masking.py: ADR-0081), so the AI service only ever sees the redacted rasters. Pipeline
+model on this Mac, fuller_masking.py: ADR-0082), so the AI service only ever sees the redacted rasters. Pipeline
 order is the point: nothing is shown to the AI service until this ran and the operator has eyeballed
 the result.
 
@@ -21,19 +21,10 @@ Safety contract (load-bearing):
     darkened copy as soon as it is read, but treat
     --work as raw-identifier-bearing until deleted regardless.
   * The only output intended for eventual model consumption is an OPERATOR_APPROVED artifact
-    (see run-state contract below) — a merely-processed run is NOT approval.
+    (topics/pipeline.md, *Run states*) — a merely-processed run is NOT approval.
 
-Run-state contract (ADR-0082 point 9):
-    NEW -> LOCALLY_PROCESSED -> AWAITING_OPERATOR -> OPERATOR_APPROVED
-  This script (redact_ids.py) takes a run from NEW through AWAITING_OPERATOR: every invocation
-  gets a fresh run_id, renders/OCRs into run-scoped directories (so a stale or shorter rerun can
-  never resurface a prior run's pages), and atomically promotes a hash-manifested redacted set
-  into --redacted/<doc>/ (superseding, never merging with, any prior set for that document).
-  OPERATOR_APPROVED is a SEPARATE, later step performed by approve_redaction.py, which verifies
-  artifact hashes against the manifest before promoting into --approved/<doc>/ — the only
-  location a later model/vision pass may treat as eligible input. A clean/HOLD/failed run of
-  THIS script never writes into --approved; only approve_redaction.py does, and only after
-  verification.
+Run states, exit codes and recovery: topics/pipeline.md. This script goes no further than
+AWAITING_OPERATOR and never writes into --approved; only approve_redaction.py does, after verifying hashes.
 
 Pipeline per PDF page:
   snapshot the input PDF into the run-owned 0700 work area, hashing the COPIED bytes
@@ -82,7 +73,7 @@ Detection rules (generous — over-mask beats under-mask; operator gate recovers
             page when no number is near
   lowconf   such a number with a word below the confidence floor, or a low word of that length
   known     a scheme whose number holds no date ('us-ssn') searches the person's own number instead of its
-            shape (ADR-0074), from the tray owner's identity file (a development tree: --number-from-identity); the sliding window
+            shape (ADR-0082), from the tray owner's identity file (a development tree: --number-from-identity); the sliding window
             takes it whole as its prefix, through confusables and up to KNOWN_MAX_OFF wrong digits, on a
             line and across the join, faint words too; its last-four form and its labels still count; a
             run without it is refused
@@ -124,17 +115,13 @@ Any flag above, or a document-level error (RENDER_FAILED / PAGE_COUNT_MISMATCH),
 invocation exit nonzero (see EXIT_* below) — "processed" is never silently "clean," and neither
 state implies OPERATOR_APPROVED.
 
-Schemes (--scheme KEY[,KEY], required: the ones the person's profile tag names, ADR-0062; a run leaving
+Schemes (--scheme KEY[,KEY], required: the ones the person's profile tag names, ADR-0082; a run leaving
 one out is refused, an extra key only masks more; in a care folder with people, --inbox must be in a tray). Each key
 is a row of id-schemes.tsv, the number list guard L10 also reads, which gives its OCR language
 (--lang's default joins the rows' languages with '+'); SCHEMES below holds the detection facts. A DOB
 is required only when a selected scheme needs one ('pl-id'). These are public facts of the schemes,
 not personal data. Another scheme: a row in the list and an entry here, together.
---covered-by-hand (ADR-0076): the profile's tag names the key `unlisted` (ADR-0077), and the operator
-covered that number, not on the list, by hand on every page before
-scanning, with any printed code that may hold it. It stands in place of --scheme, with --lang naming the documents' language, or beside it for
-a person who also has a listed number. The run looks for no unlisted number; the operator's look-over
-is the check of the covering.
+--covered-by-hand (ADR-0082) stands in place of --scheme, or beside it: topics/pipeline.md, *Masking*.
   'pl-id'    the Polish 11-digit national identity number. Prefix = YYMMDD of the DOB with the century
              encoded in the month field (+0 for 1900s, +20 for 2000s, +80 for 1800s); checksum weights
              1,3,7,9,1,3,7,9,1,3, check digit = (10 - sum mod 10) mod 10.
@@ -152,16 +139,7 @@ TOOL_VERSION = '3.4.0'
 SCHEMA_VERSION = 3  # HO-09: strict, versioned manifest/approval schema; v2 (permissive) is rejected closed
 MIN_PYTHON = (3, 8)  # os.replace/tempfile behavior relied on below is stable from 3.6+; pin 3.8 as a floor
 
-# ---- documented exit-status contract (handover 04) ----
-# 0  = clean local processing, zero flags/errors anywhere -> AWAITING_OPERATOR. NOT approval.
-# 10 = HOLD: >=1 page carries a fail-closed flag (label/near-empty/non-converged/checksum-only/
-#      orientation/low-confidence/darkened read unreadable/bare number only),
-#      but no hard tool/process failure -> AWAITING_OPERATOR, but never treat as clean.
-# 11 = ERROR: >=1 document/page hit a hard failure (render/page-count/tool/process) -> some or
-#      all pages of that document are NOT in --redacted/<doc>/ pending a rerun.
-# 12 = empty input: --inbox held zero *.pdf files. An error, not a successful zero-document run.
-# 64 = invalid invocation (bad CLI args / missing executables) — nothing was processed.
-# 65 = run-state error (e.g. run-scoped directory collision) — extremely unlikely; investigate host.
+# ---- documented exit-status contract (handover 04; what each means: topics/pipeline.md) ----
 EXIT_OK_AWAITING_OPERATOR = 0
 EXIT_HOLD = 10
 EXIT_PROCESS_ERROR = 11
@@ -185,7 +163,7 @@ KNOWN_DOC_ERRORS = DOC_ERROR_STATES | ERROR_FLAGS                 # doc-level er
 KNOWN_REASONS = {'id-prefix', 'id-prefix-fuzzy', 'id-checksum', 'id-checksum-fuzzy',
                  'id-label-proximity', 'id-low-confidence', 'id-shape', 'id-shape-fuzzy', 'id-shape-bare',
                  'id-last-four', 'id-known', 'id-known-fuzzy', 'personal-detail'}
-ALL_RULES = ('prefix', 'checksum', 'label', 'lowconf')        # every run uses every rule (ADR-0081)
+ALL_RULES = ('prefix', 'checksum', 'label', 'lowconf')        # every run uses every rule (ADR-0082)
 MAX_ITERS = 5                                                  # verify-and-remask passes before a page HOLDs
 
 # opaque per-document identity: doc-<first 16 hex of the input PDF's sha256>. Carries ZERO bytes
@@ -303,7 +281,7 @@ def _us_ssn_match(text, fuzzy):
 # opens with (a token scheme has none). labels: (label, strong) — a strong one holds a page where
 # no number is near it; the operator's own --label-token is separate and stays local. needs_known: the
 # number holds no date, so a run searches the person's own number from their identity file instead of its
-# shape (ADR-0074), and refuses without one.
+# shape (ADR-0082), and refuses without one.
 SCHEMES = {
     'pl-id': dict(window='sliding', lengths=(11,), dob_prefix=_pl_id_prefix, checksum_ok=_pl_id_checksum_ok,
                   labels=()),
@@ -332,10 +310,10 @@ class ToolError(RuntimeError):
         self.reason = reason
         super().__init__(f'{stage}: {reason}')
 
-def run_checked(cmd, stage, outputs=(), min_size=1, allow_rc=(0,)):
+def run_checked(cmd, stage, outputs=()):
     """Run an external command and validate it before trusting its effects. Checks: the
-    executable actually ran, its return code is in allow_rc, and every path in `outputs`
-    exists, is at least `min_size` bytes, and was written/touched no earlier than this call
+    executable actually ran, it exited 0, and every path in `outputs`
+    exists, is not empty, and was written/touched no earlier than this call
     started (freshness — a stale pre-existing file at the expected path must never be mistaken
     for this call's output). Raises ToolError on any violation; never returns a path that was
     merely requested rather than verified."""
@@ -346,7 +324,7 @@ def run_checked(cmd, stage, outputs=(), min_size=1, allow_rc=(0,)):
         raise ToolError(stage, 'executable not found')
     except subprocess.TimeoutExpired:
         raise ToolError(stage, 'timed out')
-    if r.returncode not in allow_rc:
+    if r.returncode != 0:
         raise ToolError(stage, f'nonzero exit ({r.returncode})')
     for p in outputs:
         if not os.path.exists(p):
@@ -355,7 +333,7 @@ def run_checked(cmd, stage, outputs=(), min_size=1, allow_rc=(0,)):
             st = os.stat(p)
         except OSError:
             raise ToolError(stage, 'expected output unreadable')
-        if st.st_size < min_size:
+        if st.st_size == 0:
             raise ToolError(stage, 'expected output empty')
         if st.st_mtime < t0 - FRESHNESS_SLOP_S:
             raise ToolError(stage, 'expected output stale (predates this command)')
@@ -710,7 +688,7 @@ def known_match(digits):
     return lambda win: len(win) == len(digits) and sum(a != b for a, b in zip(win, digits)) <= KNOWN_MAX_OFF
 
 def _known_hits(words, lines, lh, digits):
-    """A person's own number, recorded in their identity file (ADR-0074): the sliding window with the
+    """A person's own number, recorded in their identity file (ADR-0082): the sliding window with the
     whole number as its prefix, on each line and across a line that continues it, strict and through
     confusables, and a faint word taking part in one."""
     L, match = len(digits), known_match(digits)
@@ -748,16 +726,14 @@ def _sliding_hits(words, good, lines, lh, sch, prefix):
                                                              sch['checksum_ok'], lh))
     return hits
 
-def detect(words, W, H, prefix, label_token=None, scheme='pl-id', label_boxes=None,
-           dob=None, known=None):
+def detect(words, W, H, prefix, label_token=None, scheme='pl-id', label_boxes=None, known=None):
     """Return (hits, label_seen, label_no_candidate); hits=[{box,reason}]. No text leaves here.
     Reasons: id-prefix / id-prefix-fuzzy / id-checksum / id-checksum-fuzzy / id-label-proximity /
     id-low-confidence / id-shape / id-shape-fuzzy / id-shape-bare / id-last-four (no digits). `scheme`
-    is one key or several joined by commas; `prefix` is the sliding scheme's; `dob` is accepted for callers
-    and unused, since no token scheme carries a date. A `label_boxes` list gets each printed label that can hold the page as (box,
-    number found near it). `known` maps a scheme to the person's own number (digits): searched whole, it
-    replaces that scheme's shape rules (ADR-0074)."""
-    keys = [k for k in (scheme or '').split(',') if k]   # none: covered by hand (ADR-0076)
+    is one key or several joined by commas; `prefix` is the sliding scheme's. A `label_boxes` list gets each
+    printed label that can hold the page as (box, number found near it). `known` maps a scheme to the
+    person's own number (digits): searched whole, it replaces that scheme's shape rules (ADR-0082)."""
+    keys = [k for k in (scheme or '').split(',') if k]   # none: covered by hand (ADR-0082)
     known = {k: v for k, v in (known or {}).items() if k in keys}
     good = [w for w in words if w['conf'] >= CONF_MIN]
     lh = median([w['height'] for w in good]) or max(1, H // 80)
@@ -803,7 +779,7 @@ def detect(words, W, H, prefix, label_token=None, scheme='pl-id', label_boxes=No
         label_no_candidate = label_no_candidate or no_cand
     return hits, label_seen, label_no_candidate
 
-# ---- one page read for the identity tool (ADR-0074): the number beside its label, and the self-check ----
+# ---- one page read for the identity tool (ADR-0082): the number beside its label, and the self-check ----
 
 def page_words(pdf, page, lang, wdir, dpi=300):
     """(words, W, H, png) of one PDF page, rendered, turned upright and read in `wdir` (the caller's
@@ -938,7 +914,7 @@ def faint_hits(png, wdir, stem, a, W, H, known, label_token=None):
         labels = []
         hits, _, _ = detect(parse_tsv(ocr_tsv(dark, os.path.join(wdir, stem + '_dark.tsv'), a.lang)),
                             W, H, a.prefix, label_token=label_token, scheme=a.scheme,
-                            label_boxes=labels, dob=a.dob, known=getattr(a, 'known', None))
+                            label_boxes=labels, known=getattr(a, 'known', None))
     finally:
         for p in (tmp, dark):
             try:
@@ -958,10 +934,8 @@ def osd(png):
     OSD_UNRELIABLE page HOLD by the caller — 'no parse' is NEVER silently treated as orientation 0
     with confidence, and orientation uncertainty is not swallowed as reliable."""
     try:
-        r = run_checked(['tesseract', png, 'stdout', '--psm', '0'], stage='osd', allow_rc=(0, 1, 2))
-    except ToolError:
-        return 0, 0.0, True
-    if r.returncode != 0:                       # a nonzero OSD return is unreliable, output or not
+        r = run_checked(['tesseract', png, 'stdout', '--psm', '0'], stage='osd')
+    except ToolError:                           # a nonzero OSD return is unreliable, output or not
         return 0, 0.0, True
     deg = conf = None
     for line in (r.stdout + '\n' + r.stderr).splitlines():
@@ -1016,6 +990,15 @@ def _sha256_file(path):
         for chunk in iter(lambda: f.read(1 << 16), b''):
             h.update(chunk)
     return h.hexdigest()
+
+def iter_docs(root, name, doc=None):
+    """The regular, unlinked `name` file of each document directory under `root` (of `doc` alone when given)."""
+    try:
+        entries = [doc] if doc else sorted(e for e in os.listdir(root) if not e.startswith('.'))  # .staging etc.
+    except OSError:
+        return []
+    paths = [os.path.join(root, e, name) for e in entries]
+    return [p for p in paths if os.path.isfile(p) and not os.path.islink(p)]
 
 # open flags for descriptor-based reads: never follow a symlink at the final component,
 # and never block on a FIFO smuggled in at a regular file's path — open, then let fstat decide.
@@ -1210,6 +1193,12 @@ def _validate_dir_artifacts(directory, page_numbers, extra_allowed):
             e.append('a page artifact is not a regular file')
     return e
 
+def _page_number_errors(seen, what):
+    return [m for bad, m in ((len(set(seen)) != len(seen), 'duplicate %spage numbers' % what),
+                             (seen != sorted(seen), '%spage numbers are out of order' % what),
+                             (sorted(seen) != list(range(1, len(seen) + 1)),
+                              '%spage numbers are not a contiguous 1..N set' % what)) if bad]
+
 def validate_document_manifest(man, doc_dir, require_awaiting=True):
     """THE canonical document-manifest validator (HO-09 item 2), used by approval and any
     pre-consumption check. Returns a list of sanitized (category-only) error strings; empty == the
@@ -1347,12 +1336,7 @@ def validate_document_manifest(man, doc_dir, require_awaiting=True):
                 e.append('malformed page counter')
 
     if seen:
-        if len(set(seen)) != len(seen):
-            e.append('duplicate page numbers')
-        if seen != sorted(seen):
-            e.append('page numbers are out of order')
-        if sorted(seen) != list(range(1, len(seen) + 1)):
-            e.append('page numbers are not a contiguous 1..N set')
+        e.extend(_page_number_errors(seen, ''))
         e.extend(_validate_dir_artifacts(doc_dir, seen, {'manifest.json'}))
     return e
 
@@ -1420,14 +1404,7 @@ def validate_approval_attestation(app, approved_dir):
         if not (isinstance(p.get('sha256'), str) and _HEX64_RE.match(p.get('sha256', ''))):
             e.append('malformed approval page hash')
         seen.append(pn)
-    if seen:
-        if len(set(seen)) != len(seen):
-            e.append('duplicate approval page numbers')
-        if seen != sorted(seen):
-            e.append('approval page numbers are out of order')
-        if sorted(seen) != list(range(1, len(seen) + 1)):
-            e.append('approval page numbers are not a contiguous 1..N set')
-    return e
+    return e + _page_number_errors(seen, 'approval ')
 
 def _doc_has_error(rec):
     return bool(rec.get('error')) or any(
@@ -1464,7 +1441,7 @@ def process_pdf(pdf, input_sha, a, run_id, render_run, work_run):
                tool_version=TOOL_VERSION, run_id=run_id, doc=doc,
                input_sha256=input_sha, created_utc=_utcnow(),
                n_pages=0, expected_pages=None, pages=[], error=None, notes=[])
-    # what was masked, for the look-over and the record: private mode's masking ran (ADR-0081)
+    # what was masked, for the look-over and the record: private mode's masking ran (ADR-0082)
     if getattr(a, 'fuller', None) is not None:
         rec['notes'].append('FULLER_MASKING')
         rec['masking_model'] = a.masking_model
@@ -1533,7 +1510,7 @@ def process_pdf(pdf, input_sha, a, run_id, render_run, work_run):
             plain_labels = []
             hits, label_seen, label_no_cand = detect(
                 words, W, H, a.prefix, label_token=a.label_token, scheme=a.scheme,
-                label_boxes=plain_labels, dob=a.dob, known=getattr(a, 'known', None))
+                label_boxes=plain_labels, known=getattr(a, 'known', None))
             faint, dark_labels, dark_unread = faint_hits(work_png, wdir, f'p{pno}', a, W, H, hits, a.label_token)
             hits += faint
             # a label only the darkened read sees, with no number near it: wherever the plain read saw others
@@ -1559,8 +1536,7 @@ def process_pdf(pdf, input_sha, a, run_id, render_run, work_run):
             for iters in range(1, MAX_ITERS + 1):
                 bhits, _, _ = detect(
                     parse_tsv(ocr_tsv(out, os.path.join(wdir, f'p{pno}_v{iters}.tsv'), a.lang)),
-                    W, H, a.prefix, label_token=None, scheme=a.scheme, dob=a.dob,
-                    known=getattr(a, 'known', None))
+                    W, H, a.prefix, label_token=None, scheme=a.scheme, known=getattr(a, 'known', None))
                 vfaint, _, vunread = faint_hits(out, wdir, f'p{pno}_v{iters}', a, W, H, bhits)
                 bhits += vfaint
                 dark_unread = dark_unread or vunread
@@ -1574,7 +1550,7 @@ def process_pdf(pdf, input_sha, a, run_id, render_run, work_run):
                     masks.append(pad_clamp(h['box'], W, H, wide))
                 burn(work_png, masks, out)
 
-            # private mode's masking (fuller_masking.py, ADR-0081), after the number's own verify loop: the rules
+            # private mode's masking (fuller_masking.py, ADR-0082), after the number's own verify loop: the rules
             # layer and the local model only add masks and holds, on the same render and first-pass OCR
             fuller_flags = []
             if getattr(a, 'fuller', None) is not None:
@@ -1653,18 +1629,18 @@ def build_arg_parser():
                                   "folder it comes from the tray owner's identity file and is refused here")
     ap.add_argument('--number-from-identity', metavar='PERSON_FOLDER',
                     help="a development tree's invented person folder whose identity file holds the number (a scheme "
-                         "whose number holds no date: ADR-0074); in a care folder the tray owner's file is read and "
+                         "whose number holds no date: ADR-0082); in a care folder the tray owner's file is read and "
                          "this is refused")
     ap.add_argument('--scheme', default=None, type=_scheme_keys, metavar='KEY[,KEY]',
-                    help="the identifier schemes the person's profile tag names (no default: ADR-0062); "
+                    help="the identifier schemes the person's profile tag names (no default: ADR-0082); "
                          "known: " + _shipped_schemes())
     ap.add_argument('--covered-by-hand', action='store_true',
                     help="the person's private-mode tag names the key unlisted, and the operator "
-                         "covered it by hand on every page before scanning (ADR-0076); in place of --scheme "
+                         "covered it by hand on every page before scanning (ADR-0082); in place of --scheme "
                          "it needs --lang")
     ap.add_argument('--papers', choices=sorted(PAPERS), default=None,
                     help="a private-mode person's papers, the operator's word, when their private-mode line names "
-                         "both numbers or a number not on the list (ADR-0081); otherwise the line decides")
+                         "both numbers or a number not on the list (ADR-0082); otherwise the line decides")
     ap.add_argument('--label-token', default=None,
                     help='the ID label exactly as printed on documents (enables the label rule)')
     ap.add_argument('--dpi', type=int, default=300, help='render DPI (~2x the scan density; more is blur)')
@@ -1767,7 +1743,7 @@ def validate_args(a):
     table = None
     try:
         table = id_schemes.load()
-        if any(k not in table for k in keys):     # a scheme comes with its row (ADR-0062)
+        if any(k not in table for k in keys):     # a scheme comes with its row (ADR-0082)
             errs.append('--scheme is not in the private-mode number list (id-schemes.tsv)')
             table = None
     except id_schemes.SchemeError as e:
@@ -1817,7 +1793,7 @@ def _tray(inbox):
     NOT_A_TRAY when it has people and --inbox is in none of their trays; UNREADABLE on any other error, or when it
     is in more than one person's tray. person: the folder of the one person whose tray it is, or None. A tray is
     known by the directory itself (device and inode) among the resolved --inbox and the folders above it, never by
-    the names in the path given; a path not known as a tray refuses (ADR-0077: fail toward refusing, never skip)."""
+    the names in the path given; a path not known as a tray refuses (ADR-0082: fail toward refusing, never skip)."""
     try:
         handles = sorted(os.listdir(PATIENTS))
     except FileNotFoundError:
@@ -1854,7 +1830,7 @@ def _tray(inbox):
         return UNREADABLE, person
 
 def _schemes_cover_tag(data, keys, covered_by_hand):
-    """ADR-0077: a run on a private-mode person's intake tray leaves out no key the profile's tag names
+    """ADR-0082: a run on a private-mode person's intake tray leaves out no key the profile's tag names
     (every row of the list when no exact tag is read): a key left out would leave that number unmasked.
     The key `unlisted` is named by --covered-by-hand. An extra key only masks more. Exact tokens only: the
     marker and id_schemes.profile_schemes. `data` is _tray's profile answer (NOT_A_TRAY is refused before).
@@ -1884,7 +1860,7 @@ def _left_out(data, keys):
     return [k for k in named if k != id_schemes.UNLISTED and k not in keys]
 
 def _covered_by_hand_allowed(data, keys):
-    """ADR-0076, ADR-0077: --covered-by-hand only for a person whose exact tag names the key `unlisted`, and
+    """ADR-0082: --covered-by-hand only for a person whose exact tag names the key `unlisted`, and
     never in place of a number the tag names: every other tagged key must be among the run's --scheme keys.
     `data` is _tray's profile answer for --inbox. No profile found or read, or an unreadable tag: False."""
     if not isinstance(data, bytes):
@@ -1898,7 +1874,7 @@ def _covered_by_hand_allowed(data, keys):
 IDENTITY_UNREADABLE = ("this person's identity file cannot be used (%s): the operator repairs it, or restores it "
                        "from a backup; the tool does not guess round it; no page was read")
 
-# ADR-0081: a private-mode person's papers pick the reading (the number list's row for its language, the prompt
+# ADR-0082: a private-mode person's papers pick the reading (the number list's row for its language, the prompt
 # and the rules). The private-mode line decides them when it names one of these numbers alone; otherwise the
 # operator says, per batch, and the session passes the answer as --papers.
 PAPERS = {'pl': 'pl-id', 'us': 'us-ssn'}
@@ -1914,11 +1890,8 @@ def _papers_from_line(profile):
     return None
 
 
-IDENTITY_FILE = id_schemes.IDENTITY_NAME
-
-
 def _private_masking_setup(a, profile, keys, person):
-    """Private mode is one level (ADR-0081): for a person whose profile carries the marker, every run masks
+    """Private mode is one level (ADR-0082): for a person whose profile carries the marker, every run masks
     every listed kind of detail, after the number. Refuses (returns the one line, else None) a run without the
     papers it needs, without the printed ID label, with fewer than every number rule, read in another language
     than its papers', or on a Mac where the step cannot run, and a person whose name and date of birth are not
@@ -1973,9 +1946,6 @@ def _private_masking_setup(a, profile, keys, person):
     try:
         a.fuller_client = fuller_masking.preflight()
     except fuller_masking.Unavailable as e:
-        if not e.installable:
-            return ('private mode cannot mask on this Mac now: %s; private mode cannot mask on this Mac until a '
-                    'measured model is installed; the pages wait; no page was read' % e)
         return ('private mode cannot mask on this Mac now: %s. Start or install it (bash '
                 'tools/private-mode/check-setup.sh names the command); the pages wait; no page was read' % e)
     a.fuller = fuller_masking
@@ -2098,11 +2068,11 @@ def run_pipeline(a):
         # to exit 65 — the message must not carry a path even in-process)
         raise RuntimeError('run-scoped directory collision')
 
-    def _failed_rec(error, error_type=None, state='FAILED', notes=None):
+    def _failed_rec(error, error_type=None, notes=None):
         return dict(schema_version=SCHEMA_VERSION, kind='document-manifest', tool=TOOL_NAME,
                     tool_version=TOOL_VERSION, run_id=run_id, doc='doc-' + secrets.token_hex(8),
                     input_sha256='0' * 64, created_utc=_utcnow(), n_pages=0, expected_pages=None,
-                    pages=[], error=error, state=state, notes=notes or [],
+                    pages=[], error=error, state='FAILED', notes=notes or [],
                     **({'error_type': error_type} if error_type else {}))
 
     results = []
@@ -2147,11 +2117,8 @@ def run_pipeline(a):
             # the 64-bit id prefix must NOT be silently dropped here — they fall through to
             # process_pdf, collide on the run-scoped makedirs(exist_ok=False), and fail CLOSED as a
             # documented PROCESS_ERROR / run ERROR (operator alerted), never a silent "duplicate".
-            results.append(dict(schema_version=SCHEMA_VERSION, kind='document-manifest', tool=TOOL_NAME,
-                                tool_version=TOOL_VERSION, run_id=run_id, doc=doc_id,
-                                input_sha256=input_sha, created_utc=_utcnow(), n_pages=0,
-                                expected_pages=None, pages=[], error=None, state='SKIPPED_DUPLICATE',
-                                notes=['byte-identical to an earlier input this run; processed once']))
+            results.append(dict(_failed_rec(None, notes=['byte-identical to an earlier input this run; processed once']),
+                                doc=doc_id, input_sha256=input_sha, state='SKIPPED_DUPLICATE'))
             docmap.setdefault(doc_id, basename)
             try:
                 os.unlink(snap_pdf)   # duplicate's snapshot is unneeded; best-effort, run-owned
@@ -2195,12 +2162,8 @@ def run_pipeline(a):
     except OSError:
         pass
 
-    any_error = any(
-        r.get('error') in DOC_ERROR_STATES or r.get('error') == 'PROCESS_ERROR' or
-        any(f in ERROR_FLAGS for p in r.get('pages', []) for f in p.get('flags', []))
-        for r in results)
     any_hold = any(f in HOLD_FLAGS for r in results for p in r.get('pages', []) for f in p.get('flags', []))
-    if any_error:
+    if any(_doc_has_error(r) for r in results):
         run_result, exit_code = 'ERROR', EXIT_PROCESS_ERROR
     elif any_hold:
         run_result, exit_code = 'HOLD', EXIT_HOLD
@@ -2216,7 +2179,7 @@ def main(argv=None):
 
     ap = build_arg_parser()
     a = ap.parse_args(argv)
-    a.scheme = a.scheme or ''                     # none named: --covered-by-hand alone (ADR-0076)
+    a.scheme = a.scheme or ''                     # none named: --covered-by-hand alone (ADR-0082)
     keys = [k for k in a.scheme.split(',') if k]
     if not keys and not a.covered_by_hand:
         ap.error('one of the arguments --scheme --covered-by-hand is required')
@@ -2262,7 +2225,7 @@ def main(argv=None):
             print(f'ABORT (invalid invocation): {e}')
         return EXIT_INVALID_INVOCATION
     if isinstance(profile, bytes) and id_schemes.MARK.encode('utf-8') in profile:
-        try:                                   # ADR-0079: the private-mode line is read by one structural rule
+        try:                                   # ADR-0082: the private-mode line is read by one structural rule
             id_schemes.profile_schemes(profile, id_schemes.load())
         except id_schemes.SchemeError as e:    # category and line number only, never the line's text
             if e.code != 'LIST':
@@ -2348,7 +2311,7 @@ def main(argv=None):
         print(f"  {r['doc'][:32]:32s}  pages={r.get('n_pages', 0):2d}  masked={tot:2d}"
               f"  rot={rot}  flags={allflags if allflags else '-'}  {r.get('error') or ''}")
     if a.covered_by_hand:
-        print('note: covered by hand (ADR-0076): this run looked for no number that is not on the list; '
+        print('note: covered by hand (ADR-0082): this run looked for no number that is not on the list; '
               'the operator checks on every page that their covering hides it')
     if run_result == 'CLEAN':
         print('STATE: AWAITING_OPERATOR (clean local processing). NEXT: operator eyeballs every '

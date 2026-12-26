@@ -56,8 +56,20 @@ def _ask(tid, questions, ts="2026-10-18T10:00:00.000Z", sidechain=False):
                  "input": {"questions": questions}}]}}
 
 
-def _answer(tid, questions, answers, ts="2026-10-18T10:01:00.000Z", annotations=None, error=False):
-    tur = {"questions": questions, "answers": answers}
+# The client's own texts for a question left open, whole, as the desktop app writes them.
+SKIPPED = "[No preference]"
+DISMISSED = "[User dismissed — do not proceed, wait for next instruction]"
+MESSAGED = ("[User did not answer this question — they sent a message instead. Treat that message as "
+            "their response; do not re-ask.]")
+LEFT = ("The user did not answer this question. Make a reasonable assumption and carry on, but tell the "
+        "user what assumption you made.")
+
+
+def _answer(tid, questions, answers, ts="2026-10-18T10:01:00.000Z", annotations=None, error=False,
+            **more):
+    tur = dict({"questions": questions, "answers": answers}, **more)
+    if answers is None:
+        del tur["answers"]
     if annotations:
         tur["annotations"] = annotations
     return {"parentUuid": "p", "isSidechain": False, "type": "user", "timestamp": ts,
@@ -122,9 +134,20 @@ class Base(unittest.TestCase):
         _write_transcript(self.transcript, recs + list(extra))
         return recs
 
+    def left_open(self):
+        """One call: an answered question, one per client text, one answered with an image alone, and a
+        typed reply. Returns the client's texts for the questions left open."""
+        texts = [SKIPPED, DISMISSED, MESSAGED, LEFT, "(notes only)", "", "(Image attached)"]
+        qs = [_q("Dose?")] + [_q("Open %d?" % i) for i in range(len(texts))]
+        answers = dict({"Dose?": "Yes"}, **{"Open %d?" % i: t for i, t in enumerate(texts)})
+        _write_transcript(self.transcript, [
+            _ask("toolu_A", qs), _answer("toolu_A", qs, answers, response="Only the evening one,\nas agreed",
+                                         annotations={"Open 4?": {"notes": "ask her sister"}})])
+        return texts[:-1]
+
     def file(self, handle=HANDLE, transcript=None, **kw):
         r = ic.file_interview(self.root, handle, transcript or self.transcript, **kw)
-        return r["path"], r["calls"]
+        return r["files"][0]
 
     def person(self, handle, pid):
         pdir = os.path.join(self.root, "patients", handle)
@@ -151,7 +174,7 @@ class ReadCalls(Base):
         self.assertEqual(items[0], ["1.1", "Which doses now?", [TRICKY[0]], "they checked the box"])
         # a several-choice answer stays a list; typed text with a comma is never split
         self.assertEqual(items[1][2], ["Pain", "Fever, mostly at night"])
-        self.assertEqual([it[2] for it in items[2:]], [[a] for a in TRICKY])
+        self.assertEqual([it[2] for it in items[2:]], [[a] if a else [] for a in TRICKY])
 
     def test_declined_duplicate_unmatched_and_sidechain_calls(self):
         q = [_q("Same?"), _q("Same?")]
@@ -178,6 +201,178 @@ class ReadCalls(Base):
         _, items = ic.parse_file(_read(path))
         self.assertEqual(items[0][2], ["Pain, Fever"])
         self.assertIn("as given; may join several choices", _read(path))
+
+
+class LeftOpen(Base):
+    """What the client writes for a question left open is never filed as the operator's answer, and
+    what the operator typed instead of answering always is."""
+
+    def calls(self, *records):
+        _write_transcript(self.transcript, records)
+        return ic.read_calls(self.transcript)
+
+    def test_the_clients_own_texts_are_filed_as_the_clients(self):
+        texts = self.left_open()
+        path, calls = self.file()
+        text = _read(path)
+        _, items = ic.parse_file(text)
+        self.assertEqual(items, ic.canonical(calls))
+        self.assertEqual([it[2] for it in items], [["Yes"]] + [[]] * len(texts)
+                         + [["(Image attached)"], ["Only the evening one,\nas agreed"]])
+        self.assertEqual(items[5][3], "ask her sister")
+        for t in texts:
+            self.assertIn("\nanswer: none recorded\n\nthe client's own text for a question left open, "
+                          "not an answer:\n```client\n%s\n```\n" % t, text)
+        self.assertEqual(text.count("answer (typed by the operator):"), 1)          # the image
+        self.assertEqual(ic.verify(path, config_dir=self.cfg)[0], [])
+        self.assertEqual(self.l13(), [])
+
+    def test_an_operators_words_that_only_look_like_the_clients_stay_an_answer(self):
+        q = [_q("A?"), _q("B?", labels=("[No preference]", "Other"))]
+        call, = self.calls(_ask("toolu_A", q), _answer("toolu_A", q, {
+            "A?": "[No preference] but not in the morning", "B?": "[No preference]"}))
+        self.assertEqual([it[2] for it in ic.canonical([call])],
+                         [["[No preference] but not in the morning"], ["[No preference]"]])
+
+    def test_the_clients_mark_on_a_question_decides_whatever_its_text(self):
+        q = [_q("A?"), _q("B?"), _q("C?"), _q("D?")]
+        call, = self.calls(_ask("toolu_A", q), _answer(
+            "toolu_A", q, {"A?": "Yes", "B?": "reworded", "C?": "Yes", "D?": "Yes"},
+            annotations={"A?": {"unanswered": "a mark the client does not define"},
+                         "B?": {"unanswered": "skipped"}, "C?": {"unanswered": "dismissed"},
+                         "D?": {"unanswered": "replied_in_chat"}}))
+        self.assertEqual([it[2] for it in ic.canonical([call])], [["Yes"], [], [], []])
+
+    def test_a_note_alone_or_a_reply_to_a_repeated_question_is_filed(self):
+        same = [_q("Same?"), _q("Same?")]
+        calls = self.calls(
+            _ask("toolu_A", [_q("A?")]),
+            _answer("toolu_A", [], {"A?": "(notes only)"}, annotations={"A?": {"notes": "since May"}}),
+            _ask("toolu_B", same), _answer("toolu_B", same, {}, response="both since May"),
+            _ask("toolu_C", same), _answer("toolu_C", same, {}, annotations={"Same?": {"notes": "x"}}),
+            _ask("toolu_D", [_q("D?")]), _answer("toolu_D", [], {}, annotations={"Z?": {"notes": "x"}}))
+        self.assertEqual([c["status"] for c in calls], ["answered", "answered", "duplicate-question",
+                                                        "answer-without-question"])
+
+    def test_a_typed_reply_alone_is_filed_word_for_word(self):
+        q = [_q("Which dose?"), _q("Since when?")]
+        for answers in ({}, None):                            # the client writes either
+            with self.subTest(answers=answers):
+                self.calls(_ask("toolu_A", q),
+                           _answer("toolu_A", q, answers, response=" 2,5 mg\n```\nsince Tuesday"))
+                path, _ = self.file(do_register=False)
+                _, items = ic.parse_file(_read(path))
+                self.assertEqual(items[-1], ["1.3", "", [" 2,5 mg\n```\nsince Tuesday"], None])
+                self.assertEqual(ic.verify(path, config_dir=self.cfg)[0], [])
+                text = _read(path).replace("2,5 mg", "25 mg")
+                with open(path, "w", encoding="utf-8", newline="") as fh:
+                    fh.write(text)
+                self.assertTrue(ic.verify(path, transcript=False)[0])
+                os.unlink(path)
+
+    def test_a_call_nobody_answered_is_unanswered(self):
+        q = [_q("A?")]
+        recs = []
+        for i, (answers, more) in enumerate([
+                ({"A?": SKIPPED}, {}), ({"A?": DISMISSED}, {}), ({}, {}), (None, {"response": " "}),
+                ({"A?": " "}, {})]):
+            recs += [_ask("toolu_%d" % i, q), _answer("toolu_%d" % i, q, answers, **more)]
+        self.assertEqual({c["status"] for c in self.calls(*recs)}, {"unanswered"})
+        with self.assertRaises(ic.CaptureError):
+            self.file()
+
+    def test_a_card_that_timed_out_is_named_and_not_filed(self):
+        q = [_q("A?")]
+        self.calls(_ask("toolu_A", q), _answer("toolu_A", q, {"A?": "Yes"}, afkTimeoutMs=60000),
+                   _ask("toolu_B", q), _answer("toolu_B", q, {"A?": "No"}))
+        r = ic.file_interview(self.root, HANDLE, self.transcript)
+        self.assertEqual([c["n"] for c in r["files"][0][1]], [2])
+        self.assertEqual([(c["n"], c["status"]) for c in r["skipped"]], [(1, "timed-out")])
+
+    def test_a_malformed_question_does_not_stop_the_other_calls(self):
+        q = [_q("A?")]
+        calls = self.calls(_ask("toolu_A", [None] + q), _answer("toolu_A", q, {}, error=True),
+                           _ask("toolu_B", q), _answer("toolu_B", q, {"A?": "No"}))
+        self.assertEqual([c["questions"] for c in calls], [q, q])           # `list` reads every one
+        self.assertEqual([c["n"] for c in self.file()[1]], [2])
+
+
+class OneFilePerDay(Base):
+    def days(self):
+        q = [_q("Late?")]
+        recs = []
+        # UTC+3: the second call is answered at 00:01 on the 19th, the third on the 20th
+        for i, at in enumerate(("2026-10-18T20:59:00.000Z", "2026-10-18T21:01:00.000Z",
+                                "2026-10-20T08:00:00.000Z", "2026-10-20T09:00:00.000Z")):
+            recs += [_ask("toolu_%d" % i, q, at), _answer("toolu_%d" % i, q, {"Late?": "Yes"}, at)]
+        _write_transcript(self.transcript, recs)
+
+    def folder(self):
+        return sorted(os.listdir(os.path.join(self.pdir, "med", "sources", "interviews")))
+
+    NAMES = ["2026-10-%d__interview__on-screen.md" % d for d in (18, 19, 20)]
+
+    def test_each_local_day_gets_its_own_file_in_one_filing(self):
+        self.days()
+        r = ic.file_interview(self.root, HANDLE, self.transcript, confirmed=True)
+        self.assertEqual([(os.path.basename(p), [c["n"] for c in calls]) for p, calls in r["files"]],
+                         list(zip(self.NAMES, ([1], [2], [3, 4]))))
+        for p, _ in r["files"]:
+            self.assertEqual(ic.verify(p, config_dir=self.cfg)[0], [])
+        with open(r["files"][1][0], encoding="utf-8") as fh:    # 21:01 UTC on the 18th
+            self.assertIn("\n## Call 2 — answered 2026-10-19 00:01 +03:00\n", fh.read())
+        self.assertEqual(self.l13(), [])
+        confirmed = [r["source_relpath"] for r in self.manifest()
+                     if "operator-confirmed" in json.dumps(r)]
+        self.assertEqual({os.path.basename(p) for p in confirmed}, set(self.NAMES))
+        with self.assertRaises(ic.CaptureError):              # and none is left to file
+            self.file()
+
+    def test_each_day_is_local_across_a_clock_change(self):
+        os.environ["TZ"] = "Europe/Warsaw"                    # back one hour on 2026-10-25
+        time.tzset()
+        q, recs = [_q("Late?")], []
+        for i, at in enumerate(("2026-10-24T10:00:00Z", "2026-10-25T22:30:00Z", "2026-10-26T22:30:00Z")):
+            recs += [_ask("toolu_%d" % i, q, at), _answer("toolu_%d" % i, q, {"Late?": "Yes"}, at)]
+        _write_transcript(self.transcript, recs)
+        r = ic.file_interview(self.root, HANDLE, self.transcript, until="2026-10-25")
+        self.assertEqual([os.path.basename(p)[:10] for p, _ in r["files"]], ["2026-10-24", "2026-10-25"])
+        path, _ = self.file()
+        self.assertEqual(os.path.basename(path)[:10], "2026-10-26")
+
+    def test_a_refusal_leaves_no_day_behind(self):
+        self.days()
+        self.file(numbers=[1])
+        with open(os.path.join(self.pdir, "med", "sources", "stray.pdf"), "wb") as fh:
+            fh.write(b"not inventoried")
+        with self.assertRaises(ic.LedgerRefused):
+            self.file()
+        self.assertEqual(self.folder(), self.NAMES[:1])
+
+    def test_a_failed_write_leaves_no_day_behind(self):
+        self.days()
+        real, seen = ic._write_whole, []
+
+        def second_fails(path, text, tmpdir):
+            seen.append(path)
+            if len(seen) == 2:
+                raise OSError("disk full")
+            real(path, text, tmpdir)
+        ic._write_whole = second_fails
+        self.addCleanup(setattr, ic, "_write_whole", real)
+        with self.assertRaises(OSError):
+            self.file()
+        self.assertEqual(self.folder(), [])
+
+    def test_the_cli_names_every_file_and_its_citation(self):
+        self.days()
+        out = io.StringIO()
+        with redirect_stdout(out):
+            code = main(["--root", self.root, "file", HANDLE, "--transcript", self.transcript])
+        self.assertEqual(code, 0)
+        for name in self.NAMES:
+            self.assertIn(name, out.getvalue())
+            self.assertIn("`(operator, %s, B)`" % name[:-3], out.getvalue())
 
 
 class FileAndRegister(Base):
@@ -374,7 +569,7 @@ class RedTeamFindings(Base):
         orphan, _ = self.file(numbers=[2], do_register=False)    # written, never inventoried
         self.assertTrue(self.l13())                               # L13 red, as after a crash
         r = ic.file_interview(self.root, HANDLE, self.transcript)
-        self.assertEqual(r["path"], None)
+        self.assertEqual(r["files"], [])
         self.assertEqual(r["recovered"], [os.path.relpath(orphan, self.pdir)])
         self.assertEqual(self.l13(), [])
 
@@ -408,7 +603,7 @@ class RedTeamFindings(Base):
             fh.write(b"lab")
         r = ic.file_interview(self.root, HANDLE, self.transcript, confirmed=True)
         self.assertEqual(r["swept_in"], 1)
-        rel = os.path.relpath(r["path"], self.pdir)
+        rel = os.path.relpath(r["files"][0][0], self.pdir)
         mine = [rec for rec in self.manifest() if rec.get("source_relpath") == rel]
         self.assertIn("operator-confirmed", json.dumps(mine[-1]))
         self.assertEqual(self.l13(), [])
@@ -434,7 +629,7 @@ class RedTeamFindings(Base):
             _ask("toolu_D", q), _answer("toolu_D", q, {"Same?": "Yes"}),
             _ask("toolu_G", [_q("Good?")]), _answer("toolu_G", [], {"Good?": "Yes"})])
         r = ic.file_interview(self.root, HANDLE, self.transcript)
-        self.assertEqual([c["n"] for c in r["calls"]], [2])
+        self.assertEqual([c["n"] for c in r["files"][0][1]], [2])
         self.assertEqual([c["n"] for c in r["skipped"]], [1])
         _write_transcript(self.transcript, [_ask("toolu_E", q), _answer("toolu_E", q, {"Same?": "No"})])
         with self.assertRaises(ic.CaptureError) as cm:
@@ -472,7 +667,7 @@ class RedTeamRound2(Base):
             self.file(handle="evalperson-b")
         self.assertIn("--all", str(cm.exception))
         r = ic.file_interview(self.root, HANDLE, self.transcript, take_all=True)
-        self.assertEqual([c["n"] for c in r["calls"]], [1, 2])
+        self.assertEqual([c["n"] for c in r["files"][0][1]], [1, 2])
 
     def test_all_refuses_once_a_call_of_the_session_is_filed_for_another_person(self):
         self.standard()
@@ -557,7 +752,7 @@ class RedTeamRound2(Base):
         last = {}
         for rec in self.manifest():
             last[rec.get("source_relpath")] = json.dumps(rec)
-        self.assertIn("operator-confirmed", last[os.path.relpath(r["path"], self.pdir)])
+        self.assertIn("operator-confirmed", last[os.path.relpath(r["files"][0][0], self.pdir)])
         self.assertNotIn("operator-confirmed", last[os.path.relpath(orphan, self.pdir)])
         self.assertEqual(self.l13(), [])
 
@@ -646,7 +841,7 @@ class CodexFindings(Base):
         self.file(numbers=[1])
         orphan, _ = self.file(handle="evalperson-b", numbers=[2], do_register=False)
         r = ic.file_interview(self.root, "evalperson-b", self.transcript, numbers=[2])
-        self.assertEqual(r["path"], None)
+        self.assertEqual(r["files"], [])
         self.assertEqual(r["recovered"],
                          [os.path.relpath(orphan, os.path.join(self.root, "patients", "evalperson-b"))])
         self.assertEqual(self.l13(), [])
@@ -668,7 +863,7 @@ class CodexFindings(Base):
         with open(os.path.join(folder, "2026-10-17__interview__cut.md"), "w", encoding="utf-8") as fh:
             fh.write("---\nperson: x\n")
         r = ic.file_interview(self.root, HANDLE, self.transcript)
-        self.assertTrue(r["path"])
+        self.assertTrue(r["files"])
 
 
 class ReviewFindings(Base):
@@ -694,9 +889,9 @@ class ReviewFindings(Base):
         calls = ic.read_calls(self.transcript)
         self.assertEqual([c["status"] for c in calls], ["off-branch", "answered"])
         r = ic.file_interview(self.root, HANDLE, self.transcript)
-        self.assertEqual([c["n"] for c in r["calls"]], [2])
+        self.assertEqual([c["n"] for c in r["files"][0][1]], [2])
         self.assertEqual([c["n"] for c in r["skipped"]], [1])
-        self.assertNotIn("10 mg", _read(r["path"]))
+        self.assertNotIn("10 mg", _read(r["files"][0][0]))
         with self.assertRaises(ic.CaptureError) as cm:
             ic.file_interview(self.root, HANDLE, self.transcript, numbers=[1])
         self.assertIn("rewound or edited", str(cm.exception))
@@ -724,7 +919,7 @@ class ReviewFindings(Base):
         q = [_q("Dose?")]
         path = os.path.join(self.tdir, sid + ".jsonl")
         _write_transcript(path, [_ask("toolu_A", q), _answer("toolu_A", q, {"Dose?": "5 mg"})])
-        p, _ = ic.file_interview(self.root, HANDLE, path, do_register=False)["path"], None
+        p, _ = ic.file_interview(self.root, HANDLE, path, do_register=False)["files"][0]
         text = _read(p)
         # the private-mode guard's rule: a 32/40/64-hex token with a letter is a digest, not digits
         stripped = re.sub(r"[0-9A-Fa-f]+", lambda m: " " if len(m.group()) in (32, 40, 64)
@@ -740,7 +935,7 @@ class ReviewFindings(Base):
         with open(os.path.join(folder, "2026-09-01__interview__sheet.md"), "w", encoding="utf-8") as fh:
             fh.write("---\nperson: b\n---\n# sheet\n```\nan answer with a fence\n")
         r = ic.file_interview(self.root, HANDLE, self.transcript, take_all=True)
-        self.assertTrue(r["path"])
+        self.assertTrue(r["files"])
 
     def test_the_write_is_whole_and_a_stale_temp_is_removed(self):
         self.standard()
@@ -933,9 +1128,9 @@ class WrappedAndLabels(Base):
 
 
 class CitationHeader(Base):
-    """ADR-0041 point 7: the header prints the file's own citation (format 2), since
-    sessions told to cite the file "by its name" cited it by date, which `quotes` never reads (EV-14's
-    first live run); a file filed in format 1 still verifies byte for byte."""
+    """ADR-0041 point 7: the header prints the file's own citation, since sessions told to cite the
+    file "by its name" cited it by date, which `quotes` never reads (EV-14's first live run); a file
+    filed in an earlier format still verifies byte for byte."""
 
     NEW = re.compile(r"cite it right after the quotation exactly as `([^`]+)` — this file's dated "
                      r"name, not its heading or a date alone\.\n")
@@ -944,10 +1139,12 @@ class CitationHeader(Base):
         m = self.NEW.search(_read(path))
         return m and m.group(1)
 
-    def as_format_1(self, text):
-        """The text the format-1 tool wrote for the same calls: its format line and its sentence."""
-        return self.NEW.sub("cite this file by its name.\n", text.replace(
-            "format: interview_capture 2\n", "format: interview_capture 1\n", 1), 1)
+    def as_format(self, n, path):
+        """The filed file's calls, rendered in an earlier format."""
+        fm, _ = ic.parse_file(_read(path))
+        calls = [c for c in ic.read_calls(self.transcript) if c["tool_use_id"] in fm["calls"].split()]
+        return ic.render(HANDLE, SID, calls, fm["filed"], fm["offset"], ic.dated_name(path),
+                         "interview_capture %d" % n)
 
     def write(self, path, text):
         with open(path, "w", encoding="utf-8", newline="") as fh:
@@ -963,7 +1160,7 @@ class CitationHeader(Base):
         self.assertEqual(self.header_cite(p2), "(operator, 2026-10-18__interview__on-screen__2, B)")
         self.assertEqual(self.header_cite(p3), "(operator, 2026-10-18__interview__doses, B)")
         for p in (p1, p2, p3):
-            self.assertIn("\nformat: interview_capture 2\n", _read(p))
+            self.assertIn("\nformat: interview_capture 3\n", _read(p))
             self.assertNotIn("cite this file by its name", _read(p))
             self.assertEqual(ic.verify(p, config_dir=self.cfg)[0], [])
         self.assertEqual(self.l13(), [])
@@ -976,9 +1173,10 @@ class CitationHeader(Base):
                      % (self.header_cite(p), self.header_cite(p)))
         self.assertEqual([v for _, _, _, v in ic.quotations(self.root, HANDLE)], ["ok", "altered"])
 
-    # SHA-256 of the file the format-1 tool (commit 9abbb13) wrote for `standard()`, filed at FILED_AT:
-    # the converted text must be those bytes, so a change to text both formats share goes red here
-    # rather than failing every format-1 file in a record (red-team, 2026-10-22).
+    # SHA-256 of the files the earlier tools wrote, filed at FILED_AT: format 1 (commit 9abbb13) for
+    # `standard()`, format 2 (commit ef689c5b) for `left_open()`. A change to text the formats share
+    # goes red here rather than failing every earlier file in a record (red-team, 2026-10-22).
+    FORMAT_2_SHA256 = "64eac60cf433a5910b188b138d0b14b87a90d458bdb767000b9e8bc4b4aead2e"
     FORMAT_1_SHA256 = "eef5b0d59481f35e860fcad932171f8f816d4ef8f690041eec1c1d91c6a6786b"
     FILED_AT = datetime.datetime(2026, 10, 18, 10, 10, tzinfo=datetime.timezone.utc)
 
@@ -986,7 +1184,7 @@ class CitationHeader(Base):
         self.standard()
         p, _ = self.file(do_register=False, now=self.FILED_AT)
         text = _read(p)
-        old = self.as_format_1(text)
+        old = self.as_format(1, p)
         self.assertEqual(hashlib.sha256(old.encode("utf-8")).hexdigest(), self.FORMAT_1_SHA256)
         self.assertNotIn("(operator, ", old)
         self.write(p, old)
@@ -996,10 +1194,20 @@ class CitationHeader(Base):
         moved = os.path.join(os.path.dirname(p), "renamed.md")
         os.rename(p, moved)                                  # format 1 cites no name: not read
         self.assertEqual(ic.verify(moved, config_dir=self.cfg)[0], [])
-        self.write(moved, text.replace("format: interview_capture 2\n",
+        self.write(moved, text.replace("format: interview_capture 3\n",
                                        "format: interview_capture 1\n", 1))
         self.assertEqual(ic.verify(moved, config_dir=self.cfg)[0],
                          ["the file differs from a fresh copy of the transcript"])
+
+    def test_a_format_2_file_verifies_byte_for_byte_with_the_client_texts_it_holds(self):
+        self.left_open()
+        p, _ = self.file(do_register=False, now=self.FILED_AT)
+        old = self.as_format(2, p)
+        self.assertEqual(hashlib.sha256(old.encode("utf-8")).hexdigest(), self.FORMAT_2_SHA256)
+        self.write(p, old)
+        problems, notes = ic.verify(p, config_dir=self.cfg)
+        self.assertEqual(problems, [])
+        self.assertIn("byte-identical to a fresh copy of the transcript", notes)
 
     def test_a_renamed_file_or_an_unknown_format_fails_verify(self):
         self.standard()
@@ -1013,7 +1221,7 @@ class CitationHeader(Base):
         os.rename(moved, odd)
         problems, _ = ic.verify(odd, config_dir=self.cfg)
         self.assertTrue(any("not an interview file's dated name" in x for x in problems), problems)
-        self.write(p, text.replace("format: interview_capture 2\n", "format: interview_capture 3\n"))
+        self.write(p, text.replace("format: interview_capture 3\n", "format: interview_capture 4\n"))
         problems, _ = ic.verify(p, config_dir=self.cfg)
         self.assertTrue(any("format this tool does not know" in x for x in problems), problems)
         self.assertEqual(ic.verify(p, transcript=False)[0], [])   # the answers themselves are intact

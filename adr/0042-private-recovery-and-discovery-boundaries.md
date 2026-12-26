@@ -22,9 +22,9 @@ on a FIFO.
 
 ## Decision
 
-What holds now: `checks/snapshot.sh`, `checks/backup-tree.sh`, `checks/README.md` (*Recovery*,
+What holds now: `checks/snapshot.sh`, `setup/backup-tree.sh`, `checks/README.md` (*Recovery*,
 *Version control & backups*), the L0 and L10 sections of `checks/check.sh` and `CLAUDE.md` →
-*Safeguards*; the bites are listed in the `checks/selftest.sh` header (recovery floor).
+*Safeguards*; the bites are in `checks/selftest/25-recovery.sh` (recovery floor).
 
 1. **Recovery artifacts are owner-only by construction** (2026-07-26), never relying on source
    modes or the caller's umask. The live and recovery trees were restricted to their owner once: a

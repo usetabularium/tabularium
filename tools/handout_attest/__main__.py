@@ -151,7 +151,7 @@ def _cmd_freeze_legacy(a):
     # v2 (ADR-0039 A6): bind each queued path to its bytes, not just its name. Hash BEFORE
     # creating the file so a read failure leaves no half-inventory behind (fail closed).
     try:
-        hashed = [(k, _verify._sha256(os.path.join(hroot, k))) for k in sorted(keys)]
+        hashed = [(k, _verify._sha256_file(os.path.join(hroot, k))) for k in sorted(keys)]
     except OSError:
         print("freeze-legacy: lane entry could not be hashed; nothing written (locator withheld)")
         return 2

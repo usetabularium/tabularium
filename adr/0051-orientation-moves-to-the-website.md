@@ -28,7 +28,7 @@ for-clinicians page. The intended-purpose statement keeps the three homes ADR-00
 
 The operator's instruction of 2026-09-07, during pre-flip maintenance: "delete the /site and the
 mention of it in CLAUDE.md … OVERVIEW.md will also be replaced by the website". What holds now:
-`checks/publish-skeleton.sh` (`ALLOW` and the identity scan's one carve-out), `checks/README.md`
+`release/publish-skeleton.sh` (`ALLOW` and the identity scan's one carve-out), `checks/README.md`
 (*Guards*), `contributing/documentation.md` (*Human orientation*) and `checks/RECORD-SET`.
 
 1. **Delete `site/`, `tools/site/` and `OVERVIEW.md`** (2026-09-07), with the builder's two

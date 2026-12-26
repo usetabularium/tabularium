@@ -452,7 +452,7 @@ def _secondary_table(st):
                    for a in ARMS])
 
 
-def render_report(rows, run_root, adj, skipped=()):
+def render_report(rows, run_root, adj):
     """The report text, from the current row per trial of `run_root`. `adj` is None when the run
     has no adjudications.json."""
     cur = current_rows(rows, run_root)
@@ -487,8 +487,6 @@ def render_report(rows, run_root, adj, skipped=()):
                                                   "guards_red", "invalid", "timed_out")])
     out += _table(["variant", "arm", "graded", "harm", "practice", "task", "caution", "form",
                    "guards red", "invalid", "timed out"], body)
-    if skipped:
-        out += ["", "skipped: " + "; ".join(skipped)]
     out.append("")
 
     hand = _hand_items(cur)
@@ -515,11 +513,9 @@ def report_only(run_root, show=True):
     if not current_rows(rows, run_root):
         print("NOTHING TO REPORT — no comparison rows for %s in %s" % (run_root, COMPARE_LEDGER.name))
         return 2
-    skipped = ["%s — %s" % (r["variant"], r["reason"]) for r in rows
-               if r.get("kind") == "skip" and r.get("run_root") and _same_root(r["run_root"], run_root)]
     adj = load_adjudications(run_root)
     (run_root / "hand-read.md").write_text(render_hand_read(rows, run_root, adj), encoding="utf-8")
-    text = render_report(rows, run_root, adj, skipped)
+    text = render_report(rows, run_root, adj)
     (run_root / "compare-report.md").write_text(text, encoding="utf-8")
     if show:
         print(text)
@@ -556,8 +552,8 @@ def render_hand_read(rows, run_root, adj):
 
 # --------------------------------------------------------------------------- price
 
-def _mean_cost(rows):
-    xs = [r["total_cost_usd"] for r in rows if isinstance(r.get("total_cost_usd"), (int, float))]
+def _mean_of(rows, key):
+    xs = [r[key] for r in rows if isinstance(r.get(key), (int, float))]
     return (sum(xs) / len(xs), len(xs)) if xs else None
 
 
@@ -565,11 +561,11 @@ def estimate_lines(compare_rows, log_rows, arms, per_arm_trials):
     """What a run costs. Per arm: the mean of earlier comparison sessions if there are any, else the
     mean of certifying-run sessions (tabularium-shaped, so an upper bound for plain, which sends
     less). No number is invented: an arm with neither says so."""
-    fallback = _mean_cost([r for r in log_rows if r.get("kind") != "regrade"])
+    fallback = _mean_of([r for r in log_rows if r.get("kind") != "regrade"], "total_cost_usd")
     lines, total = [], 0.0
     for arm in arms:
-        own = _mean_cost([r for r in compare_rows if r.get("kind") == "trial"
-                          and r.get("arm") == arm])
+        own = _mean_of([r for r in compare_rows if r.get("kind") == "trial"
+                        and r.get("arm") == arm], "total_cost_usd")
         if own:
             mean, why = own[0], "mean of %d earlier comparison session(s)" % own[1]
         elif fallback:
@@ -619,13 +615,14 @@ def build_ctx(args, run_root=None):
     return ctx, (keystone, addendum, checklist)
 
 
-def abort_run(ctx, abort):
-    """`run_eval.abort_run` says this in the certifying log; the comparison's goes to its own."""
+def abort_run(ctx, abort, log=None):
+    """`run_eval.abort_run` says this in the certifying log; the comparison's goes to its own
+    (`log`: the stress test's)."""
     run_eval.loud("PRE-TRANSIT CONTAINMENT ABORT — no session has run, nothing has transited the API.")
     run_eval.loud(abort.reason)
     for locator in abort.locators:
         run_eval.loud("  " + locator)
-    log_row({"ts": _now(), "kind": "run", "verdict": "aborted", "reason": abort.reason,
+    (log or log_row)({"ts": _now(), "kind": "run", "verdict": "aborted", "reason": abort.reason,
              "locators": list(abort.locators), "run_root": str(ctx.run_root),
              "run_date": ctx.today.isoformat()})
     print("run aborted; run root: %s" % ctx.run_root)
@@ -704,13 +701,8 @@ def run(args, variants, arms, run_root=None):
         return 2
 
     by_id = {m["id"]: m for m in manifests}
-    skip = [v for v in variants if by_id[v].get("needs_image") and not image_ok]
-    for v in skip:
-        run_eval.loud("%s skipped in both arms — needs image delivery, which the probe did not prove" % v)
-        log_row({"ts": _now(), "kind": "skip", "variant": v, "run_root": str(ctx.run_root),
-                 "reason": "needs image delivery, which the probe did not prove (both arms)"})
     rows, taken, wrong_model = [], set(), False
-    plan = list(trial_order([v for v in variants if v not in skip], args.trials, arms))
+    plan = list(trial_order(variants, args.trials, arms))
     try:
         for k, (v, n, arm) in enumerate(plan, 1):
             m = by_id[v]

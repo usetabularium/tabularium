@@ -305,7 +305,7 @@ their revisit triggers are kept with the accepted risks, outside the tracked tre
 - Grading needs calibration: an all-green full run at about 98% per-trial compliance is a coin flip
   until the oracles have seen every compliant shape, so each grading miss is fixed against its
   transcript and pinned by a control, never by weakening a check the contract needs.
-- Cost: 20 core trials or 78 full-suite trials, plus three short probe sessions; each run is priced
+- Cost: 20 core trials or 84 full-suite trials, plus three short probe sessions; each run is priced
   with `run_eval --estimate`. The comparison mode, the stress test and the judge are priced on their
   own.
 - A lesson recorded because it was broken here (2026-09-07): measure before building an escape hatch

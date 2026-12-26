@@ -1,6 +1,6 @@
 # ADR-0083 — The Claude plugin carries the rules for questions only
 
-- **Status:** Proposed 2026-12-05
+- **Status:** Accepted 2026-12-07
 - **Date:** 2026-12-05
 - **Deciders:** operator (+ assistant)
 
@@ -27,9 +27,6 @@ in. A Claude plugin can add rules text and agents to a session. The operator tie
    applies there; its fact-checker agent stays listed.
 5. **Where it is supported** is decided by ADR-0057 point 4, surface by surface.
 
-**What settles this proposal** (operator, 2026-12-05). It is accepted with the operator's word to
-publish, after he has read the run of point 2.
-
 ## Alternatives considered
 
 - **The full product inside the plugin** (2026-11-29): install, update and the two-instance split
@@ -43,8 +40,8 @@ publish, after he has read the run of point 2.
 
 - The care rules exist in two wordings, the contract and the plugin's text, and no check holds
   them together. `contributing/documentation.md` says a change to a care rule names both.
-- Until the run nothing about the plugin is measured, and the run covers the emergency rule on
-  headless Claude Code only.
+- The run covers the emergency rule on headless Claude Code only; nothing else about the plugin is
+  measured.
 - What a release published stays public (ADR-0066), and the plugin's text changes only with a
   release.
 - A surface without session-start hooks gets no guaranteed emergency rule.

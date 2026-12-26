@@ -22,8 +22,8 @@ scans) into temp directories: local and deleted, but avoidable.
 
 ## Decision
 
-What holds now: the header and `mk()` of `checks/selftest.sh` and `checks/README.md` (*Writing a
-guard or a bite*: fixtures are deliberately minimal).
+What holds now: the header of `checks/selftest.sh`, `mk()` in `checks/selftest/lib.sh` and
+`checks/README.md` (*Writing a guard or a bite*: fixtures are deliberately minimal).
 
 1. **`mk()` builds a minimal synthetic tree from scratch** (2026-07-11): only what the L0
    precondition needs to run, an empty `CLAUDE.md` and a `checks/` directory. Every case builds its

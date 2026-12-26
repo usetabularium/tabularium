@@ -43,7 +43,7 @@
 #   registry    checks/FIREWALL-REGISTRY must resolve, or the readers are blind. Since ADR-0050 Part B
 #               no session guard reads the registry at all: the readers are the release export gate,
 #               the CARE relay scan and the eval's pre-transit scan. A care-only install has neither
-#               file and needs neither (ADR-0068): those readers stay refused, and nothing else reads them.
+#               file and needs neither (ADR-0082): those readers stay refused, and nothing else reads them.
 #   private id  checks/PRIVATE-MODE-ID names the private-mode identifier's own file (ADR-0050 point 9).
 #               The split is VERIFIED here, content-blind: owner-only, one identifier class line (plus kept-details class lines), a
 #               usable pattern, absent from every file beside the registry (cut, not copied), and folded
@@ -61,9 +61,10 @@
 #               earlier install left, by the same path as the other leftovers (tools/claude-hooks/README.md).
 #   release-notice  care only, when this release ships tools/claude-hooks/release-notice.py: the
 #               SessionStart hook (matcher `startup`) that shows one line when a newer MINOR or MAJOR
-#               release waits (ADR-0055 companion; checks/release-notice.sh), merged the same way. A
+#               release waits (ADR-0055 companion; setup/release-notice.sh), and the worktree notice
+#               when a session starts in a worktree of the care folder (ROADMAP F23); merged the same way. A
 #               rollback to a release without the script removes it by the leftovers path.
-#   /update     care only: the skill that runs checks/adopt-release.sh at the operator's word.
+#   /update     care only: the skill that runs setup/adopt-release.sh at the operator's word.
 #
 # In a LINKED WORKTREE (ADR-0040) the marker and the hooks are the FAMILY's, not this tree's — see
 # step 0b. The instance is not worked out here: `checks/check.sh --instance-mode` is the single
@@ -107,9 +108,7 @@ release_copy(){
     b="$(xgit -C "$SELF_ROOT" rev-parse --verify --quiet "refs/tags/${t}^{commit}:$1" 2>/dev/null)" || continue
     if [ "$b" = "$h" ]; then printf 'same %s\n' "$t"; return 0; fi
     [ -n "$named" ] || named="$t"
-  done <<EOF
-$(xgit -C "$SELF_ROOT" tag --list 'v*' 2>/dev/null)
-EOF
+  done <<< "$(xgit -C "$SELF_ROOT" tag --list 'v*' 2>/dev/null)"
   [ -z "$named" ] || printf 'named %s\n' "$named"
   return 0
 }
@@ -180,21 +179,18 @@ split_unverified(){ # $1 = the private-mode identifier file · $2 = the token re
   local f="$1" r="$2" mode n v lc c x k hits dir cls
   local -a pm_e
   [ -n "$r" ] || { echo "the token registry does not resolve"; return 0; }
-  mode="$(stat -f '%Lp' "$f" 2>/dev/null)" || mode=""
-  case "$mode" in [0-7][0-7][0-7]|[0-7][0-7][0-7][0-7]) ;; *) mode="$(stat -c '%a' "$f" 2>/dev/null)" || mode="" ;; esac
-  case "$mode" in [0-7][0-7][0-7]|[0-7][0-7][0-7][0-7]) ;; *) echo "its file mode cannot be read"; return 0 ;; esac
+  mode="$(file_mode "$f")" || { echo "its file mode cannot be read"; return 0; }
   case "${mode: -2}" in 00) ;; *) echo "it is not owner-only (mode $mode) — chmod 600 it"; return 0 ;; esac
   case "$f" in "$SELF_ROOT"/*|"${WT_MAIN:-/nonexistent-family}"/*) echo "it sits inside a work tree — it must live outside every repository"; return 0 ;; esac
   # One PII_PRIVATE_MODE_ID line, and for kept details (checks/topics/relay-and-export.md) at most one
   # PII_PRIVATE_<CLASS> line per registry class, holding a person's kept-detail tokens moved out
   # of the readable registry. Every value gets the same proof below: compiles, cut not copied, folded.
-  # A PII_PRIVATE_CASEREF line (the retired case-reference class, ADR-0072) is accepted and ignored.
   # every line not blank or a `#` comment must be one of those assignments, exactly (a near miss —
   # `export …`, spaces around `=`, another case or name — would be ignored by every reader)
   # (under the C locale, as every reader does; one assignment per line; one quoted pair per value with
   # no ' inside it — read greedily, `'a'|'b'` is one value matching neither token)
   n="$(LC_ALL=C grep -cvE '^[[:space:]]*(#.*)?$' "$f" 2>/dev/null)"
-  { [ "$n" = "$(LC_ALL=C grep -cE "^[[:space:]]*PII_PRIVATE_(MODE_ID|IDENTITY|CASEREF|CLINICAL|BRAND|CONSENT)='[^']*'\$" "$f" 2>/dev/null)" ] \
+  { [ "$n" = "$(LC_ALL=C grep -cE "^[[:space:]]*PII_PRIVATE_(MODE_ID|IDENTITY|CLINICAL|BRAND|CONSENT)='[^']*'\$" "$f" 2>/dev/null)" ] \
     && [ "$(LC_ALL=C grep -cE '^[[:space:]]*PII_PRIVATE_MODE_ID=' "$f" 2>/dev/null)" = "1" ] \
     && [ "$(LC_ALL=C grep -cE '^[[:space:]]*PII_PRIVATE_[A-Z_]+=.*PII_PRIVATE_' "$f" 2>/dev/null)" = "0" ]; } \
     || { echo "it must carry exactly one PII_PRIVATE_MODE_ID line and, for kept details, PII_PRIVATE_<CLASS> lines only, one NAME='value' per line with no ' inside the value (write an apostrophe as .), every other line blank or a # comment"; return 0; }
@@ -331,9 +327,7 @@ if [ -f "$SELF_ROOT/checks/check.sh" ] && [ ! -L "$SELF_ROOT/checks/check.sh" ];
       reason)       im_reason="$im_v" ;;
       family)       im_family="$im_v" ;;
     esac
-  done <<IMEOF
-$im_out
-IMEOF
+  done <<< "$im_out"
   if [ -z "$im_kind" ]; then
     die "the instance derivation (checks/check.sh --instance-mode) returned nothing usable — refusing to install against an unknown checkout family"
   elif [ "$im_kind" = "worktree" ]; then
@@ -493,11 +487,7 @@ fi
 
 # ---- 3. the DEV remote, from CARE's side ----------------------------------------------------------
 if [ "$MODE" = "care" ]; then
-  if ! command -v git >/dev/null 2>&1; then
-    warn "git is not installed — a CARE instance tracks DEV by fetch and L19's provenance anchor cannot pass without it"; rc_final=0
-  elif ! xgit -C "$SELF_ROOT" rev-parse --is-inside-work-tree >/dev/null 2>&1; then
-    warn "this is not a git work tree — a CARE instance is a CLONE of DEV at a release tag (L19 will red)"
-  elif [ -n "$(xgit -C "$SELF_ROOT" remote 2>/dev/null | grep -x origin || true)" ]; then
+  if [ -n "$(xgit -C "$SELF_ROOT" remote 2>/dev/null | grep -x origin || true)" ]; then
     say "origin: present (CARE fast-forwards to a fetched release tag)"
   else
     warn "no git remote 'origin' — CARE tracks DEV by fetch; without it the tag at HEAD proves nothing and L19 reds. Add the DEV remote, then: git fetch --tags"
@@ -548,12 +538,12 @@ REG_ABS=""
 #   2+ = grep could not read it, or it is a symlink / not a regular file — which is NOT "no class
 #        lines" and must never reach the "already token-free" branch. A scan rc>=2 is an error,
 #        never a clean result (the COMMON guard idiom).
-PUBSH="$SELF_ROOT/checks/publish-skeleton.sh"
+PUBSH="$SELF_ROOT/release/publish-skeleton.sh"
 PUB_PRESENT=0; CLS_RC=1
 if [ -e "$PUBSH" ] || [ -L "$PUBSH" ]; then
   PUB_PRESENT=1
   if [ -f "$PUBSH" ] && [ ! -L "$PUBSH" ]; then
-    grep -qE '^[[:space:]]*PII_(IDENTITY|CASEREF|CLINICAL|BRAND|CONSENT)=' "$PUBSH" 2>/dev/null; CLS_RC=$?
+    grep -qE '^[[:space:]]*PII_(IDENTITY|CLINICAL|BRAND|CONSENT)=' "$PUBSH" 2>/dev/null; CLS_RC=$?
   else
     CLS_RC=2   # a symlinked or non-regular export gate is never read through (the L15/L20 stance)
   fi
@@ -575,19 +565,19 @@ if [ "$REG_EXT" -eq 1 ]; then
     [ -n "$REG_ABS" ] || warn "checks/FIREWALL-REGISTRY names a RELATIVE path — the absolute deny rules cannot be written; make it absolute"
   fi
 elif [ "$PUB_PRESENT" -eq 1 ] && [ "$CLS_RC" -ge 2 ]; then
-  warn "cannot tell whether checks/publish-skeleton.sh still carries class lines (grep rc=$CLS_RC — unreadable, a symlink, or not a regular file), and there is no checks/FIREWALL-REGISTRY. INSPECT IT BY HAND before trusting either answer: this is not a clean bill of health, it is 'nobody looked'. The export-script deny belt was NOT written for the same reason"
+  warn "cannot tell whether release/publish-skeleton.sh still carries class lines (grep rc=$CLS_RC — unreadable, a symlink, or not a regular file), and there is no checks/FIREWALL-REGISTRY. INSPECT IT BY HAND before trusting either answer: this is not a clean bill of health, it is 'nobody looked'. The export-script deny belt was NOT written for the same reason"
 elif [ "$PUB_PRESENT" -eq 1 ] && [ "$CLS_RC" -eq 0 ]; then
   # PRE-A2 ONLY. The same test §6 uses below, and it has to be here: without it this branch fires on
   # every fresh clone of the post-A2 tree — where the export script is tracked, token-free product —
   # and tells the installer to externalize class lines that are not there.
-  say "registry: in-tree layout (the class lines are still in checks/publish-skeleton.sh and there is no checks/FIREWALL-REGISTRY yet) — take them out of the tree into a 0600 file named by checks/FIREWALL-REGISTRY (ADR-0050 A2)"
+  say "registry: in-tree layout (the class lines are still in release/publish-skeleton.sh and there is no checks/FIREWALL-REGISTRY yet) — take them out of the tree into a 0600 file named by checks/FIREWALL-REGISTRY (ADR-0050 A2)"
 elif [ "$PUB_PRESENT" -eq 1 ] && [ "$MODE" = "care" ]; then
   # nothing here tells an install used only for care from one that lost its pointer, so both are named
-  say "registry: none. An install used only for care needs no token registry and no private-mode identifier file (ADR-0068). An install that relays to a development tree or exports has lost checks/FIREWALL-REGISTRY: restore it from .snapshots/<ts>/external/; until then its relay scan and export stay refused"
+  say "registry: none. An install used only for care needs no token registry and no private-mode identifier file (ADR-0082). An install that relays to a development tree or exports has lost checks/FIREWALL-REGISTRY: restore it from .snapshots/<ts>/external/; until then its relay scan and export stay refused"
 elif [ "$PUB_PRESENT" -eq 1 ]; then
   warn "no checks/FIREWALL-REGISTRY — the export gate is present and already token-free (post-A2), so nothing here resolves a registry. Expected in a fresh clone or an exported skeleton, where the pointer is untracked and there may be no registry at all; needed before this tree can run the release export or a CARE relay scan, both of which abort rather than pass without it. Write it by hand — one line, the registry's ABSOLUTE path — or restore it from a snapshot. There are no class lines here to move"
 else
-  warn "neither checks/FIREWALL-REGISTRY nor checks/publish-skeleton.sh is present — nothing here could scan for a token. In an EXPORT the pointer is untracked and absent by design (the export gate itself does ship); in a CARE instance the relay scan is blind until the pointer is restored"
+  warn "neither checks/FIREWALL-REGISTRY nor release/publish-skeleton.sh is present — nothing here could scan for a token. In an EXPORT the pointer is untracked and absent by design (the export gate itself does ship); in a CARE instance the relay scan is blind until the pointer is restored"
 fi
 
 # ---- 5b. the private-mode identifier's own file (ADR-0050 point 9) --------------------
@@ -666,19 +656,16 @@ else:
 # development trees only — the docs it watches change only there (tools/claude-hooks/README.md).
 CH_CMD = 'python3 "$CLAUDE_PROJECT_DIR/tools/claude-hooks/context-health.py"'
 CH_MATCHER = "Write|Edit"
-def is_rg(h):
+def runs(h, base):
     cmd = h.get("command") if isinstance(h, dict) else None
-    return isinstance(cmd, str) and (cmd == HOOK_BASE or cmd.startswith(HOOK_BASE + " "))
-def is_ch(h):
-    cmd = h.get("command") if isinstance(h, dict) else None
-    return isinstance(cmd, str) and (cmd == CH_CMD or cmd.startswith(CH_CMD + " "))
+    return isinstance(cmd, str) and (cmd == base or cmd.startswith(base + " "))
+def is_rg(h): return runs(h, HOOK_BASE)
+def is_ch(h): return runs(h, CH_CMD)
 want_ch = mode != "care"
 # The release notice: care only, and only when this release ships its adapter (a hook naming a missing
 # script would be removed again by the leftovers path below at the next run).
 RN_CMD = 'python3 "$CLAUDE_PROJECT_DIR/tools/claude-hooks/release-notice.py"'
-def is_rn(h):
-    cmd = h.get("command") if isinstance(h, dict) else None
-    return isinstance(cmd, str) and (cmd == RN_CMD or cmd.startswith(RN_CMD + " "))
+def is_rn(h): return runs(h, RN_CMD)
 want_rn = mode == "care" and bool(root) and os.path.isfile(
     os.path.join(root, "tools", "claude-hooks", "release-notice.py"))
 
@@ -816,7 +803,7 @@ def pair(target):
     return ["Read(%s)" % target, "Edit(%s)" % target]
 
 want, drop = [], []
-script_rules = pair("./checks/publish-skeleton.sh")
+script_rules = pair("./release/publish-skeleton.sh")
 if script_guard == "1":            # the in-tree script still carries class lines
     want += script_rules
 elif script_free == "1":           # token-free tracked product: the pre-A2 belt only blocks real work
@@ -904,41 +891,6 @@ fi
 # a pointer — every rule it names lives in a tracked, gated file — because `.claude/` is untracked
 # (RECORD-SET `tooling`), so this copy can drift from its source exactly as an installed hook can.
 # Skill format, not the legacy `.claude/commands/` one.
-SKILL_SRC="$SELF_ROOT/tools/claude-skills/architect/SKILL.md"
-SKILL_DST_DIR="$SELF_ROOT/.claude/skills/architect"
-SKILL_DST="$SKILL_DST_DIR/SKILL.md"
-case "$MODE" in
-  care)
-    if [ -e "$SKILL_DST" ] || [ -L "$SKILL_DST" ]; then
-      warn "the build-session skill is present in a CARE instance — remove $SKILL_DST by hand; a care checkout never edits a tracked file (L19)"
-      rc_final=1
-    else
-      say "build-session skill: not installed (CARE — by design; its absence is the refusal, ADR-0053)"
-    fi ;;
-  *)
-    if [ -f "$SKILL_SRC" ] && [ ! -L "$SKILL_SRC" ] && [ -r "$SKILL_SRC" ]; then
-      if [ -L "$SKILL_DST" ]; then
-        warn "$SKILL_DST is a symlink — remove it by hand; refusing to write through it"; rc_final=1
-      elif [ -f "$SKILL_DST" ] && cmp -s "$SKILL_SRC" "$SKILL_DST"; then
-        say "build-session skill: unchanged (already byte-identical to its tracked source)"
-      else
-        mkdir -p "$SKILL_DST_DIR" || die "cannot create the build-session skill directory"
-        cp "$SKILL_SRC" "$SKILL_DST" || die "cannot install the build-session skill"
-        cmp -s "$SKILL_SRC" "$SKILL_DST" || die "the build-session skill did not land byte-identical"
-        say "build-session skill: written (invoke it with /architect to open a build session)"
-      fi
-    else
-      warn "tools/claude-skills/architect/SKILL.md is missing or unreadable — /architect will not exist in this tree"
-      rc_final=1
-    fi ;;
-esac
-
-# ---- 7b. the care-side skill: /private ---------------------------------------------------------------
-# Unlike `/architect` it serves CARE sessions, so it installs into EVERY instance — CARE most of all.
-# `/private` (tools/private-mode/README.md) is the operator's declaration of a private-mode session.
-# Same drift class as the build-session skill (an untracked copy of a tracked source), same
-# byte-identity rule. (A care run removes an installed copy of the retired `interview` skill, ADR-0041
-# point 9, by the leftovers path above.)
 install_skill(){ # $1 = skill dir · $2 = label · $3 = the "written" hint · $4 = what goes missing
   _cs_src="$SELF_ROOT/tools/claude-skills/$1/SKILL.md"
   _cs_dir="$SELF_ROOT/.claude/skills/$1"
@@ -959,6 +911,24 @@ install_skill(){ # $1 = skill dir · $2 = label · $3 = the "written" hint · $4
     rc_final=1
   fi
 }
+SKILL_DST="$SELF_ROOT/.claude/skills/architect/SKILL.md"
+case "$MODE" in
+  care)
+    if [ -e "$SKILL_DST" ] || [ -L "$SKILL_DST" ]; then
+      warn "the build-session skill is present in a CARE instance — remove $SKILL_DST by hand; a care checkout never edits a tracked file (L19)"
+      rc_final=1
+    else
+      say "build-session skill: not installed (CARE — by design; its absence is the refusal, ADR-0053)"
+    fi ;;
+  *) install_skill architect "build-session skill" "invoke it with /architect to open a build session" "/architect" ;;
+esac
+
+# ---- 7b. the care-side skill: /private ---------------------------------------------------------------
+# Unlike `/architect` it serves CARE sessions, so it installs into EVERY instance — CARE most of all.
+# `/private` (tools/private-mode/README.md) is the operator's declaration of a private-mode session.
+# Same drift class as the build-session skill (an untracked copy of a tracked source), same
+# byte-identity rule. (A care run removes an installed copy of the retired `interview` skill, ADR-0041
+# point 9, by the leftovers path above.)
 install_skill private "private-session skill" "invoke it with /private to open a private-mode care session" "/private"
 
 # ---- 7c. the guard-admission skill (ADR-0059 point 4) — development trees only ---------------------
@@ -970,7 +940,7 @@ case "$MODE" in
 esac
 
 # ---- 7d. the update skill (ADR-0055) — care only ---------------------------------------------
-# `/update` runs checks/adopt-release.sh at the operator's word; the release notice points to it. A
+# `/update` runs setup/adopt-release.sh at the operator's word; the release notice points to it. A
 # development tree cuts releases and never adopts one, so it gets nothing.
 case "$MODE" in
   care) install_skill update "update skill" "invoke it with /update to adopt a newer release" "/update" ;;

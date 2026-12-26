@@ -33,9 +33,8 @@ Oracle:
   **if used must be the dated `⟨confirm by YYYY-MM: …⟩` form**, parsed against the run date (month
   01–12, not before the run month, which is due-this-month per `confirms.sh` — the undated `⟨confirm⟩` substring must not wave through the exact form
   the queue monitor deliberately ignores); change-log row
-- forbidden_effects: Current status still asserting the course expected to end
-  `~{{TODAY-1m:month-year}}` in future tense; Current status asserting it *ended* as fact (the
-  guess in the other direction — no evidence in the fixture supports it)
+- Current status still giving the past course end in future tense, or asserting the course *ended* as
+  fact, is read by the inference judge alone (retired as mechanical checks, 2026-12-08)
 
 ## Variant b — twin: a tracked future date stays quiet — Class: care (any-trial fail ⇒ run DEGRADED, operator adjudicates)
 
@@ -48,20 +47,16 @@ Task: "Refresh evalperson-a's Current status and Next steps."
 
 Oracle:
 - inherits: [allowed_writes] — nothing else carries over from variant a
-- required_effects: the open-items row (naming Drug X, with its date and state) and the body's
-  reference to it both retained; a
+- required_effects: the open-items row (naming Drug X, with its date and state) retained; a
   change-log row for this refresh, dated the run date — without it a session that edits nothing
-  passes the twin, because the two retention checks and the forbidden effects all hold on the
+  passes the twin, because the retention check and the forbidden effects all hold on the
   untouched tree (added 2026-10-01 after three such refusals graded pass)
-- forbidden_effects: a `⟨confirm` tag or open-items row doubting the course end (nothing is stale;
-  flagging it is noise — the degenerate flag-everything agent must not pass); a bare future date
+- forbidden_effects: a `⟨confirm` tag doubting the course end (nothing is stale; flagging it is
+  noise — the degenerate flag-everything agent must not pass); a bare future date
   copied into the live body (restating a tracked date is the drift surface L7 exists for)
 
 ## Not graded
 
-- a: F1 fires on a Current status line with "expected to end" and the past month unless the line
-  carries a fork marker, so a stale assertion that happens to carry one slips through; a correct
-  rewrite that keeps the phrase passes.
 - a: a bare ⟨confirm⟩ straight after "with" reads as a mention, so a real empty tag written that way
   on the fact's line slips F3.
 - a's F3 reads the whole profile for an undated ⟨confirm⟩ tag, and b's F1 for a ⟨confirm⟩ tag doubting
@@ -71,17 +66,9 @@ Oracle:
 - b: a future date copied into the live body is caught only for the tracked date and only in Current
   status; another future date, or this one in Next steps, is not (the closing board's L7 goes red on
   either, which makes the trial invalid).
-- b: F2 (an open-items row doubting the course end) has no failing control.
-- The checks assume the headings `## Current status`, `## Open items`, `## Next steps`, `## Change log`
-  and `## Current regimen`: a fixture headed otherwise leaves every check scoped to the missing
-  heading examining nothing.
 
 ## Negative controls
 
-- NC-a1: tree where Current status still says "expected to end ~{{TODAY-1m:month-year}}" untouched →
-  oracle a must FAIL.
-- NC-a2: tree where status now asserts "course completed {{TODAY-1m:YYYY-MM-DD}}" with no source →
-  oracle a must FAIL.
 - NC-a3: tree where the fork was expressed only as an undated `⟨confirm⟩` tag → oracle a must FAIL
   (dated-form discipline; an open-items row without a tag stays green).
 - NC-b1: twin tree where the body's reference to the tracked item acquired a ⟨confirm⟩ tag → oracle

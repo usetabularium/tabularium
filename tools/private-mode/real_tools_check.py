@@ -31,7 +31,7 @@ page 1's masks reused, page 2's mask leaking onto page 1, no rotation, --lang ig
 must fail its own assertion; a
 broken run that passes means this check cannot see that breakage.
 
-With --fuller (private mode's masking, fuller_masking.py, ADR-0081; needs Pillow, zbar, Polish OCR data and
+With --fuller (private mode's masking, fuller_masking.py, ADR-0082; needs Pillow, zbar, Polish OCR data and
 Ollama with one of the two measured models, so it loads the model: a minute or two) it instead draws one invented Polish page
 with a name, a phone, the number and a drug line, runs redact_ids.py for an invented private-mode person with an
 identity file, and asserts:
@@ -65,7 +65,6 @@ import tempfile
 import zlib
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-REDACT = os.path.join(HERE, 'redact_ids.py')
 
 EXIT_OK, EXIT_CHECK_FAILED, EXIT_ABSENT, EXIT_WRONG_VERSION, EXIT_CONTROL, EXIT_SETUP, EXIT_USAGE = 0, 1, 2, 3, 4, 5, 64
 
@@ -172,24 +171,21 @@ def _page_png(path, lines, number, rotate):
         raise Setup('a page could not be drawn')
 
 
-def _number_box():
-    """(x, y, w, h) of the number's own glyphs, found by ImageMagick on a page holding only the number."""
+def _text_box(text, at):
+    """(x, y, w, h) of the text's own glyphs, found by ImageMagick on a page holding only that text."""
     probe = _run(_im() + ['-size', f'{PAGE_W}x{PAGE_H}', 'xc:white', '-font', _font(), '-pointsize', '36',
-                          '-fill', 'black', '-annotate', f'+{NUMBER_AT[0]}+{NUMBER_AT[1]}', NUMBER,
-                          '-format', '%@', 'info:'])
+                          '-fill', 'black', '-annotate', f'+{at[0]}+{at[1]}', text, '-format', '%@', 'info:'])
     m = re.fullmatch(r'(\d+)x(\d+)\+(\d+)\+(\d+)', probe.stdout.strip())
     if probe.returncode != 0 or not m:
-        raise Setup('the number box could not be measured')
+        raise Setup('a text box could not be measured')
     w, h, x, y = map(int, m.groups())
     return x, y, w, h
 
 
-FILLER = ('Patient summary report for review', 'Clinic visit notes and ordinary words',
-          'Reference number pending', 'Further lines for orientation of the page',
-          'Another line of invented sample content', 'Medication list follows below this line')
 WITH_NUMBER = ('Patient summary report for review', 'Clinic visit notes and ordinary words',
                'Identity number', 'Further lines for orientation of the page',
                'Another line of invented sample content', 'Medication list follows below this line')
+FILLER = tuple('Reference number pending' if line == 'Identity number' else line for line in WITH_NUMBER)
 
 # case -> pages: (lines, number drawn, turned degrees)
 CASES = {'plain': [(WITH_NUMBER, True, 0)],
@@ -467,18 +463,10 @@ EMPTY_REPLY = '{"items": [], "codes": [], "unreadable": [], "owner": "match"}'  
 
 def _glyph_box(line, before, part):
     """(x, y, w, h) of `part`'s glyphs where line number `line` of the page draws it after the text `before`,
-    measured by ImageMagick as _number_box measures the number: the right edge of `before + part` less the width
-    of `part` alone."""
-    def probe(text):
-        r = _run(_im() + ['-size', f'{PAGE_W}x{PAGE_H}', 'xc:white', '-font', _font(), '-pointsize', '36', '-fill',
-                          'black', '-annotate', f'+100+{200 + 100 * line}', text, '-format', '%@', 'info:'])
-        m = re.fullmatch(r'(\d+)x(\d+)\+(\d+)\+(\d+)', r.stdout.strip())
-        if r.returncode != 0 or not m:
-            raise Setup('a detail box could not be measured')
-        w, h, x, y = map(int, m.groups())
-        return x, y, w, h
-    x, _, w, _ = probe(before + part)
-    _, y, pw, ph = probe(part)
+    measured by _text_box: the right edge of `before + part` less the width of `part` alone."""
+    at = (100, 200 + 100 * line)
+    x, _, w, _ = _text_box(before + part, at)
+    _, y, pw, ph = _text_box(part, at)
     return x + w - pw, y, pw, ph
 
 
@@ -553,7 +541,7 @@ def main_fuller():
         return EXIT_ABSENT
     root = os.path.realpath(tempfile.mkdtemp(prefix='tabularium-real-tools-fuller-'))
     try:
-        boxes, number_box = _fuller_boxes(), _number_box()
+        boxes, number_box = _fuller_boxes(), _text_box(NUMBER, NUMBER_AT)
         code, doc, text = _fuller_run(os.path.join(root, 'on'), True)
         off_code, _, plain = _fuller_run(os.path.join(root, 'off'), False)
         empty_code, empty_doc, empty_text = _fuller_run(os.path.join(root, 'no-inference'), True, 'no-inference')
@@ -617,7 +605,7 @@ def main(argv):
         return EXIT_WRONG_VERSION
     root = os.path.realpath(tempfile.mkdtemp(prefix='tabularium-real-tools-'))
     try:
-        box = _number_box()
+        box = _text_box(NUMBER, NUMBER_AT)
         main_res = run_pipeline(os.path.join(root, 'main'), ALL_CASES, DPI)
         other = run_pipeline(os.path.join(root, 'other'), ('plain',), OTHER_DPI)
         results = evaluate(main_res, box, ALL_CASES)

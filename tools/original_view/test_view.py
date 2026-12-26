@@ -77,7 +77,7 @@ class ViewTests(unittest.TestCase):
         self.assert_private_refusal()
 
     def test_switched_off_opens_only_with_the_day_recorded(self):
-        # ADR-0081: identity.py off writes the off token and the day; the token alone, by hand, opens nothing
+        # ADR-0082: identity.py off writes the off token and the day; the token alone, by hand, opens nothing
         import json as _json
         self.profile('# profile\n## Identity\n- Private mode: ⟨private-mode-off⟩ off since 2026-11-17\n')
         idp = os.path.join(self.pdir, '.never-api-identity.json')
@@ -115,9 +115,7 @@ class ViewTests(unittest.TestCase):
         rel = self.src('2026-01-01__lab__x.png')
         inside = os.path.join(self.root, 'scratch')
         os.makedirs(inside)
-        with self.assertRaises(V.Refused) as cm:
-            V.view(self.root, 'szview', rel, inside)
-        self.assertIn('outside the repository', str(cm.exception))
+        self.refused(rel, out=inside, want='outside the repository')
         self.assertEqual(os.listdir(inside), [])
 
     def test_a_case_variant_or_linked_ancestor_of_the_repository_refuses(self):
@@ -127,23 +125,17 @@ class ViewTests(unittest.TestCase):
         lane = os.path.join(self.pdir, 'med', 'sources')
         variant = os.path.join(os.path.dirname(self.root), 'REPO', 'patients', 'szview', 'med', 'sources')
         if os.path.isdir(variant):
-            with self.assertRaises(V.Refused) as cm:
-                V.view(self.root, 'szview', rel, variant)
-            self.assertIn('outside the repository', str(cm.exception))
+            self.refused(rel, out=variant, want='outside the repository')
         link = os.path.join(os.path.dirname(self.root), 'via')
         os.symlink(os.path.join(self.root, 'patients'), link)
-        with self.assertRaises(V.Refused) as cm:
-            V.view(self.root, 'szview', rel, os.path.join(link, 'szview', 'med', 'sources'))
-        self.assertIn('outside the repository', str(cm.exception))
+        self.refused(rel, out=os.path.join(link, 'szview', 'med', 'sources'), want='outside the repository')
         self.assertEqual(sorted(os.listdir(lane)), ['2026-01-01__lab__x.png'])
 
     def test_the_tools_own_repository_refuses_whatever_the_root(self):
         rel = self.src('2026-01-01__lab__x.png')
         inside_tool_repo = tempfile.mkdtemp(prefix='.oview-', dir=V.TOOL_REPO)
         self.addCleanup(shutil.rmtree, inside_tool_repo, True)
-        with self.assertRaises(V.Refused) as cm:
-            V.view(self.root, 'szview', rel, inside_tool_repo)
-        self.assertIn('outside the repository', str(cm.exception))
+        self.refused(rel, out=inside_tool_repo, want='outside the repository')
         self.assertEqual(os.listdir(inside_tool_repo), [])
 
     def test_a_hard_linked_original_refuses(self):

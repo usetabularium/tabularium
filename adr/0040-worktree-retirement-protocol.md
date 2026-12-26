@@ -24,8 +24,8 @@ because a merge (`b0d8a45`) had already adjudicated that content: luck, not mech
 
 ## Decision
 
-What holds now: the header and comments of `checks/retire-worktree.sh`, its line in
-`checks/README.md`, the retirement bites in the `checks/selftest.sh` header and `CONTRIBUTING.md`
+What holds now: the header and comments of `setup/retire-worktree.sh`, its line in
+`checks/README.md`, the retirement bites in `checks/selftest/50-worktree.sh` and `CONTRIBUTING.md`
 → *When sessions run in parallel*. Points 2 and 3 keep the labels A1 and A2 that code and docs cite.
 
 1. **One sanctioned teardown path** (2026-07-19): `checks/retire-worktree.sh <name-or-path>

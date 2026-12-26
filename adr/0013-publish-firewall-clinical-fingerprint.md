@@ -16,8 +16,8 @@ byte-level review caught it. De-identification is not name-stripping.
 
 ## Decision
 
-What holds now: `checks/publish-skeleton.sh` (`ALLOW`, `DENY`, the scans and the one carve-out),
-`checks/relay-scan.sh`, `checks/topics/relay-and-export.md`, `checks/RECORD-SET` and `.gitignore`.
+What holds now: `release/publish-skeleton.sh` (`ALLOW`, `DENY`, the scans and the one carve-out),
+`release/relay-scan.sh`, `checks/topics/relay-and-export.md`, `checks/RECORD-SET` and `.gitignore`.
 
 1. **The firewall covers the clinical fingerprint, not just identity.** Every would-be-published
    file is genericized: no roster handles, real case dates, condition or drug specifics, or

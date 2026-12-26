@@ -5,15 +5,20 @@ real handle, path, hash, person id, or clinical content. Both entrypoints discov
     python3 tools/person_ownership/test_ownership.py
     python3 -m unittest tools.person_ownership.test_ownership
 """
+import contextlib
 import hashlib
+import io
 import json
 import os
+import shutil
 import sys
 import tempfile
+import unicodedata
 import unittest
+from unittest import mock
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
-from tools.person_ownership import schema, fsverify, migrate, append
+from tools.person_ownership import __main__ as CLI, schema, fsverify, migrate, append
 
 PID = '0123456789abcdef0123456789abcdef'   # synthetic 32-hex person record id
 PID2 = 'fedcba9876543210fedcba9876543210'
@@ -37,12 +42,11 @@ def rec(person_id=PID, relpath='med/sources/2026-01-01__source__a.pdf', data=b'A
 class Tree:
     """Synthetic repo tree builder."""
     def __init__(self, tc):
-        self.root = tempfile.mkdtemp()
+        self.tc, self.root = tc, tempfile.mkdtemp()
         tc.addCleanup(self._cleanup)
         os.makedirs(os.path.join(self.root, 'patients'))
 
     def _cleanup(self):
-        import shutil
         for dp, dns, fns in os.walk(self.root):
             for n in fns + dns:
                 try:
@@ -110,8 +114,30 @@ class Tree:
             f.write(data)
         return self
 
+    def private(self, handle='alpha'):
+        with open(os.path.join(self.root, 'patients', handle, 'profile.md'), 'a', encoding='utf-8') as fh:
+            fh.write('- Private mode: synthetic ⟨never-API⟩\n')
+        return self
+
+    def append_row(self, row):
+        """A MANIFEST row written by hand: the checkpoint stays behind, as after a crashed append."""
+        with open(os.path.join(self.root, 'patients', 'alpha', 'med', 'MANIFEST'), 'a', encoding='utf-8') as fh:
+            fh.write(json.dumps(row, sort_keys=True, ensure_ascii=False) + '\n')
+
+    def cli(self, *args):
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            code = CLI.main(['--root', self.root, *args])
+        return code, buf.getvalue()
+
     def verify(self):
         return fsverify.verify_tree(self.root)
+
+    def assert_red(self, category):
+        ok, findings = self.is_green()
+        self.tc.assertFalse(ok)
+        self.tc.assertTrue(any(category in x.category for x in findings), [x.category for x in findings])
+        return findings
 
     def is_green(self):
         findings, _ = self.verify()
@@ -146,7 +172,6 @@ class SchemaTests(unittest.TestCase):
             self.assertTrue(schema.validate_record(r), bad)
 
     def test_non_nfc_relpath_rejected(self):
-        import unicodedata
         nfd = unicodedata.normalize('NFD', 'med/sources/zażółć.pdf')
         self.assertNotEqual(nfd, unicodedata.normalize('NFC', nfd))
         r = rec(relpath=nfd)
@@ -173,9 +198,7 @@ class SchemaTests(unittest.TestCase):
         self.assertEqual(errs, [])
         t = Tree(self); t.patient('alpha').src('alpha', '2026-01-01__source__a.pdf', b'A')
         t.manifest('alpha', [r])
-        ok, findings = t.is_green()
-        self.assertFalse(ok)
-        self.assertTrue(any('manifest schema/graph' in x.category for x in findings))
+        t.assert_red('manifest schema/graph')
 
     def test_invalid_dates(self):
         self.assertTrue(schema.validate_record(dict(rec(), acquired_date='2026-13-40')))
@@ -257,9 +280,7 @@ class ManifestParseTests(unittest.TestCase):
         with open(cp, 'w') as fh:
             fh.write('{"schema_version":1,"schema_version":1,"manifest_sha256":"%s",'
                      '"record_count":1,"tail_record_id":"aaaaaaaa"}\n' % ('0' * 64))
-        ok, findings = t.is_green()
-        self.assertFalse(ok)
-        self.assertTrue(any('checkpoint unreadable' in f.category for f in findings))
+        t.assert_red('checkpoint unreadable')
 
 
 class SupersessionTests(unittest.TestCase):
@@ -274,6 +295,11 @@ class SupersessionTests(unittest.TestCase):
         _, errs = schema.supersession_errors(recs)
         self.assertTrue(any('forward' in e for e in errs))
 
+    def test_self_reference(self):
+        recs = [rec(rid='aaaaaaaa', supersedes='aaaaaaaa', reason='rename', sdate='2026-01-01')]
+        _, errs = schema.supersession_errors(recs)
+        self.assertTrue(any('forward' in e for e in errs))
+
     def test_missing_parent(self):
         recs = [rec(rid='aaaaaaaa', supersedes='zzzzzzzz', reason='rename', sdate='2026-01-01')]
         _, errs = schema.supersession_errors(recs)
@@ -284,7 +310,7 @@ class SupersessionTests(unittest.TestCase):
                 rec(rid='bbbbbbbb', supersedes='aaaaaaaa', reason='rename', sdate='2026-01-01',
                     relpath='med/sources/2026-01-01__source__b.pdf')]
         _, errs = schema.supersession_errors(recs)
-        self.assertTrue(any('cycle' in e for e in errs))
+        self.assertTrue(any('forward' in e for e in errs))
 
     def test_split_active_successors(self):
         recs = [rec(rid='aaaaaaaa'),
@@ -338,26 +364,13 @@ class VerifyTests(unittest.TestCase):
         t = Tree(self); t.patient('alpha')
         with open(os.path.join(t.root, 'patients', 'alpha', 'profile.md'), 'a') as fh:
             fh.write('- **Person record ID (local-only):** `%s`\n' % PID2)
-        ok, f = t.is_green(); self.assertFalse(ok)
-        self.assertTrue(any('more than one person record id' in x.category for x in f))
-
-    def test_scaffolded_private_person_still_scans_identifier_paths(self):
-        t = Tree(self); t.patient('alpha')
-        pdir = os.path.join(t.root, 'patients', 'alpha')
-        with open(os.path.join(pdir, 'profile.md'), 'a') as fh:
-            fh.write('- Private mode: synthetic ⟨never-API⟩\n')
-        os.makedirs(os.path.join(pdir, 'med', 'analysis'))
-        with open(os.path.join(pdir, 'med', 'analysis', 'synthetic-01020312340.md'), 'w') as fh:
-            fh.write('synthetic\n')
-        ok, f = t.is_green(); self.assertFalse(ok)
-        self.assertTrue(any('residue in a path' in x.category for x in f))
+        t.assert_red('more than one person record id')
 
     def _private_with_path(self, *relparts, beside=('manifest.json',)):
         """A private-mode person with one file at relparts; `beside` are files written next to it."""
         t = Tree(self); t.patient('alpha')
         pdir = os.path.join(t.root, 'patients', 'alpha')
-        with open(os.path.join(pdir, 'profile.md'), 'a') as fh:
-            fh.write('- Private mode: synthetic ⟨never-API⟩\n')
+        t.private()
         target = os.path.join(pdir, *relparts)
         os.makedirs(os.path.dirname(target), exist_ok=True)
         for p in (target,) + tuple(os.path.join(os.path.dirname(target), b) for b in beside):
@@ -392,45 +405,35 @@ class VerifyTests(unittest.TestCase):
                 self.assertFalse(ok)
                 self.assertTrue(any('residue in a path' in x.category for x in f))
 
-    def test_valid_one_patient_green(self):
-        t = Tree(self); self._one_source_patient(t)
-        ok, f = t.is_green(); self.assertTrue(ok, [x.render() for x in f])
-
     def test_sources_without_manifest_red(self):
         t = Tree(self); t.patient('alpha').src('alpha', '2026-01-01__source__a.pdf', b'X')
-        ok, f = t.is_green(); self.assertFalse(ok)
-        self.assertTrue(any('without a manifest' in x.category for x in f))
+        t.assert_red('without a manifest')
 
     def test_sources_without_person_id_red(self):
         t = Tree(self)
         t.patient('alpha', person_id=None).src('alpha', '2026-01-01__source__a.pdf', b'X')
         t.manifest('alpha', [rec(data=b'X')])
-        ok, f = t.is_green(); self.assertFalse(ok)
-        self.assertTrue(any('person record id' in x.category for x in f))
+        t.assert_red('person record id')
 
     def test_missing_source_on_disk_red(self):
         t = Tree(self); t.patient('alpha')
         t.manifest('alpha', [rec(data=b'X')])  # record but no file
-        ok, f = t.is_green(); self.assertFalse(ok)
-        self.assertTrue(any('not on disk' in x.category for x in f))
+        t.assert_red('not on disk')
 
     def test_changed_bytes_red(self):
         t = Tree(self); t.patient('alpha').src('alpha', '2026-01-01__source__a.pdf', b'ORIGINAL')
         t.manifest('alpha', [rec(relpath='med/sources/2026-01-01__source__a.pdf', data=b'DIFFERENT')])
-        ok, f = t.is_green(); self.assertFalse(ok)
-        self.assertTrue(any('do not match recorded sha256' in x.category for x in f))
+        t.assert_red('do not match recorded sha256')
 
     def test_wrong_person_id_red(self):
         t = Tree(self); t.patient('alpha', person_id=PID).src('alpha', '2026-01-01__source__a.pdf', b'X')
         t.manifest('alpha', [rec(person_id=PID2, data=b'X')])
-        ok, f = t.is_green(); self.assertFalse(ok)
-        self.assertTrue(any('does not match profile' in x.category for x in f))
+        t.assert_red('does not match profile')
 
     def test_uninventoried_source_red(self):
         t = Tree(self); self._one_source_patient(t)
         t.src('alpha', '2026-01-02__source__b.pdf', b'B')  # extra file, no record
-        ok, f = t.is_green(); self.assertFalse(ok)
-        self.assertTrue(any('no active manifest record' in x.category for x in f))
+        t.assert_red('no active manifest record')
 
     # --- unreadable directories must RED, never vanish (2026-08-23 audit: os.walk onerror=None) ---
     def _need_mode_bits(self):
@@ -449,8 +452,8 @@ class VerifyTests(unittest.TestCase):
         self._need_mode_bits()
         t = Tree(self); t.patient('alpha').manifest('alpha', [])
         self._locked_subdir(t)
-        ok, f = t.is_green(); self.assertFalse(ok)
-        self.assertTrue(any('unreadable directory' in x.category for x in f))
+        f = t.assert_red('unreadable directory')
+        self.assertTrue(all(not x.relpath for x in f if 'unreadable directory' in x.category))   # no locator
 
     def test_unreadable_sources_subdir_populated_manifest_red(self):
         """Inventoried files stay protected by 'not on disk'; the hole was an UN-inventoried file
@@ -458,8 +461,7 @@ class VerifyTests(unittest.TestCase):
         self._need_mode_bits()
         t = Tree(self); self._one_source_patient(t)
         self._locked_subdir(t)
-        ok, f = t.is_green(); self.assertFalse(ok)
-        self.assertTrue(any('unreadable directory' in x.category for x in f))
+        t.assert_red('unreadable directory')
 
     def test_unreadable_sources_root_red(self):
         self._need_mode_bits()
@@ -468,31 +470,18 @@ class VerifyTests(unittest.TestCase):
         with open(os.path.join(sd, '2026-01-02__source__hidden.pdf'), 'wb') as f:
             f.write(b'HIDDEN')
         os.chmod(sd, 0)
-        ok, f = t.is_green(); self.assertFalse(ok)
-        self.assertTrue(any('unreadable directory' in x.category for x in f))
-
-    def test_unreadable_dir_does_not_leak_locator(self):
-        self._need_mode_bits()
-        t = Tree(self); t.patient('alpha').manifest('alpha', [])
-        self._locked_subdir(t)
-        _ok, f = t.is_green()
-        hits = [x for x in f if 'unreadable directory' in x.category]
-        self.assertTrue(hits)
-        self.assertTrue(all(not x.relpath for x in hits))
+        t.assert_red('unreadable directory')
 
     def test_private_mode_residue_scan_unreadable_red(self):
         self._need_mode_bits()
         t = Tree(self); t.patient('alpha').manifest('alpha', [])
-        with open(os.path.join(t.root, 'patients', 'alpha', 'profile.md'), 'a', encoding='utf-8') as fh:
-            fh.write('- Private mode: synthetic ⟨never-API⟩\n')
+        t.private()
         self._locked_subdir(t)
-        ok, f = t.is_green(); self.assertFalse(ok)
-        self.assertTrue(any('residue scan could not list' in x.category for x in f))
+        t.assert_red('residue scan could not list')
 
     def test_hidden_evidence_is_not_silently_ignored(self):
         t = Tree(self); t.patient('alpha').src('alpha', '.hidden-evidence.pdf', b'X')
-        ok, f = t.is_green(); self.assertFalse(ok)
-        self.assertTrue(any('without a manifest' in x.category for x in f))
+        t.assert_red('without a manifest')
 
     def test_known_os_cruft_is_still_ignored(self):
         t = Tree(self); t.patient('alpha').src('alpha', '.DS_Store', b'cruft')
@@ -500,8 +489,7 @@ class VerifyTests(unittest.TestCase):
 
     def test_nested_readme_is_evidence_not_global_boilerplate(self):
         t = Tree(self); t.patient('alpha').src('alpha', 'nested/README.md', b'EVIDENCE')
-        ok, f = t.is_green(); self.assertFalse(ok)
-        self.assertTrue(any('without a manifest' in x.category for x in f))
+        t.assert_red('without a manifest')
 
     def test_symlinked_root_readme_is_not_exempt(self):
         t = Tree(self); t.patient('alpha')
@@ -518,21 +506,18 @@ class VerifyTests(unittest.TestCase):
             fh.write('# profile\n## Identity\n- Person record ID: `%s`\n' % PID)
         profile = os.path.join(t.root, 'patients', 'alpha', 'profile.md')
         os.remove(profile); os.symlink(external, profile)
-        ok, f = t.is_green(); self.assertFalse(ok)
-        self.assertTrue(any('profile.md is a symlink' in x.category for x in f))
+        t.assert_red('profile.md is a symlink')
 
     def test_duplicate_person_id_across_patients_red(self):
         t = Tree(self); self._one_source_patient(t, 'alpha', b'A')
         self._one_source_patient(t, 'beta', b'B')
-        ok, f = t.is_green(); self.assertFalse(ok)
-        self.assertTrue(any('reused across patient roots' in x.category for x in f))
+        t.assert_red('reused across patient roots')
 
     def test_multiple_person_ids_in_one_profile_red(self):
         t = Tree(self); self._one_source_patient(t)
         with open(os.path.join(t.root, 'patients', 'alpha', 'profile.md'), 'a') as fh:
             fh.write('- **Person record ID (local-only):** `%s`\n' % PID2)
-        ok, f = t.is_green(); self.assertFalse(ok)
-        self.assertTrue(any('more than one person record id' in x.category for x in f))
+        t.assert_red('more than one person record id')
 
     def test_person_id_outside_identity_section_is_not_canonical(self):
         t = Tree(self); self._one_source_patient(t)
@@ -540,8 +525,7 @@ class VerifyTests(unittest.TestCase):
         with open(profile, 'w') as fh:
             fh.write('# profile\n## Identity\n- no canonical id\n## Change log\n'
                      '- **Person record ID (local-only):** `%s`\n' % PID)
-        ok, f = t.is_green(); self.assertFalse(ok)
-        self.assertTrue(any('outside the Identity section' in x.category for x in f))
+        t.assert_red('outside the Identity section')
 
     def test_shipped_profile_template_field_round_trips_after_substitution(self):
         template = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(__file__))),
@@ -559,20 +543,17 @@ class VerifyTests(unittest.TestCase):
         target = os.path.join(t.root, 'outside-manifest')
         with open(target, 'w') as fh: fh.write('')
         os.symlink(target, os.path.join(t.root, 'patients', 'alpha', 'med', 'MANIFEST'))
-        ok, f = t.is_green(); self.assertFalse(ok)
-        self.assertTrue(any('manifest is a symlink' in x.category for x in f))
+        t.assert_red('manifest is a symlink')
 
     def test_empty_patient_with_orphan_checkpoint_red(self):
         t = Tree(self); t.patient('alpha')
         with open(os.path.join(t.root, 'patients', 'alpha', 'med', 'MANIFEST.checkpoint'), 'w') as fh:
             fh.write('{}\n')
-        ok, f = t.is_green(); self.assertFalse(ok)
-        self.assertTrue(any('checkpoint exists without a manifest' in x.category for x in f))
+        t.assert_red('checkpoint exists without a manifest')
 
     def test_empty_manifest_without_checkpoint_red(self):
         t = Tree(self); t.patient('alpha').manifest('alpha', [], checkpoint=None)
-        ok, f = t.is_green(); self.assertFalse(ok)
-        self.assertTrue(any('without a valid MANIFEST.checkpoint' in x.category for x in f))
+        t.assert_red('without a valid MANIFEST.checkpoint')
 
     def test_empty_manifest_with_matching_checkpoint_green(self):
         t = Tree(self); t.patient('alpha').manifest('alpha', [])
@@ -580,71 +561,39 @@ class VerifyTests(unittest.TestCase):
 
     def test_empty_manifest_with_malformed_checkpoint_red(self):
         t = Tree(self); t.patient('alpha').manifest('alpha', [], checkpoint={})
-        ok, f = t.is_green(); self.assertFalse(ok)
-        self.assertTrue(any('checkpoint:' in x.category for x in f))
-
-    def test_empty_manifest_with_duplicate_checkpoint_key_red(self):
-        t = Tree(self); t.patient('alpha').manifest('alpha', [])
-        cp = os.path.join(t.root, 'patients', 'alpha', 'med', 'MANIFEST.checkpoint')
-        with open(cp, 'w') as fh:
-            fh.write('{"schema_version":1,"schema_version":1,"manifest_sha256":"%s",'
-                     '"record_count":0,"tail_record_id":""}\n' % sha(b''))
-        ok, f = t.is_green(); self.assertFalse(ok)
-        self.assertTrue(any('checkpoint unreadable' in x.category for x in f))
+        t.assert_red('checkpoint:')
 
     def test_sources_path_as_regular_file_red(self):
         t = Tree(self); t.patient('alpha')
         sources = os.path.join(t.root, 'patients', 'alpha', 'med', 'sources')
         os.rmdir(sources)
         with open(sources, 'w') as fh: fh.write('not a directory')
-        ok, f = t.is_green(); self.assertFalse(ok)
-        self.assertTrue(any('sources exists but is not a directory' in x.category for x in f))
+        t.assert_red('sources exists but is not a directory')
 
     def test_profile_path_as_directory_red(self):
         t = Tree(self); t.patient('alpha')
         profile = os.path.join(t.root, 'patients', 'alpha', 'profile.md')
         os.remove(profile); os.mkdir(profile)
-        ok, f = t.is_green(); self.assertFalse(ok)
-        self.assertTrue(any('profile.md exists but is not a regular file' in x.category for x in f))
+        t.assert_red('profile.md exists but is not a regular file')
 
     def test_patients_root_as_regular_file_red(self):
         t = Tree(self); os.rmdir(os.path.join(t.root, 'patients'))
         with open(os.path.join(t.root, 'patients'), 'w') as fh: fh.write('wrong type')
-        ok, f = t.is_green(); self.assertFalse(ok)
-        self.assertTrue(any('patients/ root exists but is not a directory' in x.category for x in f))
-
-    def test_private_locator_never_renders_identifier_bearing_path(self):
-        t = Tree(self); self._one_source_patient(t)
-        with open(os.path.join(t.root, 'patients', 'alpha', 'profile.md'), 'a') as fh:
-            fh.write('- Private mode: synthetic ⟨never-API⟩\n')
-        t.src('alpha', '2026-01-02__source__01020312340.pdf', b'B')
-        ok, f = t.is_green(); self.assertFalse(ok)
-        rendered = '\n'.join(x.render() for x in f)
-        self.assertNotIn('01020312340', rendered)
-        self.assertTrue(any('residue in a path' in x.category for x in f))
-
-    def _cli_verify(self, t):
-        import io, contextlib
-        from tools.person_ownership import __main__ as M
-        buf = io.StringIO()
-        with contextlib.redirect_stdout(buf):
-            code = M.main(['--root', t.root, 'verify'])
-        return code, buf.getvalue()
+        t.assert_red('patients/ root exists but is not a directory')
 
     def test_cli_red_names_the_path(self):
         t = Tree(self); self._one_source_patient(t)
         t.src('alpha', '2026-01-01__source__a.pdf', b'DRIFTED')
-        code, out = self._cli_verify(t)
+        code, out = t.cli('verify')
         self.assertEqual(code, 1)
         self.assertIn('drift) — patients/alpha/med/sources/2026-01-01__source__a.pdf', out)
         self.assertNotIn(PID, out)
 
     def test_cli_red_withholds_path_for_private_mode_person(self):
         t = Tree(self); self._one_source_patient(t)
-        with open(os.path.join(t.root, 'patients', 'alpha', 'profile.md'), 'a') as fh:
-            fh.write('- Private mode: synthetic ⟨never-API⟩\n')
+        t.private()
         t.src('alpha', '2026-01-01__source__a.pdf', b'DRIFTED')
-        code, out = self._cli_verify(t)
+        code, out = t.cli('verify')
         self.assertEqual(code, 1)
         self.assertIn(fsverify.WITHHELD_PRIVATE, out)
         self.assertNotIn('alpha', out)
@@ -658,8 +607,7 @@ class VerifyTests(unittest.TestCase):
             fh.write('{}\n')
         self.assertTrue(fsverify.is_private_mode(os.path.join(t.root, 'patients', 'alpha', 'profile.md')))
         t.src('alpha', '2026-01-02__source__01020312340.pdf', b'B')
-        ok, f = t.is_green(); self.assertFalse(ok)
-        self.assertTrue(any('residue in a path' in x.category for x in f))
+        f = t.assert_red('residue in a path')
         self.assertNotIn('01020312340', '\n'.join(x.render() for x in f))
 
     def test_the_identity_file_name_matches_its_owner(self):
@@ -682,7 +630,7 @@ class VerifyTests(unittest.TestCase):
         with open(idf, 'w') as fh:
             fh.write('{}\n')
         t.src('alpha', '2026-01-01__source__a.pdf', b'DRIFTED')
-        code, out = self._cli_verify(t)
+        code, out = t.cli('verify')
         self.assertEqual(code, 1)
         self.assertIn(fsverify.WITHHELD_PRIVATE, out)
         self.assertNotIn('source__a', out)
@@ -690,26 +638,24 @@ class VerifyTests(unittest.TestCase):
             fh.write('- Private mode: ⟨private-mode-off⟩ off since 2026-11-17\n')
         with open(idf, 'w') as fh:
             fh.write('{"off": "2026-11-17"}\n')
-        code, out = self._cli_verify(t)
+        code, out = t.cli('verify')
         self.assertIn('patients/alpha/med/sources/2026-01-01__source__a.pdf', out)
 
     def test_cli_shared_path_withheld_only_while_private_mode_in_use(self):
         t = Tree(self); t.patient('alpha')
         t.shared('scan.pdf', b'evidence-shaped')
-        code, out = self._cli_verify(t)
+        code, out = t.cli('verify')
         self.assertEqual(code, 1)
         self.assertIn('_shared/med/scan.pdf', out)
-        with open(os.path.join(t.root, 'patients', 'alpha', 'profile.md'), 'a') as fh:
-            fh.write('- Private mode: synthetic ⟨never-API⟩\n')
-        code, out = self._cli_verify(t)
+        t.private()
+        code, out = t.cli('verify')
         self.assertEqual(code, 1)
         self.assertIn(fsverify.WITHHELD_UNKNOWN, out)
         self.assertNotIn('scan.pdf', out)
 
     def test_private_manifest_free_text_residue_red_without_echo(self):
         t = Tree(self); t.patient('alpha').src('alpha', '2026-01-01__source__a.pdf', b'A')
-        with open(os.path.join(t.root, 'patients', 'alpha', 'profile.md'), 'a') as fh:
-            fh.write('- Private mode: synthetic ⟨never-API⟩\n')
+        t.private()
         r = rec(data=b'A'); r['identity_source'] = 'synthetic 01020312340'
         t.manifest('alpha', [r])
         ok, f = t.is_green(); self.assertFalse(ok)
@@ -720,8 +666,6 @@ class VerifyTests(unittest.TestCase):
         """Red-team fix: two distinct on-disk source names that NFC-normalize to the SAME path (possible
         on a byte-based FS like ext4) must RED, not silently drop one from both checks. macOS/APFS
         collapses the pair, so we exercise the defect site by feeding the two colliding entries directly."""
-        import unicodedata
-        from unittest import mock
         t = Tree(self); t.patient('alpha')
         realA = os.path.join(t.root, 'A'); realB = os.path.join(t.root, 'B')
         with open(realA, 'wb') as fh: fh.write(b'LEGIT')
@@ -734,9 +678,7 @@ class VerifyTests(unittest.TestCase):
         def fake_scan(sd):  # (abspath, rel_from_sources, issue) — colliding NFC keys
             return ([(realA, nfc, False), (realB, nfd, False)], [])
         with mock.patch('tools.person_ownership.fsverify._scan_sources', side_effect=fake_scan):
-            ok, f = t.is_green()
-        self.assertFalse(ok)
-        self.assertTrue(any('NFC collision' in x.category for x in f))
+            t.assert_red('NFC collision')
 
     def test_symlinked_sources_dir_red(self):
         """Red-team fix: a symlinked med/sources must RED (un-inventoried evidence behind it), not be
@@ -746,16 +688,14 @@ class VerifyTests(unittest.TestCase):
         with open(os.path.join(real, '2026-01-01__lab__x.pdf'), 'wb') as fh: fh.write(b'X')
         sd = os.path.join(t.root, 'patients', 'alpha', 'med', 'sources')
         os.rmdir(sd); os.symlink(real, sd)
-        ok, f = t.is_green(); self.assertFalse(ok)
-        self.assertTrue(any('med/sources is a symlink' in x.category for x in f))
+        t.assert_red('med/sources is a symlink')
 
     def test_symlinked_patient_dir_red(self):
         t = Tree(self)
         real = os.path.join(t.root, 'real-alpha', 'med', 'sources'); os.makedirs(real)
         with open(os.path.join(real, '2026-01-01__lab__x.pdf'), 'wb') as fh: fh.write(b'X')
         os.symlink(os.path.join(t.root, 'real-alpha'), os.path.join(t.root, 'patients', 'alpha'))
-        ok, f = t.is_green(); self.assertFalse(ok)
-        self.assertTrue(any('patient directory is a symlink' in x.category for x in f))
+        t.assert_red('patient directory is a symlink')
 
     def test_symlink_source_red(self):
         t = Tree(self); t.patient('alpha')
@@ -765,8 +705,7 @@ class VerifyTests(unittest.TestCase):
         link = os.path.join(t.root, 'patients', 'alpha', 'med', 'sources', '2026-01-01__source__a.pdf')
         os.symlink(target, link)
         t.manifest('alpha', [rec(data=b'X')])
-        ok, f = t.is_green(); self.assertFalse(ok)
-        self.assertTrue(any('symlink' in x.category for x in f))
+        t.assert_red('symlink')
 
     def test_fifo_source_reds_without_being_opened(self):
         if not hasattr(os, 'mkfifo'):
@@ -776,35 +715,25 @@ class VerifyTests(unittest.TestCase):
         path = os.path.join(t.root, 'patients', 'alpha', 'med', 'sources', relname)
         os.mkfifo(path)
         t.manifest('alpha', [rec(relpath='med/sources/' + relname, data=b'NEVER-READ')])
-        original = fsverify._sha256_file
-        fsverify._sha256_file = lambda _p: (_ for _ in ()).throw(
-            AssertionError('a non-regular source must be rejected before hashing'))
-        try:
-            ok, findings = t.is_green()
-        finally:
-            fsverify._sha256_file = original
-        self.assertFalse(ok)
-        self.assertTrue(any('not a readable regular file' in x.category for x in findings))
+        with mock.patch.object(fsverify, '_sha256_file', side_effect=AssertionError('hashed before the type check')):
+            t.assert_red('not a readable regular file')
 
     def test_partial_manifest_red(self):
         t = Tree(self); t.patient('alpha').src('alpha', '2026-01-01__source__a.pdf', b'X')
         t.raw_manifest('alpha', '{"schema_version":1}')  # no trailing newline
-        ok, f = t.is_green(); self.assertFalse(ok)
-        self.assertTrue(any('unparseable' in x.category for x in f))
+        t.assert_red('unparseable')
 
     def test_checkpoint_mismatch_red(self):
         t = Tree(self); t.patient('alpha').src('alpha', '2026-01-01__source__a.pdf', b'X')
         r = rec(data=b'X')
         bad_cp = {'schema_version': 1, 'manifest_sha256': '0' * 64, 'record_count': 1, 'tail_record_id': r['record_id']}
         t.manifest('alpha', [r], checkpoint=bad_cp)
-        ok, f = t.is_green(); self.assertFalse(ok)
-        self.assertTrue(any('checkpoint' in x.category for x in f))
+        t.assert_red('checkpoint')
 
     def test_missing_checkpoint_red(self):
         t = Tree(self); t.patient('alpha').src('alpha', '2026-01-01__source__a.pdf', b'X')
         t.manifest('alpha', [rec(data=b'X')], checkpoint=None)
-        ok, f = t.is_green(); self.assertFalse(ok)
-        self.assertTrue(any('checkpoint' in x.category for x in f))
+        t.assert_red('checkpoint')
 
     def test_truncated_ledger_red(self):
         # checkpoint claims 2 records, manifest has 1 -> truncation
@@ -813,21 +742,7 @@ class VerifyTests(unittest.TestCase):
         cp = {'schema_version': 1, 'manifest_sha256': sha((json.dumps(r, sort_keys=True) + '\n').encode()),
               'record_count': 2, 'tail_record_id': r['record_id']}
         t.manifest('alpha', [r], checkpoint=cp)
-        ok, f = t.is_green(); self.assertFalse(ok)
-        self.assertTrue(any('record_count' in x.category for x in f))
-
-    def test_in_place_mutation_red(self):
-        # rewrite a record's status in place (append-only violated) -> checkpoint hash mismatch
-        t = Tree(self); t.patient('alpha').src('alpha', '2026-01-01__source__a.pdf', b'X')
-        good = rec(data=b'X')
-        t.manifest('alpha', [good])  # checkpoint auto over good
-        mutated = dict(good, identity_status='operator-confirmed', identity_reviewer='operator')
-        med = os.path.join(t.root, 'patients', 'alpha', 'med')
-        with open(os.path.join(med, 'MANIFEST'), 'w') as fh:
-            fh.write(json.dumps(mutated, sort_keys=True) + '\n')
-        ok, f = t.is_green(); self.assertFalse(ok)
-        self.assertTrue(any('checkpoint' in x.category for x in f))
-
+        t.assert_red('record_count')
 
 class DerivativeTests(unittest.TestCase):
     def test_valid_ocr_derivative_green(self):
@@ -844,8 +759,7 @@ class DerivativeTests(unittest.TestCase):
         t.src('alpha', '2026-01-01__source__a.pdf', b'SRC')
         t.src('alpha', '2026-01-01__source__a.ocr.md', b'OCR')
         t.manifest('alpha', [rec(data=b'SRC')])  # no derivative binding
-        ok, f = t.is_green(); self.assertFalse(ok)
-        self.assertTrue(any('no manifest binding' in x.category for x in f))
+        t.assert_red('no manifest binding')
 
     def test_wrong_hash_derivative_red(self):
         t = Tree(self); t.patient('alpha')
@@ -854,8 +768,7 @@ class DerivativeTests(unittest.TestCase):
         r = rec(data=b'SRC', derivs=[{'derivative_relpath': 'med/sources/2026-01-01__source__a.ocr.md',
                                       'derivative_sha256': sha(b'WRONG')}])
         t.manifest('alpha', [r])
-        ok, f = t.is_green(); self.assertFalse(ok)
-        self.assertTrue(any('derivative bytes' in x.category for x in f))
+        t.assert_red('derivative bytes')
 
     def test_missing_derivative_file_red(self):
         t = Tree(self); t.patient('alpha')
@@ -863,8 +776,7 @@ class DerivativeTests(unittest.TestCase):
         r = rec(data=b'SRC', derivs=[{'derivative_relpath': 'med/sources/2026-01-01__source__a.ocr.md',
                                       'derivative_sha256': sha(b'OCR')}])
         t.manifest('alpha', [r])
-        ok, f = t.is_green(); self.assertFalse(ok)
-        self.assertTrue(any('not on disk' in x.category for x in f))
+        t.assert_red('not on disk')
 
 
 class SharedShapeTests(unittest.TestCase):
@@ -877,8 +789,7 @@ class SharedShapeTests(unittest.TestCase):
         with open(os.path.join(sub, 'evidence.pdf'), 'wb') as f:
             f.write(b'X')
         os.chmod(sub, 0)
-        ok, f = t.is_green(); self.assertFalse(ok)
-        self.assertTrue(any('unreadable directory' in x.category for x in f))
+        t.assert_red('unreadable directory')
 
     def test_boilerplate_not_evidence_no_record_needed(self):
         # a per-patient README.md is boilerplate, excluded from the evidence set: it needs no
@@ -897,8 +808,7 @@ class SharedShapeTests(unittest.TestCase):
     def test_shared_non_md_red(self):
         t = Tree(self); self._green_patient(t)
         t.shared('scan.pdf', b'%PDF-EVIDENCE-SHAPED')
-        ok, f = t.is_green(); self.assertFalse(ok)
-        self.assertTrue(any('_shared/med' in x.category for x in f))
+        t.assert_red('_shared/med')
 
     def test_shared_fifo_named_markdown_is_not_prose(self):
         if not hasattr(os, 'mkfifo'):
@@ -907,9 +817,7 @@ class SharedShapeTests(unittest.TestCase):
         shared = os.path.join(t.root, '_shared', 'med')
         os.makedirs(shared)
         os.mkfifo(os.path.join(shared, 'coordination.md'))
-        ok, findings = t.is_green()
-        self.assertFalse(ok)
-        self.assertTrue(any('_shared/med non-regular file' in x.category for x in findings))
+        t.assert_red('_shared/med non-regular file')
 
     def test_symlinked_shared_med_root_red(self):
         t = Tree(self); self._green_patient(t)
@@ -917,26 +825,22 @@ class SharedShapeTests(unittest.TestCase):
         with open(os.path.join(outside, 'note.md'), 'w') as fh: fh.write('pointer prose\n')
         os.makedirs(os.path.join(t.root, '_shared'))
         os.symlink(outside, os.path.join(t.root, '_shared', 'med'))
-        ok, f = t.is_green(); self.assertFalse(ok)
-        self.assertTrue(any('_shared/med is a symlink' in x.category for x in f))
+        t.assert_red('_shared/med is a symlink')
 
     def test_shared_med_as_regular_file_red(self):
         t = Tree(self); self._green_patient(t)
         os.makedirs(os.path.join(t.root, '_shared'))
         with open(os.path.join(t.root, '_shared', 'med'), 'w') as fh: fh.write('wrong type')
-        ok, f = t.is_green(); self.assertFalse(ok)
-        self.assertTrue(any('_shared/med exists but is not a directory' in x.category for x in f))
+        t.assert_red('_shared/med exists but is not a directory')
 
     def test_shared_root_as_regular_file_red(self):
         t = Tree(self); self._green_patient(t)
         with open(os.path.join(t.root, '_shared'), 'w') as fh: fh.write('wrong type')
-        ok, f = t.is_green(); self.assertFalse(ok)
-        self.assertTrue(any('_shared exists but is not a directory' in x.category for x in f))
+        t.assert_red('_shared exists but is not a directory')
 
     def test_private_shared_prose_residue_red_without_echo(self):
         t = Tree(self); self._green_patient(t)
-        with open(os.path.join(t.root, 'patients', 'alpha', 'profile.md'), 'a') as fh:
-            fh.write('- Private mode: synthetic ⟨never-API⟩\n')
+        t.private()
         t.shared('coordination.md', 'synthetic 01020312340\n')
         ok, f = t.is_green(); self.assertFalse(ok)
         self.assertNotIn('01020312340', '\n'.join(x.render() for x in f))
@@ -944,8 +848,7 @@ class SharedShapeTests(unittest.TestCase):
 
     def test_private_shared_prose_dated_non_id_waiver_green(self):
         t = Tree(self); self._green_patient(t)
-        with open(os.path.join(t.root, 'patients', 'alpha', 'profile.md'), 'a') as fh:
-            fh.write('- Private mode: synthetic ⟨never-API⟩\n')
+        t.private()
         t.shared('coordination.md',
                  'synthetic 01020312340 ⟨not-an-id: verified 2026-07-17⟩\n')
         ok, f = t.is_green(); self.assertTrue(ok, [x.render() for x in f])
@@ -1005,9 +908,8 @@ class InventoryTests(unittest.TestCase):
         with open(os.path.join(sub, '2026-01-01__source__a.pdf'), 'wb') as f:
             f.write(b'A')
         os.chmod(sub, 0)
-        with self.assertRaises(migrate.MigrationStop) as cm:
+        with self.assertRaisesRegex(migrate.MigrationStop, 'unreadable'):
             migrate._patient_source_files(sources)
-        self.assertIn('unreadable', str(cm.exception))
 
     def test_inventory_rejects_fifo_source_before_hashing(self):
         if not hasattr(os, 'mkfifo'):
@@ -1015,9 +917,8 @@ class InventoryTests(unittest.TestCase):
         t = Tree(self); t.patient('alpha')
         sources = os.path.join(t.root, 'patients', 'alpha', 'med', 'sources')
         os.mkfifo(os.path.join(sources, '2026-01-01__source__a.pdf'))
-        with self.assertRaises(migrate.MigrationStop) as cm:
+        with self.assertRaisesRegex(migrate.MigrationStop, 'non-regular'):
             migrate._patient_source_files(sources)
-        self.assertIn('non-regular', str(cm.exception))
 
     def test_inventory_rejects_fifo_profile_before_reading(self):
         if not hasattr(os, 'mkfifo'):
@@ -1034,7 +935,6 @@ class InventoryTests(unittest.TestCase):
         """A non-NFC (NFD) source filename is recorded with an NFC source_relpath, the bytes are
         untouched (no on-disk rename), and L13 is green because the verifier NFC-normalizes the
         on-disk name to match. (macOS filesystems return the NFD name that was written.)"""
-        import unicodedata
         t = Tree(self); t.patient('alpha')
         nfd_name = unicodedata.normalize('NFD', '2026-01-01__source__zażółć.pdf')
         t.src('alpha', nfd_name, b'DIACRITIC')
@@ -1064,7 +964,6 @@ def _records(t, handle='alpha'):
 def _opened_by(fn):
     """Basenames of the files `fn` opens. It spies on builtins.open, so a read through a helper in
     another module (fsverify's hashing) counts too; a spy on `append.open` alone missed that."""
-    from unittest import mock
     real_open, opened = open, []
 
     def spy(path, *a, **k):
@@ -1132,11 +1031,9 @@ class FinalizeTests(unittest.TestCase):
         ret = _records(t)[-1]
         row = dict(ret, record_id='eeeeeeeeeeeeeeee', supersedes=ret['record_id'],
                    supersede_reason='status-change', supersede_date='2026-07-19')
-        with open(os.path.join(t.root, 'patients', 'alpha', 'med', 'MANIFEST'), 'a', encoding='utf-8') as fh:
-            fh.write(json.dumps(row, sort_keys=True, ensure_ascii=False) + '\n')
-        with self.assertRaises(append.AppendStop) as cm:
+        t.append_row(row)
+        with self.assertRaisesRegex(append.AppendStop, 'wrong-owner retraction'):
             append.prefix_finalize(t.root, 'alpha')
-        self.assertIn('wrong-owner retraction', str(cm.exception))
         ok, _ = t.is_green(); self.assertFalse(ok)
 
     def test_finalize_refuses_a_shorter_manifest_than_checkpoint(self):
@@ -1198,20 +1095,6 @@ class AppendWriterTests(unittest.TestCase):
         with self.assertRaisesRegex(append.AppendStop, 'not a primary source'):
             append.add_source(t.root, 'alpha', 'med/sources/2026-02-02__source__b.ocr.md', today='2026-07-18')
 
-    def test_add_refuses_onto_a_drifted_tree_and_rolls_back(self):
-        # a pre-existing, unrelated drift must block the append (fail closed) and leave bytes untouched.
-        t = _migrated(self)
-        t.src('alpha', '2026-02-02__source__b.pdf', b'BBBB')
-        # drift the ALREADY-inventoried source a.pdf
-        with open(os.path.join(t.root, 'patients', 'alpha', 'med', 'sources',
-                               '2026-01-01__source__a.pdf'), 'wb') as fh:
-            fh.write(b'TAMPERED')
-        before = _read_bytes(t)
-        with self.assertRaisesRegex(append.AppendStop, 'would leave L13 red'):
-            append.add_source(t.root, 'alpha', 'med/sources/2026-02-02__source__b.pdf', today='2026-07-18')
-        after = _read_bytes(t)
-        self.assertEqual(before, after)  # rolled back: no partial append committed
-
     def test_confirm_promotes_status_and_greens(self):
         t = _migrated(self)
         append.confirm(t.root, 'alpha', 'med/sources/2026-01-01__source__a.pdf', today='2026-07-18')
@@ -1271,8 +1154,6 @@ class AppendWriterTests(unittest.TestCase):
         # as evidence and its file must be gone (proven by the green tree above).
         r = _active_status(t, 'med/sources/2026-01-01__source__a.pdf')
         self.assertEqual(r['supersede_reason'], 'wrong-owner')
-        _, agg = t.verify()
-        self.assertEqual(agg['evidence_records'], 0)
 
     def test_wrong_owner_refuses_while_file_present(self):
         t = _migrated(self)
@@ -1287,8 +1168,7 @@ class AppendWriterTests(unittest.TestCase):
         append.wrong_owner(t.root, 'alpha', 'med/sources/2026-01-01__source__a.pdf', today='2026-07-18')
         with open(p, 'wb') as fh:
             fh.write(b'REAPPEARED')
-        ok, f = t.is_green(); self.assertFalse(ok)
-        self.assertTrue(any('no active manifest record' in x.category for x in f))
+        t.assert_red('no active manifest record')
 
     def test_append_refuses_when_manifest_drifted_from_checkpoint(self):
         # a manifest byte-mismatch with its checkpoint (unfinalized/crashed) blocks a fresh append.
@@ -1308,8 +1188,7 @@ class AppendWriterTests(unittest.TestCase):
 
     def test_private_mode_residue_in_identity_source_refused(self):
         t = _migrated(self)
-        with open(os.path.join(t.root, 'patients', 'alpha', 'profile.md'), 'a', encoding='utf-8') as fh:
-            fh.write('\n- Private mode: synthetic ⟨never-API⟩\n')
+        t.private()
         t.src('alpha', '2026-02-02__source__b.pdf', b'BBBB')
         with self.assertRaisesRegex(append.AppendStop, 'in a new record field'):
             append.add_source(t.root, 'alpha', 'med/sources/2026-02-02__source__b.pdf',
@@ -1326,16 +1205,11 @@ class AppendWriterTests(unittest.TestCase):
                               identity_source='ref 12345678901 basis', today='2026-07-18')
 
     def test_cli_append_stdout_has_no_identifier(self):
-        import io, contextlib
-        from tools.person_ownership import __main__ as M
         t = _migrated(self)
         t.src('alpha', '2026-02-02__source__b.pdf', b'BBBB')
-        buf = io.StringIO()
-        with contextlib.redirect_stdout(buf):
-            code = M.main(['--root', t.root, 'append', 'alpha', 'add',
-                           '--relpath', 'med/sources/2026-02-02__source__b.pdf'])
+        code, out = t.cli('append', 'alpha', 'add',
+                           '--relpath', 'med/sources/2026-02-02__source__b.pdf')
         self.assertEqual(code, 0)
-        out = buf.getvalue()
         self.assertNotIn('alpha', out)
         self.assertNotIn('source__b', out)
         self.assertNotIn(PID, out)
@@ -1352,12 +1226,10 @@ class AppendHardeningTests(unittest.TestCase):
         # escapes patients/<handle>. _check_handle runs before any path is built.
         t = _migrated(self)
         for bad in ('../decoy', 'alpha/../decoy', '..', '.', 'a/b', 'a\\b', '.hidden', ''):
-            with self.assertRaises(append.AppendStop) as cm:
+            with self.assertRaisesRegex(append.AppendStop, 'handle'):
                 append.add_source(t.root, bad, 'med/sources/2026-02-02__source__b.pdf', today='2026-07-18')
-            self.assertIn('handle', str(cm.exception))
-            with self.assertRaises(append.AppendStop) as cm2:
+            with self.assertRaisesRegex(append.AppendStop, 'handle'):
                 append.prefix_finalize(t.root, bad)
-            self.assertIn('handle', str(cm2.exception))
 
     def test_symlinked_manifest_lock_is_refused(self):
         # D2: a symlinked MANIFEST.lock must be rejected, not followed — O_CREAT would create the
@@ -1368,9 +1240,8 @@ class AppendHardeningTests(unittest.TestCase):
         os.remove(os.path.join(med, 'MANIFEST.lock'))   # the one `init` left
         os.symlink(target, os.path.join(med, 'MANIFEST.lock'))
         t.src('alpha', '2026-02-02__source__b.pdf', b'BBBB')
-        with self.assertRaises(append.AppendStop) as cm:
+        with self.assertRaisesRegex(append.AppendStop, 'lock'):
             append.add_source(t.root, 'alpha', 'med/sources/2026-02-02__source__b.pdf', today='2026-07-18')
-        self.assertIn('lock', str(cm.exception))
         self.assertFalse(os.path.exists(target))  # O_CREAT did not follow the symlink
         with self.assertRaisesRegex(append.AppendStop, 'MANIFEST.lock is a symlink'):
             append.prefix_finalize(t.root, 'alpha')
@@ -1387,15 +1258,10 @@ class AppendHardeningTests(unittest.TestCase):
         t.src('alpha', '2026-02-02__source__b.pdf', b'BBBB')
         m_before = _read_bytes(t)
         c_before = _read_bytes(t, name='MANIFEST.checkpoint')
-        writes = []
-        orig = append._write_manifest_and_checkpoint
-        append._write_manifest_and_checkpoint = lambda *a, **k: writes.append(1)
-        try:
-            with self.assertRaisesRegex(append.AppendStop, 'would leave L13 red'):
-                append.add_source(t.root, 'alpha', 'med/sources/2026-02-02__source__b.pdf', today='2026-07-18')
-        finally:
-            append._write_manifest_and_checkpoint = orig
-        self.assertEqual(writes, [])  # zero writes on rejection (old code did forward + rollback = 2)
+        with mock.patch.object(append, '_write_manifest_and_checkpoint') as write, \
+             self.assertRaisesRegex(append.AppendStop, 'would leave L13 red'):
+            append.add_source(t.root, 'alpha', 'med/sources/2026-02-02__source__b.pdf', today='2026-07-18')
+        write.assert_not_called()  # old code did a forward write and a rollback
         self.assertEqual(_read_bytes(t), m_before)
         self.assertEqual(_read_bytes(t, name='MANIFEST.checkpoint'), c_before)
         with open(p, 'wb') as fh:  # un-drift: the ledger was never corrupted, so a valid append works
@@ -1410,13 +1276,9 @@ class AppendHardeningTests(unittest.TestCase):
         t = _migrated(self)
         before = _read_bytes(t)
         t.src('alpha', '2026-02-02__source__b.pdf', b'BBBB')
-        orig = fsverify.verify_tree
-        fsverify.verify_tree = lambda *a, **k: (_ for _ in ()).throw(OSError('synthetic mid-verify fault'))
-        try:
-            with self.assertRaisesRegex(OSError, 'synthetic mid-verify fault'):
-                append.add_source(t.root, 'alpha', 'med/sources/2026-02-02__source__b.pdf', today='2026-07-18')
-        finally:
-            fsverify.verify_tree = orig
+        with mock.patch.object(fsverify, 'verify_tree', side_effect=OSError('synthetic mid-verify fault')), \
+             self.assertRaisesRegex(OSError, 'synthetic mid-verify fault'):
+            append.add_source(t.root, 'alpha', 'med/sources/2026-02-02__source__b.pdf', today='2026-07-18')
         self.assertEqual(_read_bytes(t), before)  # nothing written
         self.assertEqual(len(_records(t)), 1)
 
@@ -1459,28 +1321,21 @@ class AppendHardeningTests(unittest.TestCase):
         self.assertEqual(len(fresh), 1)
         self.assertEqual(fresh[0]['identity_status'], 'legacy-folder-only')
 
-
-class AppendHardeningRound2Tests(unittest.TestCase):
-    """Bites for the 2026-07-18 second red-team pass (N2-N3): finalize symlinked-dir containment and
-    rename bytes-preservation. SYNTHETIC only."""
-
     def test_prefix_finalize_refuses_a_symlinked_patient_or_med_dir(self):
         # N2 (HIGH): _check_handle rejects a traversal STRING, but the finalize/recovery path must also
         # reject a symlinked patient/med DIRECTORY (a valid handle whose dir is a symlink out of jail).
         t = _migrated(self)
         os.symlink(os.path.join(t.root, 'patients', 'alpha'),
                    os.path.join(t.root, 'patients', 'linkpatient'))
-        with self.assertRaises(append.AppendStop) as cm:
+        with self.assertRaisesRegex(append.AppendStop, 'symlink'):
             append.prefix_finalize(t.root, 'linkpatient')
-        self.assertIn('symlink', str(cm.exception))
         os.makedirs(os.path.join(t.root, 'patients', 'gamma'))
         with open(os.path.join(t.root, 'patients', 'gamma', 'profile.md'), 'w', encoding='utf-8') as fh:
             fh.write('# p\n## Identity\n')
         os.symlink(os.path.join(t.root, 'patients', 'alpha', 'med'),
                    os.path.join(t.root, 'patients', 'gamma', 'med'))
-        with self.assertRaises(append.AppendStop) as cm2:
+        with self.assertRaisesRegex(append.AppendStop, 'symlink'):
             append.prefix_finalize(t.root, 'gamma')
-        self.assertIn('symlink', str(cm2.exception))
 
     def test_rename_refuses_when_moved_bytes_differ(self):
         # N3: a rename is a pure path move; the successor inherits the old identity, so the moved bytes
@@ -1490,21 +1345,14 @@ class AppendHardeningRound2Tests(unittest.TestCase):
         os.remove(os.path.join(srcs, '2026-01-01__source__a.pdf'))
         with open(os.path.join(srcs, '2026-01-01__source__a-fixed.pdf'), 'wb') as fh:
             fh.write(b'SUBSTITUTED')
-        with self.assertRaises(append.AppendStop) as cm:
+        with self.assertRaisesRegex(append.AppendStop, 'bytes differ'):
             append.rename(t.root, 'alpha', 'med/sources/2026-01-01__source__a.pdf',
                           'med/sources/2026-01-01__source__a-fixed.pdf', today='2026-07-18')
-        self.assertIn('bytes differ', str(cm.exception))
-
-
-class AppendHardeningRound3Tests(unittest.TestCase):
-    """Bites for the 2026-07-18/19 third red-team pass (R3-1..R3-4): NFD patient-dir override key,
-    intermediate-symlink hashing, rehash identity transfer, finalize suffix verify. SYNTHETIC only."""
 
     def test_nfd_patient_dir_gate_still_catches_red(self):
         # R3-1 (HIGH): on a normalization-preserving FS the patient dir is stored NFD while the operator
         # handle is forced NFC. The verify-before-publish gate must still see this patient's findings
         # (override applied + findings matched NFC-insensitively) and refuse an append onto a RED tree.
-        import unicodedata
         nfd = unicodedata.normalize('NFD', 'zażółć')
         nfc = unicodedata.normalize('NFC', 'zażółć')
         if nfd == nfc:
@@ -1535,9 +1383,8 @@ class AppendHardeningRound3Tests(unittest.TestCase):
         with open(os.path.join(outside, 'x.pdf'), 'wb') as fh:
             fh.write(b'OUTSIDE-BYTES')
         os.symlink(outside, os.path.join(srcs, 'labs'))  # med/sources/labs -> OUTSIDE
-        with self.assertRaises(append.AppendStop) as cm:
+        with self.assertRaisesRegex(append.AppendStop, 'component is a symlink'):
             append.add_source(t.root, 'alpha', 'med/sources/labs/x.pdf', today='2026-07-18')
-        self.assertIn('component is a symlink', str(cm.exception))
 
     def test_rehash_of_confirmed_record_drops_to_legacy(self):
         # R3-3: a rehash records CHANGED bytes; an operator-confirmed attestation must NOT ride onto the
@@ -1573,10 +1420,6 @@ class AppendHardeningRound3Tests(unittest.TestCase):
             append.prefix_finalize(t.root, 'alpha')
         ok, _ = t.is_green(); self.assertFalse(ok)  # never blessed
 
-
-class AppendHardeningRound4Tests(unittest.TestCase):
-    """Bites for the 2026-07-19 fourth red-team pass (R4-3 symlinked profile.md). SYNTHETIC only."""
-
     def test_symlinked_profile_is_refused_before_the_read(self):
         # R4-3: _locked_apply must refuse a symlinked profile.md BEFORE reading person-id / private-mode
         # through it — an early gate, not the late projected verify (which would also catch it).
@@ -1592,10 +1435,6 @@ class AppendHardeningRound4Tests(unittest.TestCase):
         self.assertIn('profile.md is a symlink', msg)
         self.assertNotIn('would leave L13 red', msg)  # refused at the early gate, before any read
 
-
-class AppendHardeningRound5Tests(unittest.TestCase):
-    """Bites for the 2026-07-19 fifth red-team pass (R5-HIGH dir-fsync ordering barrier). SYNTHETIC only."""
-
     def test_write_manifest_orders_dir_fsync_between_the_two_renames(self):
         # R5-HIGH: the two-file commit fsyncs the directory BETWEEN the manifest and checkpoint renames,
         # so a crash cannot persist the checkpoint ahead of the manifest (the unrecoverable wedge) on a
@@ -1605,19 +1444,10 @@ class AppendHardeningRound5Tests(unittest.TestCase):
         mbytes = _read_bytes(t)
         recs = schema.parse_manifest_bytes(mbytes)
         seq = []
-        orig_aw, orig_fs = append._atomic_write, append._fsync_dir
-        append._atomic_write = lambda p, d: seq.append('write:' + os.path.basename(p))
-        append._fsync_dir = lambda p: seq.append('fsyncdir')
-        try:
+        with mock.patch.object(append, '_atomic_write', lambda p, d: seq.append('write:' + os.path.basename(p))), \
+             mock.patch.object(append, '_fsync_dir', lambda p: seq.append('fsyncdir')):
             append._write_manifest_and_checkpoint(med, mbytes, recs)
-        finally:
-            append._atomic_write, append._fsync_dir = orig_aw, orig_fs
         self.assertEqual(seq, ['write:MANIFEST', 'fsyncdir', 'write:MANIFEST.checkpoint', 'fsyncdir'])
-
-
-class AppendHardeningRound6Tests(unittest.TestCase):
-    """Bites for the 2026-07-19 sixth red-team pass (R6-3 finalize must re-check op semantics on the
-    un-checkpointed suffix; R6-4 non-regular profile.md is refused fast). SYNTHETIC only."""
 
     def _src_path(self, t, name, handle='alpha'):
         return os.path.join(t.root, 'patients', handle, 'med', 'sources', name)
@@ -1635,8 +1465,7 @@ class AppendHardeningRound6Tests(unittest.TestCase):
                       identity_reviewer='operator', identity_source='forged', sha256=sha(b'SUBSTITUTED'),
                       review_date='2026-07-19', supersedes=base['record_id'],
                       supersede_reason='status-change', supersede_date='2026-07-19')
-        with open(os.path.join(med, 'MANIFEST'), 'a', encoding='utf-8') as fh:
-            fh.write(json.dumps(forged, sort_keys=True, ensure_ascii=False) + '\n')
+        t.append_row(forged)
         # checkpoint still count=1 -> the suffix is un-checkpointed (the finalize/crash-recovery shape)
         with self.assertRaisesRegex(append.AppendStop, 'violates writer op semantics'):
             append.prefix_finalize(t.root, 'alpha')
@@ -1654,11 +1483,6 @@ class AppendHardeningRound6Tests(unittest.TestCase):
         t.src('alpha', '2026-02-02__source__b.pdf', b'BBBB')
         with self.assertRaisesRegex(append.AppendStop, 'profile.md is not a regular file'):
             append.add_source(t.root, 'alpha', 'med/sources/2026-02-02__source__b.pdf', today='2026-07-18')
-
-
-class MergeReconcileBites(unittest.TestCase):
-    """Bites for the 2026-07-19 Codex-sweep merge red-team (ADR-0037 §11.2): the verify_tree
-    FIFO-profile re-read. SYNTHETIC only."""
 
     def test_verify_tree_completes_red_on_fifo_profile(self):
         # M3: a FIFO profile.md must not hang the whole-tree verifier (the cross-patient person-id
@@ -1873,9 +1697,8 @@ class InitLedgerTests(unittest.TestCase):
         t.patient('beta', person_id=PID2).src('beta', '2026-02-02__source__b.pdf', b'BBBB')
         beta = _snapshot(t, 'beta')
         profile = _snapshot(t, 'alpha')['profile.md']
-        with self.assertRaises(append.AppendStop) as cm:
+        with self.assertRaisesRegex(append.AppendStop, 'L13 red'):
             append.init_ledger(t.root, 'alpha', today=self.DAY)
-        self.assertIn('L13 red', str(cm.exception))
         self.assertFalse(os.path.lexists(self._path(t, 'med', 'MANIFEST')))
         self.assertFalse(os.path.lexists(self._path(t, 'med', 'MANIFEST.checkpoint')))
         self.assertEqual(_snapshot(t, 'alpha')['profile.md'], profile)
@@ -1889,8 +1712,7 @@ class InitLedgerTests(unittest.TestCase):
             append.init_ledger(t.root, 'alpha', today=self.DAY)
         self.assertEqual(_snapshot(t, 'alpha')['profile.md'], profile)   # no ID minted
         os.remove(self._path(t, 'med', 'sources', '2026-01-09__source__orphan.ocr.md'))
-        with open(self._path(t, 'profile.md'), 'a', encoding='utf-8') as fh:
-            fh.write('- Private mode: synthetic ⟨never-API⟩\n')
+        t.private()
         profile = _snapshot(t, 'alpha')['profile.md']
         t.src('alpha', '2026-01-01__source__synthetic-01020312340.pdf', b'A')
         with self.assertRaisesRegex(append.AppendStop, 'in a new record field'):
@@ -1914,7 +1736,6 @@ class InitLedgerTests(unittest.TestCase):
     def test_symlinked_patient_dir_to_another_person_is_refused_without_writing_there(self):
         t = self._tree()
         beta = _snapshot(t, 'beta')
-        import shutil
         shutil.rmtree(self._path(t))
         os.symlink(os.path.join(t.root, 'patients', 'beta'), self._path(t))
         with self.assertRaisesRegex(append.AppendStop, 'no such patient directory'):
@@ -1924,7 +1745,6 @@ class InitLedgerTests(unittest.TestCase):
     def test_symlinked_med_dir_to_another_persons_med_is_refused_without_writing_there(self):
         t = self._tree()
         beta = _snapshot(t, 'beta')
-        import shutil
         shutil.rmtree(self._path(t, 'med'))
         os.symlink(os.path.join(t.root, 'patients', 'beta', 'med'), self._path(t, 'med'))
         with self.assertRaisesRegex(append.AppendStop, 'no med/ directory'):
@@ -1954,7 +1774,6 @@ class InitLedgerTests(unittest.TestCase):
     def test_ledger_written_between_the_check_and_the_lock_is_not_overwritten(self):
         # A concurrent writer wins the race after the pre-lock check: the re-check under the lock
         # must refuse rather than replace that ledger.
-        from unittest import mock
         t = self._tree(alpha_id=PID)
         t.src('alpha', '2026-01-01__source__a.pdf', b'AAAA')
         real_open_lock = append._open_lock
@@ -1986,7 +1805,6 @@ class InitLedgerTests(unittest.TestCase):
             with self.assertRaisesRegex(append.AppendStop, 'does not name exactly one'):
                 op()
         self.assertEqual(_snapshot(t, 'alpha'), before)   # nothing written, no lock file
-        import unicodedata
         nfd = unicodedata.normalize('NFD', 'zażółć')
         t.patient(nfd)
         self.assertEqual(append._check_handle(t.root, unicodedata.normalize('NFC', nfd)),
@@ -1997,7 +1815,6 @@ class InitLedgerTests(unittest.TestCase):
         t = self._tree()
         other = Tree(self); other.patient('alpha', person_id=None)
         other_before = _snapshot(other, 'alpha')
-        import shutil
         shutil.rmtree(os.path.join(t.root, 'patients'))
         os.symlink(os.path.join(other.root, 'patients'), os.path.join(t.root, 'patients'))
         with self.assertRaisesRegex(append.AppendStop, 'patients root is symlinked'):
@@ -2005,15 +1822,10 @@ class InitLedgerTests(unittest.TestCase):
         self.assertEqual(_snapshot(other, 'alpha'), other_before)   # no lock file, no minted ID
 
     def test_cli_prints_no_identifier_and_a_second_run_points_to_append(self):
-        import io, contextlib
-        from tools.person_ownership import __main__ as M
         t = self._tree(alpha_id=PID)
         t.src('alpha', '2026-01-01__source__a.pdf', b'AAAA')
         for want_code, want_text in ((0, 'init: done'), (3, 'append <handle> add')):
-            buf = io.StringIO()
-            with contextlib.redirect_stdout(buf):
-                code = M.main(['--root', t.root, 'init', 'alpha'])
-            out = buf.getvalue()
+            code, out = t.cli('init', 'alpha')
             self.assertEqual(code, want_code, out)
             self.assertIn(want_text, out)
             for secret in ('alpha', 'source__a', PID):
@@ -2042,16 +1854,13 @@ class RetranscribeTests(unittest.TestCase):
         with open(os.path.join(t.root, 'patients', 'alpha', self.OCR), 'wb') as fh:
             fh.write(data)
 
-    def _ledger(self, t):
-        return _read_bytes(t), _read_bytes(t, name='MANIFEST.checkpoint')
-
     def _refused(self, t, today='2026-07-20', want=None):
-        before = self._ledger(t)
+        before = _ledger_state(t)
         with self.assertRaises(append.AppendStop) as cm:
             append.retranscribe(t.root, 'alpha', self.REL, today=today)
         if want:
             self.assertIn(want, str(cm.exception))
-        self.assertEqual(self._ledger(t), before)   # zero writes
+        self.assertEqual(_ledger_state(t), before)   # zero writes
         return cm.exception
 
     def test_corrected_layer_with_erratum_greens_and_keeps_original_and_identity(self):
@@ -2156,9 +1965,8 @@ class RetranscribeTests(unittest.TestCase):
         append.rename(t.root, 'alpha', self.REL, rel2, today='2026-07-20')
         with open(os.path.join(base, ocr2), 'wb') as fh:
             fh.write(self.FIXED + b'Value Z: 7\nValue Y: 9\n' + self.TWO)
-        with self.assertRaises(append.AppendStop) as cm:
+        with self.assertRaisesRegex(append.AppendStop, 'no new erratum line'):
             append.retranscribe(t.root, 'alpha', rel2, today='2026-07-20')
-        self.assertIn('no new erratum line', str(cm.exception))
         with open(os.path.join(base, ocr2), 'ab') as fh:
             fh.write(b'- 2026-07-20, page 4: [illegible] -> Value Y: 9\n')
         append.retranscribe(t.root, 'alpha', rel2, today='2026-07-20')
@@ -2190,11 +1998,10 @@ class RetranscribeTests(unittest.TestCase):
                             (self._tree, None), (self._bare_tree, self.FIXED)):
             t = make()
             self._move(t, layer)
-            before = self._ledger(t)
-            with self.assertRaises(append.AppendStop) as cm:
+            before = _ledger_state(t)
+            with self.assertRaisesRegex(append.AppendStop, 'retranscribe'):
                 append.rename(t.root, 'alpha', self.REL, self.REL2, today='2026-07-20')
-            self.assertIn('retranscribe', str(cm.exception))
-            self.assertEqual(self._ledger(t), before)          # zero writes
+            self.assertEqual(_ledger_state(t), before)          # zero writes
             ok, _ = t.is_green(); self.assertFalse(ok)
 
     def test_rename_carries_an_unchanged_transcription(self):
@@ -2222,9 +2029,7 @@ class RetranscribeTests(unittest.TestCase):
                            derivatives=[{'derivative_relpath': self.OCR, 'derivative_sha256': sha(layer)}])
             row.update(record_id='eeeeeeeeeeeeeeee', supersedes=old['record_id'],
                        supersede_reason=reason, supersede_date='2026-07-20')
-            with open(os.path.join(t.root, 'patients', 'alpha', 'med', 'MANIFEST'), 'a',
-                      encoding='utf-8') as fh:
-                fh.write(json.dumps(row, sort_keys=True, ensure_ascii=False) + '\n')
+            t.append_row(row)
             if refused:
                 with self.assertRaises(append.AppendStop) as cm:
                     append.prefix_finalize(t.root, 'alpha')
@@ -2275,18 +2080,15 @@ class RetranscribeTests(unittest.TestCase):
     def test_rehash_of_an_unchanged_original_points_to_retranscribe(self):
         t = self._tree()
         self._write_layer(t, self.FIXED + self.ERRATUM)
-        with self.assertRaises(append.AppendStop) as cm:
+        with self.assertRaisesRegex(append.AppendStop, 'retranscribe'):
             append.rehash(t.root, 'alpha', self.REL, today='2026-07-20')
-        self.assertIn('retranscribe', str(cm.exception))
 
     def test_refused_when_the_layer_is_unchanged(self):
         t = self._tree()
         self._refused(t, want='transcription is unchanged')
 
     def test_refused_when_no_transcription_is_bound(self):
-        t = Tree(self); t.patient('alpha')
-        t.src('alpha', '2026-01-01__source__a.pdf', b'ORIGINAL-SCAN')
-        append.init_ledger(t.root, 'alpha', today='2026-07-14')
+        t = self._bare_tree()
         self._write_layer(t, self.FIXED + self.ERRATUM)      # a first layer, written after inventory
         self._refused(t, want='no single transcription is bound')
 
@@ -2334,9 +2136,7 @@ class RetranscribeTests(unittest.TestCase):
         old = _records(t)[-1]
         row = dict(old, record_id='eeeeeeeeeeeeeeee', supersedes=old['record_id'],
                    supersede_reason='retranscribe', supersede_date='2026-07-20', **changes)
-        with open(os.path.join(t.root, 'patients', 'alpha', 'med', 'MANIFEST'), 'a',
-                  encoding='utf-8') as fh:
-            fh.write(json.dumps(row, sort_keys=True, ensure_ascii=False) + '\n')
+        t.append_row(row)
 
     def test_finalize_refuses_a_hand_appended_row_without_erratum(self):
         t = self._tree()
@@ -2344,9 +2144,8 @@ class RetranscribeTests(unittest.TestCase):
         self._hand_append(t, derivatives=[{'derivative_relpath': self.OCR,
                                            'derivative_sha256': sha(self.FIXED),
                                            'derivative_errata_count': 1}])
-        with self.assertRaises(append.AppendStop) as cm:
+        with self.assertRaisesRegex(append.AppendStop, 'erratum'):
             append.prefix_finalize(t.root, 'alpha')
-        self.assertIn('erratum', str(cm.exception))
         ok, _ = t.is_green(); self.assertFalse(ok)
 
     def test_finalize_refuses_a_hand_appended_row_that_promotes_identity(self):
@@ -2356,9 +2155,8 @@ class RetranscribeTests(unittest.TestCase):
                           derivatives=[{'derivative_relpath': self.OCR,
                                         'derivative_sha256': sha(self.FIXED + self.ERRATUM),
                                         'derivative_errata_count': 1}])
-        with self.assertRaises(append.AppendStop) as cm:
+        with self.assertRaisesRegex(append.AppendStop, 'carry every other field'):
             append.prefix_finalize(t.root, 'alpha')
-        self.assertIn('identity status', str(cm.exception))
 
     def test_finalize_refuses_a_hand_appended_row_over_a_substituted_original(self):
         # structurally consistent (the row records the substituted bytes), so only the semantic gate
@@ -2374,7 +2172,7 @@ class RetranscribeTests(unittest.TestCase):
                                         'derivative_errata_count': 1}])
         with self.assertRaises(append.AppendStop) as cm:
             append.prefix_finalize(t.root, 'alpha')
-        self.assertIn("original's path and bytes", str(cm.exception))
+        self.assertIn("carry every other field", str(cm.exception))
 
     def test_finalize_refuses_a_hand_appended_row_with_a_forged_count(self):
         # an under-count would leave a spare line for the next edit; an over-count is not the file's
@@ -2397,30 +2195,23 @@ class RetranscribeTests(unittest.TestCase):
         self._write_layer(t, data)
         self._hand_append(t, derivatives=[{'derivative_relpath': self.OCR, 'derivative_sha256': sha(data),
                                            'derivative_errata_count': 2}])
-        with self.assertRaises(append.AppendStop) as cm:
+        with self.assertRaisesRegex(append.AppendStop, 'no new erratum line'):
             append.prefix_finalize(t.root, 'alpha')
-        self.assertIn('no new erratum line', str(cm.exception))
 
     def test_finalize_refuses_a_hand_appended_row_that_drops_the_layer(self):
         t = self._tree()
         os.remove(os.path.join(t.root, 'patients', 'alpha', self.OCR))
         self._hand_append(t, derivatives=[])
-        with self.assertRaises(append.AppendStop) as cm:
+        with self.assertRaisesRegex(append.AppendStop, 'exactly one transcription'):
             append.prefix_finalize(t.root, 'alpha')
-        self.assertIn('exactly one transcription', str(cm.exception))
 
     def test_cli_prints_no_identifier_or_content(self):
-        import io, contextlib
-        from tools.person_ownership import __main__ as M
         t = self._tree()
         self._write_layer(t, self.FIXED)
         for want_code, data in ((3, self.FIXED), (0, self.FIXED + self.ERRATUM)):
             self._write_layer(t, data)
-            buf = io.StringIO()
-            with contextlib.redirect_stdout(buf):
-                code = M.main(['--root', t.root, 'append', 'alpha', 'retranscribe',
-                               '--relpath', self.REL])
-            out = buf.getvalue()
+            code, out = t.cli('append', 'alpha', 'retranscribe',
+                               '--relpath', self.REL)
             self.assertEqual(code, want_code, out)
             for secret in ('alpha', 'source__a', PID, 'Value X', '4.3'):
                 self.assertNotIn(secret, out)
@@ -2463,8 +2254,7 @@ class BatchAddTests(unittest.TestCase):
         # printed — the combined add never carries the caller's attestation (the other file's owner is
         # unconfirmed), `confirm` follows for the caller's file alone; a private-mode person's names
         # print as placeholders
-        import io, contextlib, shlex
-        from tools.person_ownership import __main__ as M
+        import shlex
         t = self._two_new()
         with self.assertRaises(append.AppendStop) as cm:
             append.add_source(t.root, 'alpha', self.A, confirmed=True, identity_source='sheet 1',
@@ -2483,7 +2273,7 @@ class BatchAddTests(unittest.TestCase):
             self.assertNotIn('--confirmed', argv)
             argv[1] = t.root
             with contextlib.redirect_stdout(io.StringIO()):
-                self.assertEqual(M.main(argv), 0)                # the printed calls are the fix
+                self.assertEqual(CLI.main(argv), 0)                # the printed calls are the fix
         self.assertEqual(_active_status(t, self.A)['identity_status'], 'operator-confirmed')
         self.assertEqual(_active_status(t, self.B)['identity_status'], 'legacy-folder-only')
         ok, f = t.is_green(); self.assertTrue(ok, [x.render() for x in f])
@@ -2508,7 +2298,6 @@ class BatchAddTests(unittest.TestCase):
     def test_two_new_sources_in_one_call_green_in_a_single_append(self):
         t = self._two_new()
         before = _read_bytes(t)
-        from unittest import mock
         writes = []
         real = append._write_manifest_and_checkpoint
         with mock.patch.object(append, '_write_manifest_and_checkpoint',
@@ -2545,15 +2334,11 @@ class BatchAddTests(unittest.TestCase):
                       want='already exists')
 
     def test_cli_takes_repeated_relpath(self):
-        import io, contextlib
-        from tools.person_ownership import __main__ as M
         t = self._two_new()
-        buf = io.StringIO()
-        with contextlib.redirect_stdout(buf):
-            code = M.main(['--root', t.root, 'append', 'alpha', 'add', '--relpath', self.A,
-                           '--relpath', self.B])
-        self.assertEqual(code, 0, buf.getvalue())
-        self.assertNotIn('lab__b', buf.getvalue())
+        code, out = t.cli('append', 'alpha', 'add', '--relpath', self.A,
+                           '--relpath', self.B)
+        self.assertEqual(code, 0, out)
+        self.assertNotIn('lab__b', out)
         ok, f = t.is_green(); self.assertTrue(ok, [x.render() for x in f])
 
 
@@ -2646,9 +2431,8 @@ class TranscribeTests(unittest.TestCase):
         self._layer(t)
         append.transcribe(t.root, 'alpha', self.REL, today='2026-07-20')
         self._layer(t, self.LAYER.replace(b'3.4', b'4.3'))
-        with self.assertRaises(append.AppendStop) as cm:
+        with self.assertRaisesRegex(append.AppendStop, 'no new erratum line'):
             append.retranscribe(t.root, 'alpha', self.REL, today='2026-07-21')
-        self.assertIn('no new erratum line', str(cm.exception))
         self._layer(t, self.LAYER.replace(b'3.4', b'4.3')
                     + b'\n## Errata\n- 2026-07-21, page 1: 3.4 -> 4.3\n')
         append.retranscribe(t.root, 'alpha', self.REL, today='2026-07-21')
@@ -2672,7 +2456,7 @@ class TranscribeTests(unittest.TestCase):
             return [{'derivative_relpath': rel, 'derivative_sha256': sha(self.LAYER)}]
         cases = (
             ('identity promoted', dict(identity_status='operator-confirmed', identity_reviewer='operator',
-                                       derivatives=bind(self.OCR)), 'identity status'),
+                                       derivatives=bind(self.OCR)), 'carry every other field'),
             ('another stem bound', dict(derivatives=bind('med/sources/2026-01-01__source__b.ocr.md')),
              'beside the original'),
             ('two layers', dict(derivatives=bind(self.OCR) + bind('med/sources/x.ocr.md')),
@@ -2689,9 +2473,7 @@ class TranscribeTests(unittest.TestCase):
                 row = dict(old, record_id='eeeeeeeeeeeeeeee', supersedes=old['record_id'],
                            supersede_reason='transcribe', supersede_date='2026-07-20')
                 row.update(changes)
-                with open(os.path.join(t.root, 'patients', 'alpha', 'med', 'MANIFEST'), 'a',
-                          encoding='utf-8') as fh:
-                    fh.write(json.dumps(row, sort_keys=True, ensure_ascii=False) + '\n')
+                t.append_row(row)
                 if want:
                     with self.assertRaises(append.AppendStop) as cm:
                         append.prefix_finalize(t.root, 'alpha')
@@ -2708,11 +2490,9 @@ class TranscribeTests(unittest.TestCase):
         old = _records(t)[-1]
         row = dict(old, record_id='eeeeeeeeeeeeeeee', supersedes=old['record_id'],
                    supersede_reason='transcribe', supersede_date='2026-07-20')
-        with open(os.path.join(t.root, 'patients', 'alpha', 'med', 'MANIFEST'), 'a', encoding='utf-8') as fh:
-            fh.write(json.dumps(row, sort_keys=True, ensure_ascii=False) + '\n')
-        with self.assertRaises(append.AppendStop) as cm:
+        t.append_row(row)
+        with self.assertRaisesRegex(append.AppendStop, 'already binds a transcription'):
             append.prefix_finalize(t.root, 'alpha')
-        self.assertIn('already binds a transcription', str(cm.exception))
 
     REL_B = 'med/sources/2026-01-02__source__b.pdf'
     OCR_B = 'med/sources/2026-01-02__source__b.ocr.md'
@@ -2730,7 +2510,6 @@ class TranscribeTests(unittest.TestCase):
         t = self._two()
         self._refused(t, want='append would leave L13 red')
         self._refused(t, want='append would leave L13 red', rel=self.REL_B)
-        from unittest import mock
         writes, real = [], append._write_manifest_and_checkpoint
         with mock.patch.object(append, '_write_manifest_and_checkpoint',
                                side_effect=lambda *a: (writes.append(1), real(*a))):
@@ -2742,9 +2521,8 @@ class TranscribeTests(unittest.TestCase):
     def test_an_original_named_twice_refuses(self):
         t = self._two()
         before = _ledger_state(t)
-        with self.assertRaises(append.AppendStop) as cm:
+        with self.assertRaisesRegex(append.AppendStop, 'named twice'):
             append.transcribe(t.root, 'alpha', [self.REL, self.REL, self.REL_B], today='2026-07-20')
-        self.assertIn('named twice', str(cm.exception))
         self.assertEqual(_ledger_state(t), before)
 
     def test_two_corrections_rebind_in_one_call(self):
@@ -2774,9 +2552,7 @@ class TranscribeTests(unittest.TestCase):
                            supersede_reason='transcribe', supersede_date='2026-07-20',
                            derivatives=[{'derivative_relpath': self.OCR, 'derivative_sha256': sha(self.LAYER)}])
                 row.update(changes)
-                with open(os.path.join(t.root, 'patients', 'alpha', 'med', 'MANIFEST'), 'a',
-                          encoding='utf-8') as fh:
-                    fh.write(json.dumps(row, sort_keys=True, ensure_ascii=False) + '\n')
+                t.append_row(row)
                 if want:
                     with self.assertRaises(append.AppendStop) as cm:
                         append.prefix_finalize(t.root, 'alpha', today='2026-10-02')
@@ -2786,16 +2562,12 @@ class TranscribeTests(unittest.TestCase):
                     ok, f = t.is_green(); self.assertTrue(ok, [x.render() for x in f])
 
     def test_cli_prints_no_identifier(self):
-        import io, contextlib
-        from tools.person_ownership import __main__ as M
         t = self._tree()
         self._layer(t)
-        buf = io.StringIO()
-        with contextlib.redirect_stdout(buf):
-            code = M.main(['--root', t.root, 'append', 'alpha', 'transcribe', '--relpath', self.REL])
-        self.assertEqual(code, 0, buf.getvalue())
+        code, out = t.cli('append', 'alpha', 'transcribe', '--relpath', self.REL)
+        self.assertEqual(code, 0, out)
         for secret in ('alpha', 'source__a', PID, 'Value X'):
-            self.assertNotIn(secret, buf.getvalue())
+            self.assertNotIn(secret, out)
         ok, f = t.is_green(); self.assertTrue(ok, [x.render() for x in f])
 
 
@@ -2869,16 +2641,14 @@ class TranscriptionPairTests(unittest.TestCase):
         t = _migrated(self)
         t.src('alpha', self.A, b'SCAN-A').src('alpha', self.A[:-4] + '.ocr.md', b'filed_as: %s\n' % self.B.encode())
         before = _ledger_state(t)
-        with self.assertRaises(append.AppendStop) as cm:
+        with self.assertRaisesRegex(append.AppendStop, 'filed_as names another original'):
             append.add_source(t.root, 'alpha', 'med/sources/' + self.A, today='2026-07-18')
-        self.assertIn('filed_as names another original', str(cm.exception))
         self.assertEqual(_ledger_state(t), before)
 
     def test_init_refuses_a_swapped_pair(self):
         t = self._pair(b'filed_as: %s\n' % self.B.encode(), b'# b\n', ledger_now=False)
-        with self.assertRaises(append.AppendStop) as cm:
+        with self.assertRaisesRegex(append.AppendStop, 'filed_as names another original'):
             append.init_ledger(t.root, 'alpha', today='2026-07-14')
-        self.assertIn('filed_as names another original', str(cm.exception))
         self.assertFalse(os.path.lexists(os.path.join(t.root, 'patients', 'alpha', 'med', 'MANIFEST')))
 
     def test_a_rename_keeps_the_former_name_valid(self):

@@ -16,14 +16,14 @@ release (`checks/CARE-RELEASE`; break-glass `checks/CARE-EXCEPTION`, bounded to 
 recorded). Anything learned in CARE, a lesson for the tool included, enters DEV's tracked files only
 as **abstract prose** — no name, place, folder handle, date or clinical detail, and nothing copied word
 for word from a care-folder file — never as a file copy, and **scanned first** by
-`checks/relay-scan.sh` for personal details (ADR-0072; reading is fine: *Reading CARE from a build
+`release/relay-scan.sh` for personal details (ADR-0072; reading is fine: *Reading CARE from a build
 session*, below). The token registry itself lives outside every
 repository (`checks/FIREWALL-REGISTRY` names it) and is never committed, published or pasted into a
 tracked file. Its one secret — the private-mode identifier — sits in its own owner-only file
 (`checks/PRIVATE-MODE-ID` names it), and **that file is never read into a model session**: the
 read-guard hook denies the attempt, and protects the whole registry until the installer has verified
 the split (ADR-0050 point 9; setup in `checks/topics/relay-and-export.md`). A care-only install has
-neither file and needs neither (ADR-0068). A care session never reads the instance files.
+neither file and needs neither (ADR-0082). A care session never reads the instance files.
 
 ## Reading CARE from a build session
 
@@ -44,7 +44,7 @@ is theirs; guard what comes back, not the read (ADR-0050 point 8).
   own; for a private-mode person, the approved masked copies and their transcriptions only — never an
   unredacted original, the pipeline's source map or a `*.never-api-identity.json`. The read-guard
   hook recognises these by absolute path from a DEV session too, where it is installed.
-- **Any other note** is scanned first with `checks/relay-scan.sh`, run from the care checkout or DEV's
+- **Any other note** is scanned first with `release/relay-scan.sh`, run from the care checkout or DEV's
   main checkout (a linked worktree has no registry pointer, so its scan comes back blinded); lines it
   flags `PII_PRIVATE_*` are read only from a copy with them replaced by number
   (`checks/topics/relay-and-export.md` → *The CARE→DEV relay*).
@@ -55,11 +55,10 @@ is theirs; guard what comes back, not the read (ADR-0050 point 8).
 
 ## Scratch worktrees
 
-**In a scratch worktree** (ADR-0040) the instance is the **main checkout's**: L20 prints `inherited`
-(ADR-0050 point 7). Never write `.tabularium-instance` in a worktree; install marker and hooks only in
-the main checkout, since one hooks directory serves every worktree. A worktree of a CARE checkout is
-refused. The derivation lives in one place, `check.sh --instance-mode`, which the push hook and the
-installer call; how L20 and the installer treat a worktree: `checks/topics/instances.md`.
+The rule is in `CONTRIBUTING.md` → *Opening a build session* (ADR-0040; ADR-0050 point 7). A
+worktree of a CARE checkout is refused. The derivation lives in one place, `check.sh
+--instance-mode`, which the push hook and the installer call; how L20 and the installer treat a
+worktree: `checks/topics/instances.md`.
 
 ## Repository layout — the machinery
 
@@ -67,10 +66,15 @@ installer call; how L20 and the installer treat a worktree: `checks/topics/insta
 and `_templates/` are in the top-level `README.md` tree. The rest is the build contract's:
 
 ```
-checks/            executable guards and tooling: session board (check.sh), bite-tests (selftest.sh),
-                   pre-edit snapshot, backups, queue monitors, commit hooks, CARE→DEV relay scan,
-                   per-instance installer, Mac setup, release export gate + hold sentinel. RECORD-SET = the one
-                   list of paths that are not product. Index: checks/README.md — run the board every session
+checks/            executable guards and tooling: session board (check.sh), bite-tests (selftest.sh,
+                   its parts in selftest/), pre-edit snapshot, offsite backup, queue monitors, commit
+                   hooks, per-instance installer. RECORD-SET = the one list of paths that
+                   are not product. Index: checks/README.md — run the board every session
+release/           release tooling: the export gate, its hold sentinel, the CARE→DEV relay scan
+                   (commands indexed in checks/README.md)
+setup/             instance lifecycle: Mac setup, the private-mode identifier reveal, release adoption
+                   and its notice, tree backup, worktree retirement (commands indexed in
+                   checks/README.md)
 adr/               architecture decision records (why/when); see adr/README.md
 contributing/      the build contract's topic docs, each routed from CONTRIBUTING.md
 tools/             host-side utilities (eight folders ship — claude-hooks/, claude-skills/ and
@@ -80,7 +84,7 @@ tools/             host-side utilities (eight folders ship — claude-hooks/, cl
                    session_counts/ = counts-only report on live sessions from local transcripts,
                    run by the operator (ADR-0049 point 22);
                    private-mode/ = experimental local ID redaction and masking, one level (ADR-0029,
-                   ADR-0081 — read its README before any
+                   ADR-0082 — read its README before any
                    private-mode ingestion); person_ownership/ = L13 ledger (ADR-0037); handout_attest/ =
                    L15 sealed-unit binding (ADR-0039) + next-id (ADR-0033); original_view/ = a light
                    raster of a large original, refused for private mode (ADR-0037 §14);
@@ -88,7 +92,7 @@ tools/             host-side utilities (eight folders ship — claude-hooks/, cl
                    session transcript (ADR-0041); claude-hooks/ =
                    the PreToolUse read-guard for the private-mode identifier's file + its deny/allow
                    matrix (ADR-0050 A1), the development-tree PostToolUse context-health notice and
-                   the care-tree SessionStart release notice (ADR-0055 companion); claude-skills/ =
+                   the care-tree SessionStart release and worktree notices (ADR-0055 companion); claude-skills/ =
                    the /architect, /private, /update and guard-admission skills with a README,
                    installed by checks/install-instance.sh (/architect and guard-admission into
                    development trees only, /update into care only; all four ship)
@@ -111,7 +115,7 @@ _archive/          retired cold storage for old helpers — the maintainer's car
 Three more top-level directories are **never tracked and never published**: `.snapshots/` (recovery
 layer 1, written by `checks/snapshot.sh`; a record path — CARE only), `.venv-render/` (the pinned
 handout-render environment, built per instance; no rendering or sealing without it), and
-`.claude/worktrees/` (scratch worktrees; retire only via `checks/retire-worktree.sh`, ADR-0040).
+`.claude/worktrees/` (scratch worktrees; retire only via `setup/retire-worktree.sh`, ADR-0040).
 
 ## Private mode outside its folder
 
@@ -119,12 +123,13 @@ Private mode's code and docs live under `tools/private-mode/`. These pieces live
 they belong to a shared guard or tool that serves private mode among other things:
 - `tools/claude-hooks/registry-read-guard.py` and `tools/claude-hooks/README.md`: the read guard for
   the private-mode identifier's file;
-- `checks/check.sh` and `checks/selftest.sh`: the board's private-mode checks (the private-mode line,
-  residue and kept-details scans, locator suppression) and their bites;
+- `checks/check.sh` and the bite suite (`checks/selftest.sh`, `checks/selftest/`): the board's
+  private-mode checks (the private-mode line, residue and kept-details scans, locator suppression) and
+  their bites;
 - `tools/person_ownership/fsverify.py` and `append.py`: the ownership ledger's private-mode handling;
-- `checks/install-instance.sh`, `checks/setup-mac.sh`, `checks/config-paths.sh`,
-  `checks/reveal-private-id.sh`, `checks/snapshot.sh`: install, setup and recovery steps for it;
-- `checks/relay-scan.sh` and `checks/topics/relay-and-export.md`: the relay and export firewall;
+- `checks/install-instance.sh`, `setup/setup-mac.sh`, `checks/config-paths.sh`,
+  `setup/reveal-private-id.sh`, `checks/snapshot.sh`: install, setup and recovery steps for it;
+- `release/relay-scan.sh` and `checks/topics/relay-and-export.md`: the relay and export firewall;
 - `checks/README.md`: the board's index entries for these checks;
 - `_templates/handout-assets/render_handout.py`: the renderer's refusal of a private-mode original.
 
@@ -147,7 +152,7 @@ not encrypt end to end can read it (ADR-0067).
 
 Publishing is a firewalled, allow-listed **export**: a copy of a release tag's tree taken from DEV with
 none of DEV's history, appended to the public copy (ADR-0066), scanned against the registry, run by
-`checks/publish-skeleton.sh` and held by `checks/PUBLISH-HOLD`.
+`release/publish-skeleton.sh` and held by `release/PUBLISH-HOLD`.
 Before an export the operator brings the registry up to date — the handles, dates of birth and
 distinctive names filed since its last change (`checks/topics/relay-and-export.md` → *Keep the registry current*);
 a token never added is invisible to the scan.

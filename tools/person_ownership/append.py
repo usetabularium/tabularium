@@ -35,6 +35,7 @@ names about files still waiting to be logged, which follows the locator rule (wi
 private-mode person). No source byte is ever changed; "removal" means the operator moved the file,
 the tool only records it.
 """
+import contextlib
 import datetime
 import fcntl
 import hashlib
@@ -50,7 +51,7 @@ from . import schema
 from . import fsverify
 from .fsverify import (read_person_id, is_private_mode, _sha256_file, _OCR_SUFFIX, person_scheme_keys,
                        residue_re, _CONTROL_RE)
-from .migrate import (_acquired_date_from_name, build_records, _write_person_id, MigrationStop,
+from .migrate import (_acquired_date_from_name, _capture_method, build_records, _write_person_id, MigrationStop,
                       _is_pristine_initial_manifest, _recorded_inventory, _evidence_inventory, _fsync_dir)
 
 
@@ -130,10 +131,6 @@ def _check_relpath(relpath):
     if nfc.endswith(_OCR_SUFFIX):
         raise AppendStop('relpath is an .ocr.md derivative, not a primary source')
     return nfc
-
-
-def _capture_method(relpath):
-    return 'transcript' if relpath.lower().endswith(('.md', '.txt')) else 'scan'
 
 
 def _derivative_for(root, handle, relpath):
@@ -492,16 +489,63 @@ def _checkpointless(med):
     as `build_records` writes them — AND only while its recorded (relpath, sha256) inventory still
     equals the folder's, so no attestation, correction or L13-checked missing/drifted source can be
     erased by a re-run (§11.1's laundering class). Anything else, or anything unreadable: restore."""
-    manifest = os.path.join(med, 'MANIFEST')
     try:
-        with open(manifest, 'rb') as f:
+        with open(os.path.join(med, 'MANIFEST'), 'rb') as f:
             records = schema.parse_manifest_bytes(f.read())
-        first = ((not records or (_is_pristine_initial_manifest(manifest) and all(
+        first = ((not records or (_is_pristine_initial_manifest(records) and all(
                      r['identity_source'].startswith('legacy migration ') for r in records)))
-                 and _recorded_inventory(manifest) == _evidence_inventory(os.path.join(med, 'sources')))
+                 and _recorded_inventory(records) == _evidence_inventory(os.path.join(med, 'sources')))
     except (OSError, schema.ManifestError, MigrationStop):
         first = False
     return _CHECKPOINTLESS_FIRST if first else _CHECKPOINTLESS_RESTORE
+
+
+def _person_paths(root, handle):
+    """(handle, med, profile) of an existing person. A valid handle STRING is not enough: a symlinked
+    patient or med DIRECTORY would let a writer read and re-bless a ledger OUTSIDE the jail."""
+    handle = _check_handle(root, handle)
+    med = _med(root, handle)
+    pdir = os.path.join(root, 'patients', handle)
+    if os.path.islink(pdir) or not os.path.isdir(pdir):
+        raise AppendStop('no such patient directory (or it is a symlink)')
+    if os.path.islink(med) or not os.path.isdir(med):
+        raise AppendStop('no med/ directory for this person (or it is a symlink)')
+    return handle, med, os.path.join(pdir, 'profile.md')
+
+
+@contextlib.contextmanager
+def _locked(med):
+    lock_fd = _open_lock(med)
+    try:
+        fcntl.flock(lock_fd, fcntl.LOCK_EX)
+        yield
+    finally:
+        fcntl.flock(lock_fd, fcntl.LOCK_UN)
+        os.close(lock_fd)
+
+
+def _parse_ledger(manifest_path, checkpoint_path, refusing_to):
+    """(manifest_bytes, records, checkpoint), each parsed and schema/graph valid, else AppendStop."""
+    with open(manifest_path, 'rb') as f:
+        manifest_bytes = f.read()
+    try:
+        records = schema.parse_manifest_bytes(manifest_bytes)
+    except schema.ManifestError as e:
+        raise AppendStop('MANIFEST unparseable (' + str(e) + ')')
+    errs = []
+    for r in records:
+        errs.extend(schema.validate_record(r))
+    _, sup_errs = schema.supersession_errors(records)
+    if errs or sup_errs:
+        raise AppendStop('MANIFEST is not schema/graph valid; refusing to ' + refusing_to)
+    try:
+        with open(checkpoint_path, 'rb') as f:
+            cp = schema.parse_checkpoint_bytes(f.read())
+    except (OSError, ValueError, UnicodeDecodeError):
+        raise AppendStop('checkpoint unreadable/unparseable')
+    if schema.validate_checkpoint_shape(cp):
+        raise AppendStop('checkpoint malformed')
+    return manifest_bytes, records, cp
 
 
 def _load_consistent(med):
@@ -516,25 +560,7 @@ def _load_consistent(med):
         raise AppendStop('no MANIFEST to append to — create the first ledger with `init <handle>`')
     if not os.path.isfile(checkpoint_path):
         raise AppendStop(_checkpointless(med))
-    with open(manifest_path, 'rb') as f:
-        manifest_bytes = f.read()
-    try:
-        records = schema.parse_manifest_bytes(manifest_bytes)
-    except schema.ManifestError as e:
-        raise AppendStop('MANIFEST unparseable (' + str(e) + ')')
-    errs = []
-    for r in records:
-        errs.extend(schema.validate_record(r))
-    _, sup_errs = schema.supersession_errors(records)
-    if errs or sup_errs:
-        raise AppendStop('current ledger is not schema/graph valid; refusing to append')
-    try:
-        with open(checkpoint_path, 'rb') as f:
-            cp = schema.parse_checkpoint_bytes(f.read())
-    except (OSError, ValueError, UnicodeDecodeError):
-        raise AppendStop('checkpoint unreadable/unparseable')
-    if schema.validate_checkpoint_shape(cp):
-        raise AppendStop('checkpoint malformed')
+    manifest_bytes, records, cp = _parse_ledger(manifest_path, checkpoint_path, 'append')
     want = schema.compute_checkpoint(manifest_bytes, records)
     if (cp['manifest_sha256'] != want['manifest_sha256']
             or cp['record_count'] != want['record_count']
@@ -667,14 +693,7 @@ def _locked_apply(root, handle, build, rerun=None):
     them, and re-verify. Commit only if the result is L13-green for this patient (and no global
     finding); otherwise refuse, writing nothing. `rerun` is only what a refusal's note needs (see
     `_pending_note`)."""
-    handle = _check_handle(root, handle)
-    med = _med(root, handle)
-    pdir = os.path.join(root, 'patients', handle)
-    if os.path.islink(pdir) or not os.path.isdir(pdir):
-        raise AppendStop('no such patient directory (or it is a symlink)')
-    if not os.path.isdir(med) or os.path.islink(med):
-        raise AppendStop('no med/ directory for this person (or it is a symlink)')
-    profile = os.path.join(pdir, 'profile.md')
+    handle, med, profile = _person_paths(root, handle)
     if os.path.islink(profile):  # never read person-id / private-mode marker through a symlinked profile
         raise AppendStop('profile.md is a symlink')
     if os.path.lexists(profile) and not os.path.isfile(profile):
@@ -682,10 +701,7 @@ def _locked_apply(root, handle, build, rerun=None):
         # the exclusive MANIFEST lock is held, hanging this writer and stalling any concurrent
         # appender/finalizer. Refuse fast, before the lock (mirrors the L13 verifier's guard).
         raise AppendStop('profile.md is not a regular file')
-    lock_fd = _open_lock(med)
-    try:
-        fcntl.flock(lock_fd, fcntl.LOCK_EX)
-
+    with _locked(med):
         manifest_bytes, records = _load_consistent(med)
         person_id = read_person_id(profile)
         if person_id is None:
@@ -717,15 +733,12 @@ def _locked_apply(root, handle, build, rerun=None):
                              + '); nothing written — resolve the tree first'
                              + _pending_note(root, handle, manifest_bytes, records, rerun))
         _write_manifest_and_checkpoint(med, new_bytes, all_records)
-    finally:
-        fcntl.flock(lock_fd, fcntl.LOCK_UN)
-        os.close(lock_fd)
 
 
 def _assert_no_residue(profile, new_records):
     """Private-mode: no identifier-shaped residue may enter scanned free-text fields (source_relpath,
     identity_source, derivative paths). Fail closed BEFORE writing rather than tripping L10/L13 after.
-    The shape is the person's (ADR-0062); a number tag that cannot be read refuses too."""
+    The shape is the person's (ADR-0082); a number tag that cannot be read refuses too."""
     try:
         shape = residue_re(person_scheme_keys(profile))
     except ValueError as e:
@@ -819,22 +832,13 @@ def init_ledger(root, handle, today=None):
     is taken leaves the lock file; one at the projected verify also leaves a freshly minted ID in
     the profile; both leftovers are green."""
     t = _today(today)
-    handle = _check_handle(root, handle)
-    med = _med(root, handle)
-    pdir = os.path.join(root, 'patients', handle)
-    if os.path.islink(pdir) or not os.path.isdir(pdir):
-        raise AppendStop('no such patient directory (or it is a symlink)')
-    if not os.path.isdir(med) or os.path.islink(med):
-        raise AppendStop('no med/ directory for this person (or it is a symlink)')
-    profile = os.path.join(pdir, 'profile.md')
+    handle, med, profile = _person_paths(root, handle)
     if os.path.islink(profile) or not os.path.isfile(profile):
         raise AppendStop('profile.md is missing, a symlink, or not a regular file')
     refusal = _ledger_refusal(med)
     if refusal:
         raise AppendStop(refusal)
-    lock_fd = _open_lock(med)
-    try:
-        fcntl.flock(lock_fd, fcntl.LOCK_EX)
+    with _locked(med):
         refusal = _ledger_refusal(med)   # re-checked under the lock: a concurrent writer may have won
         if refusal:
             raise AppendStop(refusal)
@@ -857,9 +861,6 @@ def init_ledger(root, handle, today=None):
             raise AppendStop('init would leave L13 red (' + '; '.join(cats)
                              + '); no ledger written — resolve the tree first')
         _write_manifest_and_checkpoint(med, manifest_bytes, records)
-    finally:
-        fcntl.flock(lock_fd, fcntl.LOCK_UN)
-        os.close(lock_fd)
 
 
 # --------------------------------------------------------------------------------------------------
@@ -888,11 +889,6 @@ def _retranscribe_suffix_errors(root, handle, records, r, old, today):
     One writer call may leave several rows; each is checked against the file as it is now, failing
     closed."""
     new_d = [d for d in (r.get('derivatives') or []) if isinstance(d, dict)]
-    if r.get('source_relpath') != old.get('source_relpath') or r.get('sha256') != old.get('sha256'):
-        return ['retranscribe suffix must keep the original\'s path and bytes']
-    if (r.get('identity_status'), r.get('identity_reviewer')) != (old.get('identity_status'),
-                                                                   old.get('identity_reviewer')):
-        return ['retranscribe suffix must not change the identity status']
     if len(new_d) != 1:
         return ['retranscribe suffix must bind exactly one transcription']
     try:
@@ -913,11 +909,6 @@ def _transcribe_suffix_errors(r, old, today):
     bound no transcription, and binds exactly the `.ocr.md` with the original's name stem (the
     projected L13 check proves its hash and the pair)."""
     new_d = [d for d in (r.get('derivatives') or []) if isinstance(d, dict)]
-    if r.get('source_relpath') != old.get('source_relpath') or r.get('sha256') != old.get('sha256'):
-        return ['transcribe suffix must keep the original\'s path and bytes']
-    if (r.get('identity_status'), r.get('identity_reviewer')) != (old.get('identity_status'),
-                                                                   old.get('identity_reviewer')):
-        return ['transcribe suffix must not change the identity status']
     if old.get('derivatives'):
         return ['transcribe suffix follows a row that already binds a transcription']
     rel = old.get('source_relpath')
@@ -1002,16 +993,7 @@ def prefix_finalize(root, handle, today=None):
 
     Fails closed (AppendStop) on: symlinks, unparseable/invalid ledger, a shorter manifest than the
     checkpoint, or a broken prefix. No source byte is touched."""
-    handle = _check_handle(root, handle)
-    med = _med(root, handle)
-    pdir = os.path.join(root, 'patients', handle)
-    # Same containment guards as _locked_apply: a valid handle STRING is not enough — a symlinked
-    # patient/med DIRECTORY would let finalize read and re-bless a ledger OUTSIDE the jail. _check_handle
-    # catches a traversal string; these catch a symlinked directory on the recovery path.
-    if os.path.islink(pdir) or not os.path.isdir(pdir):
-        raise AppendStop('no such patient directory (or it is a symlink)')
-    if os.path.islink(med) or not os.path.isdir(med):
-        raise AppendStop('no med/ directory for this person (or it is a symlink)')
+    handle, med, _ = _person_paths(root, handle)
     manifest_path = os.path.join(med, 'MANIFEST')
     checkpoint_path = os.path.join(med, 'MANIFEST.checkpoint')
     if os.path.islink(manifest_path) or os.path.islink(checkpoint_path):
@@ -1020,28 +1002,8 @@ def prefix_finalize(root, handle, today=None):
         raise AppendStop('no MANIFEST to finalize')
     if not os.path.isfile(checkpoint_path):
         raise AppendStop('no MANIFEST.checkpoint to validate the prefix against')
-    lock_fd = _open_lock(med)
-    try:
-        fcntl.flock(lock_fd, fcntl.LOCK_EX)
-        with open(manifest_path, 'rb') as f:
-            manifest_bytes = f.read()
-        try:
-            records = schema.parse_manifest_bytes(manifest_bytes)
-        except schema.ManifestError as e:
-            raise AppendStop('MANIFEST unparseable (' + str(e) + ')')
-        errs = []
-        for r in records:
-            errs.extend(schema.validate_record(r))
-        _, sup_errs = schema.supersession_errors(records)
-        if errs or sup_errs:
-            raise AppendStop('MANIFEST is not schema/graph valid; refusing to finalize')
-        try:
-            with open(checkpoint_path, 'rb') as f:
-                cp = schema.parse_checkpoint_bytes(f.read())
-        except (OSError, ValueError, UnicodeDecodeError):
-            raise AppendStop('checkpoint unreadable/unparseable')
-        if schema.validate_checkpoint_shape(cp):
-            raise AppendStop('checkpoint malformed')
+    with _locked(med):
+        manifest_bytes, records, cp = _parse_ledger(manifest_path, checkpoint_path, 'finalize')
         n = cp['record_count']
         if len(records) < n:
             raise AppendStop('MANIFEST is shorter than its checkpoint (truncation, not an append)')
@@ -1063,13 +1025,9 @@ def prefix_finalize(root, handle, today=None):
         # checkpoint is skipped). A crashed append was verify-before-published, so this passes; a
         # hand-appended suffix that never passed verify_tree (binding/drift/residue) is refused here
         # instead of blessed. The prefix hash above already refuses an in-place rewrite of the prefix.
-        findings, _ = fsverify.verify_tree(root, manifest_override={handle: (manifest_bytes, records)})
-        globals_, mine = _relevant_findings(findings, handle)
+        globals_, mine = _projected_findings(root, handle, manifest_bytes, records)
         if globals_ or mine:
             cats = sorted({f.category for f in (globals_ + mine)})
             raise AppendStop('finalize refused: ledger is not L13-green (' + '; '.join(cats)
                              + ') — resolve the tree first')
         _write_manifest_and_checkpoint(med, manifest_bytes, records)
-    finally:
-        fcntl.flock(lock_fd, fcntl.LOCK_UN)
-        os.close(lock_fd)

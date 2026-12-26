@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# checks/adopt-release.sh — adopt a release in the CARE checkout with one command.
+# setup/adopt-release.sh — adopt a release in the CARE checkout with one command.
 #
 # It runs the four steps adoption took by hand, in order, and stops at the first that fails:
 #   git fetch --tags origin · git checkout <tag> · checks/install-instance.sh care <tag> · checks/check.sh
@@ -8,7 +8,7 @@
 # ADR-0055's adoption command, accepted in part on 2026-10-11 — not the full proposed operation:
 # nothing is captured and nothing is rolled back for you.
 #
-# Usage:  checks/adopt-release.sh [vX.Y.Z]
+# Usage:  setup/adopt-release.sh [vX.Y.Z]
 #         No argument adopts the newest release: the highest tag named exactly vMAJOR.MINOR.PATCH
 #         (ADR-0054). An older slugged tag (v0.52.0-<name>) can be named, never chosen.
 # Exit:   0 = adopted (or already in use) and the board is green
@@ -67,9 +67,7 @@ git_running_here(){ # -> 0 when a git process of this user is, or may be, workin
       return 0                                      # a git whose folder cannot be read may be ours
     fi
     case "$cwd/" in "$top"/*) return 0 ;; esac
-  done <<EOF
-$pl
-EOF
+  done <<< "$pl"
   return 1
 }
 lock_check(){ # once per run, in the calling shell: LOCK_RM = "rm -f <git's index lock> && " when a lock
@@ -131,9 +129,7 @@ in_record_set(){ # $1 = a path, $RS = RECORD-SET entries one per line -> 0 if th
       */) case "$1" in "$e"*) return 0 ;; esac ;;
       *)  [ "$1" != "$e" ] || return 0 ;;
     esac
-  done <<EOF
-$RS
-EOF
+  done <<< "$RS"
   return 1
 }
 drop_copies(){ # $1 = a release -> removes each untracked, unignored regular file whose bytes are that
@@ -227,7 +223,7 @@ main(){
   local ROOT TAG PREV im k v kind marker mstate st head want rc crc now cand cc pc
 
   case "${1:-}" in -h|--help) awk 'NR > 1 && /^#/ { print; next } NR > 1 { exit }' "$0"; exit 0 ;; esac
-  [ "$#" -le 1 ] || refuse "too many arguments (usage: checks/adopt-release.sh [vX.Y.Z])"
+  [ "$#" -le 1 ] || refuse "too many arguments (usage: setup/adopt-release.sh [vX.Y.Z])"
   TAG="${1:-}"
   if [ -n "$TAG" ] && ! is_named "$TAG"; then
     refuse "'$(printf '%s' "$TAG" | cut -c1-40)' is not a release name (vMAJOR.MINOR.PATCH)"
@@ -243,9 +239,7 @@ main(){
   kind=""; marker=""; mstate=""
   while IFS='=' read -r k v; do
     case "$k" in kind) kind="$v" ;; marker) marker="$v" ;; marker_state) mstate="$v" ;; esac
-  done <<EOF
-$im
-EOF
+  done <<< "$im"
   if [ "$kind" != "main" ] || [ "$marker" != "care" ] || [ "$mstate" != "ok" ]; then
     refuse "this is not the care checkout (it reads as '$(printf '%s' "${marker:-no instance}" | cut -c1-32)'${kind:+, $kind}) — releases are adopted in care; in development they are cut (contributing/releases.md)"
   fi

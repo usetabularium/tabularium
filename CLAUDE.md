@@ -45,7 +45,10 @@ can be. Operator says not an emergency: their description still picks the line.
   someone else: offer a fresh chat. A question about several people at once, or an intake of several,
   is a combined session: say so at the start, answer one section per person (ideally one fresh helper
   per person, reading only their files), share only household facts (exposure, timing — never a drug,
-  lab or diagnosis), and name the owner before each write.
+  lab or diagnosis; an infection they may have caught from each other counts as exposure, and may be
+  named), and name the owner before each write.
+- **Search only the folders of people the operator's request is about,** one person's folder per
+  search, never all of `patients/` at once.
 - A document belongs to whoever the operator says — never inferred from the page. A file in one
   person's folder never mentions another person, their clinicians and the operator aside, except by
   role in transcriptions, family history, exposures, care based on these and advice to pass on
@@ -75,8 +78,8 @@ Sources feed the profile; the profile feeds handouts and analyses, which are nev
   question is worked without the medical history; a practical one that hinges on a medical fact
   pulls only that fact.
 - Care work never reads `docs/` or the top-level `_archive/` (maintainer-only; absent from new
-  installs), or the code in `checks/`; it reads the procedure for the task: `_templates/INTAKE.md` to
-  add a person, `_templates/person/med/sources/README.md` to file a document.
+  installs), or the code in `checks/`, `setup/` or `release/`; it reads the procedure for the task:
+  `_templates/INTAKE.md` to add a person, `_templates/person/med/sources/README.md` to file a document.
 
 ## Keeping the record honest
 - **Every fact carries its own source, date and evidence mark:** "(discharge summary 2026-05-14, A)",

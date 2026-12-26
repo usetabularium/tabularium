@@ -57,7 +57,8 @@ build-QA and refusals: `handout-assets/README.md`. Examples are synthetic.
   never on a list of warning signs of the handout's own. No diagnosis or treatment recommendation of
   the handout's own. A recommended item of general health advice or applied guidance appears as a
   question whose why names the guidance and the recorded fact it applies to, keeping its urgency and
-  uncertainty. An item resting on official product information cites it by link and revision date,
+  uncertainty. An item resting on official product information cites it by link (the address itself as
+  the text: paper cannot be clicked) and revision date,
   for that medicine's own facts only (`reference-library/README.md` → *Official product
   information*); any other citation clears the bar.
 - **Evidence key up front, origin and limits at the close — each once:** the one-line key (opening
@@ -109,11 +110,17 @@ Natural prose in the reader's language; never the system's machinery.
   `.venv-render/`): never a hand-rolled markdown→PDF call or a `.docx`. A default render **is the
   seal**; `--draft` writes an unsealed `<stem>.draft.pdf`.
 - **One house stylesheet; never restyle a handout.** Markers: `{: .identity}` on the identity line,
-  `{: .provenance}` on the patient closing note, `{: .metodyka}` on the clinician one. Never spell a
-  marker inside an HTML comment (build-QA reads comments).
+  `{: .provenance}` on the patient closing note, `{: .metodyka}` on the clinician one, each on
+  the line directly under its paragraph.
 - **Typography stays upright:** `*single asterisks*` keep the surrounding style; `**bold**` for short
-  emphasis; never a whole paragraph or note in either; no italic faces.
-- **A blank line above every list**, any marker, or it runs into the paragraph above. The reference
+  emphasis; never a whole paragraph or note in either; no italic faces. `2*500 mg` and
+  `7.8*` print as written; so does `**` glued to a word, so leave a space before and after bold. After a
+  space or at the start of a line, write a literal asterisk as `\*` (`2 \*500 mg`, `\* outside the range`).
+  `>` before a number prints as "greater than", so open a `>` quote with a word.
+- **A table fits the page:** with many dates, put the dates in rows.
+- **A blank line above every list and every table**, or it runs into the paragraph above. Only `-`, `*`, `+`
+  and `1.` start a list: lines that open with `•`, `–` or `1)`, or with nothing (a morning and evening
+  schedule), run together, so give each its own `-`. The reference
   list must render as a real numbered list: no `>` blockquote straight before `1.`, one line per item,
   no blank lines between items.
 - **Build-QA** (glyphs, lists, leaked markers — freeze them before the fact-check, `HANDOUT-SOP.md`

@@ -1,14 +1,14 @@
 """
-The national ID numbers private mode knows (ADR-0062) — the Python reader of `id-schemes.tsv`.
+The national ID numbers private mode knows (ADR-0082) — the Python reader of `id-schemes.tsv`.
 STDLIB ONLY. Guard L10 reads a profile with this module (`python3 id_schemes.py PROFILE`, which prints
 an outcome code and the person's shape, never a line of the profile) and searches with `grep -E`, so
 the residue shapes stay plain POSIX extended regular expressions; a tab is written `\\t`.
 
 A profile names a private-mode person's schemes on the line that carries the private-mode marker:
 `⟨id-scheme KEY⟩`, or `⟨id-scheme KEY,KEY⟩` for a person with more than one number. The reserved key
-`unlisted` names a number not on the list, which the operator covers by hand (ADR-0076): it has no
-residue shape. Only exact tokens decide (ADR-0077): with no exact tag read, every row of the list is
-searched. One structural rule reads the marker line for every tag (ADR-0079): each ⟨…⟩ token is read
+`unlisted` names a number not on the list, which the operator covers by hand: it has no
+residue shape. Only exact tokens decide: with no exact tag read, every row of the list is
+searched. One structural rule reads the marker line for every tag: each ⟨…⟩ token is read
 by its head, the text up to its first space or colon; a known head (BRACKET_FORMS) must be exactly its
 own form, and an unknown head, a token not in its exact form, or a bracket that does not close on the
 line is refused. Words outside brackets carry no machine meaning and are never refused.
@@ -26,9 +26,8 @@ import sys
 TABLE = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'id-schemes.tsv')
 MARK = '⟨never-API⟩'
 TAG_OPEN = '⟨id-scheme'
-UNLISTED = 'unlisted'      # reserved: a number not on the list, covered by hand (ADR-0076, ADR-0077)
+UNLISTED = 'unlisted'      # reserved: a number not on the list, covered by hand (ADR-0082)
 TAG_RE = re.compile(r'⟨id-scheme ([a-z0-9-]+(?:,[a-z0-9-]+)*)⟩')
-EXACT_RE = re.compile(TAG_RE.pattern.encode('utf-8'))
 KEY_RE = re.compile(r'[a-z0-9-]+')
 
 
@@ -42,7 +41,7 @@ class SchemeError(ValueError):
 
 
 def load(path=TABLE):
-    """key -> {'lang', 'shape', 'words'}, in the table's order (no exact tag searches every row: ADR-0077)."""
+    """key -> {'lang', 'shape', 'words'}, in the table's order (no exact tag searches every row: ADR-0082)."""
     try:
         with open(path, encoding='utf-8') as fh:
             lines = fh.read().splitlines()
@@ -70,7 +69,7 @@ def load(path=TABLE):
     return table
 
 
-# Every token the tools write or read on the marker line, by head, with its one exact form (ADR-0079).
+# Every token the tools write or read on the marker line, by head, with its one exact form (ADR-0082).
 # The withheld tokens are exactly those identity.py writes (its kept-details sign and placeholders; a test holds
 # the two lists together). A confirm or consent tag may carry such a placeholder inside its text, since the
 # identity tool swaps a kept value wherever it stands; nothing else nests.
@@ -164,7 +163,7 @@ def tag_keys(profile_text, table):
         heading = H2_RE.match(line)
         if heading:
             in_identity = _identity_heading(heading.group(1))
-        if mark in line or off in line:      # the off line keeps the number tag (ADR-0081: identity.py off)
+        if mark in line or off in line:      # the off line keeps the number tag (ADR-0082: identity.py off)
             tagged += [(t, n) for t in marker_tokens(line.decode('utf-8', 'surrogateescape'), n) if t.startswith(TAG_OPEN + ' ')]
         elif in_identity and opening in line and misplaced is None:
             misplaced = n
@@ -191,7 +190,7 @@ def tag_keys(profile_text, table):
     return keys
 
 
-# ADR-0081: switching off puts this exact token in the marker's place (identity.py off).
+# ADR-0082: switching off puts this exact token in the marker's place (identity.py off).
 OFF = '⟨private-mode-off⟩'
 
 
@@ -202,7 +201,7 @@ def switched_off(profile_text):
     return OFF.encode('utf-8') in data and MARK.encode('utf-8') not in data
 
 
-# ADR-0081: whether private mode is on for one person. The one rule the board's locators, the read guard,
+# ADR-0082: whether private mode is on for one person. The one rule the board's locators, the read guard,
 # original_view, identity.py status, setup's removal and the masking pipeline all read.
 IDENTITY_NAME = '.never-api-identity.json'     # the identity file in the person's folder (identity.py writes it)
 IDENTITY_MAX_BYTES = 64 * 1024

@@ -25,7 +25,7 @@
 
 What holds now: `contributing/documentation.md` (the doc table and *Conventions*, open work included),
 `contributing/instances.md` (the layout), `checks/RECORD-SET`,
-`.gitignore` and the DENY list in `checks/publish-skeleton.sh`.
+`.gitignore` and the DENY list in `release/publish-skeleton.sh`.
 
 1. **A lifecycle for transient helpers** (2026-07-05). They stage in a gitignored top-level
    `_inbox/` and retire into `_archive/<kind>/` (`handover/`, `cc-prompts/` or a new kind), after

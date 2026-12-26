@@ -15,10 +15,10 @@ The title, occasion subheader and patient identity live in the BODY, not here.
 
 Build-QA (non-LLM, fast — ADR-0034): after rendering, the output is checked for the mechanical
 breakages that have bitten us before (broken tables, collapsed references <ol>, literal attr_list
-markers, tofu/uncovered glyphs, missing page numbers, leaked unfinished-text markers, a list that ran
+markers, characters no font can draw, missing page numbers, leaked unfinished-text markers, a list that ran
 into the paragraph above it for lack of a blank line, a draft page without its draft line). If it cannot be verified clean, the helper writes a
 plain-but-correct `.txt` fallback instead of handing over a suspect PDF (accuracy over aesthetics)
-and exits non-zero — except for authoring faults (B0/B7/B8), which halt so the source gets fixed.
+and exits non-zero — except for authoring faults (a broken table or list, a leaked marker), which halt so the source gets fixed.
 
 Sealing (ADR-0039): by default a render is a SEAL — it refuses unless a fresh PASS/0 fact-check
 sidecar (ADR-0034) matches the Markdown's current SHA-256 — and, when the sidecar records them, the
@@ -65,7 +65,7 @@ from html.parser import HTMLParser
 from urllib.parse import urlsplit
 from urllib.request import url2pathname
 
-TOOL_VERSION = "render_handout.py/2.10.0"      # bump on any change to render/QA/attest behaviour
+TOOL_VERSION = "render_handout.py/2.11.0"      # bump on any change to render/QA/attest behaviour
 ATTEST_SCHEMA = "tabularium-handout-attest/v1"  # ADR-0039 §4 — L15 verifies against this exact value
 LEAF_MD_RE = re.compile(
     r"^(\d{4}-\d{2}-\d{2})__handout-(patient|clinician)__(.+)\.md$")
@@ -82,7 +82,6 @@ HERE = os.path.dirname(os.path.realpath(__file__))
 REPO_ROOT = os.path.realpath(os.path.join(HERE, "..", ".."))
 CSS_PATH = os.path.join(HERE, "handout.css")
 PREVIEW_CSS_PATH = os.path.join(HERE, "preview.css")   # screen-only design-system stylesheet (ADR-0058)
-FONTS = os.path.join(HERE, "fonts")
 
 FOOTER = {  # per-language footer strings; page counter is CSS (reliable — weasyprint computes it)
     # "attr" ends with the site root; the clinician closing note links the clinicians page. "draft" is the top-margin line
@@ -102,13 +101,14 @@ FOOTER = {  # per-language footer strings; page counter is CSS (reliable — wea
 #   LEAK  — an unfinished draft or a private-data leak. HALTS with NO fallback: the source is wrong.
 #   STYLE — system-internal vocabulary a reader should not see. WARNS (one stderr line per class) and
 #           the render continues.
+# TODO counts in capitals only: "todo" is an everyday word in Spanish and Portuguese.
 # NOTE (2026-07-06 red-team): bare "baseline"/"delta" are in neither list. Both are real clinical terms
 # in reader-facing prose ("fala delta" / EEG delta wave, "wariant Delta", a baseline lab value, an
 # English clinician handout's "baseline renal function"). The internal baseline-vs-delta *handout-type*
 # framing lives only in INDEX.md (never rendered); HANDOUT-RULES still lists both as author guidance
 # (the check is a backstop, not an exhaustive filter).
 LEAK = re.compile(
-    r"⟨confirm|\{\{|\bTODO\b|\bFIXME\b|\.factcheck|MUST-FIX|⟨withheld|\bwithheld:[a-z]", re.IGNORECASE)
+    r"⟨confirm|\{\{|(?-i:\bTODO\b)|\bFIXME\b|\.factcheck|MUST-FIX|⟨withheld|\bwithheld:[a-z]", re.IGNORECASE)
 STYLE = (
     ("an evidence grade (grade A-D)", re.compile(r"\bgrade[\s\-]?[A-D]\b", re.IGNORECASE)),
     ("the word \"Vetted\"", re.compile(r"\bVetted\b", re.IGNORECASE)),
@@ -122,9 +122,6 @@ STYLE = (
 def style_words(text):
     """Names of the style-word classes found in `text` (each once, in table order)."""
     return [name for name, rx in STYLE if rx.search(text)]
-
-
-ALLOW_FALLBACK = set("⟨⟩")  # glyphs we knowingly let a system font supply
 
 
 def fmt_date(iso):
@@ -160,16 +157,20 @@ def assert_filename_id_matches_metadata(in_path, handout_id):
         _refuse("front-matter ID contradicts the stable ID in the filename (values withheld)")
 
 
-def _handout_id_module():
-    path = os.path.join(REPO_ROOT, "tools", "handout_attest", "handout_id.py")
+def _repo_module(name, refusal, *parts):
+    """A module of this repository loaded by path (the renderer runs standalone), or a refusal."""
     try:
-        spec = importlib.util.spec_from_file_location("tabularium_handout_id", path)
+        spec = importlib.util.spec_from_file_location(name, os.path.join(REPO_ROOT, *parts))
         mod = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(mod)
         return mod
     except (OSError, ImportError, AttributeError, SyntaxError):
-        _refuse("the stable-ID check needs tools/handout_attest/handout_id.py beside this renderer "
-                "(fail closed)")
+        _refuse(refusal + " beside this renderer (fail closed)")
+
+
+def _handout_id_module():
+    return _repo_module("tabularium_handout_id", "the stable-ID check needs tools/handout_attest/handout_id.py",
+                        "tools", "handout_attest", "handout_id.py")
 
 
 def assert_front_matter_id_valid(handout_id):
@@ -190,6 +191,13 @@ def assert_front_matter_id_valid(handout_id):
           "`python3 -m tools.handout_attest next-id <handle>`." % reason, file=sys.stderr)
     print("→ CONTENT problem — halting; fix the source. No fallback written.", file=sys.stderr)
     sys.exit(3)
+
+
+def _remove_quietly(path):
+    try:
+        os.remove(path)
+    except OSError:
+        pass
 
 
 def _refuse(msg):
@@ -213,16 +221,10 @@ def seal_location(in_path, audience):
         anchored = os.path.samefile(candidate_root, REPO_ROOT)
     except OSError:
         anchored = False
-    if not anchored:
-        _refuse("a seal renders in place under patients/<handle>/med/handouts/<audience>/"
-                "<YYYY-MM-DD-slug>/ — file the unit there first, or use --draft for an eyeball copy")
     root_parts = os.path.relpath(candidate, candidate_root).split(os.sep)
-    if len(root_parts) != 7 or root_parts[0] != "patients":
-        _refuse("a seal renders in place under patients/<handle>/med/handouts/<audience>/"
-                "<YYYY-MM-DD-slug>/ — file the unit there first, or use --draft for an eyeball copy")
     rel_parts = root_parts[1:]
-    if rel_parts[1:3] != ["med", "handouts"] or not rel_parts[0] \
-       or rel_parts[0].startswith("."):
+    if not anchored or len(root_parts) != 7 or root_parts[0] != "patients" \
+       or rel_parts[1:3] != ["med", "handouts"] or not rel_parts[0] or rel_parts[0].startswith("."):
         _refuse("a seal renders in place under patients/<handle>/med/handouts/<audience>/"
                 "<YYYY-MM-DD-slug>/ — file the unit there first, or use --draft for an eyeball copy")
     handle, _med, _handouts, aud, enc, leaf = rel_parts
@@ -270,7 +272,7 @@ def seal_location(in_path, audience):
     return handle, enc
 
 
-# ---- kept details (ADR-0029 point 13, ADR-0075): the source carries placeholders for the
+# ---- kept details (ADR-0082): the source carries placeholders for the
 # details a private-mode person keeps from the AI; a draft shows the handle (and neutral labels) in their place, so the
 # assistant's visual check never sees them; the seal fills in the recorded values from the person's
 # identity file, here, on the Mac, and L15 binds the delivered bytes. A render fault halts: no
@@ -304,14 +306,8 @@ def bundled_only_fetcher():
 
 
 def _identity_module():
-    path = os.path.join(REPO_ROOT, "tools", "private-mode", "identity.py")
-    try:
-        spec = importlib.util.spec_from_file_location("tabularium_private_mode_identity", path)
-        mod = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(mod)
-        return mod
-    except (OSError, ImportError, AttributeError, SyntaxError):
-        _refuse("kept details need tools/private-mode/identity.py beside this renderer (fail closed)")
+    return _repo_module("tabularium_private_mode_identity", "kept details need tools/private-mode/identity.py",
+                        "tools", "private-mode", "identity.py")
 
 
 def kept_details_substitutions(in_path, text, draft):
@@ -335,7 +331,7 @@ def kept_details_substitutions(in_path, text, draft):
     # that host), where B9 cannot see it. The unfilled body is parsed by the engine's own HTML parser,
     # so a quote or a `>` inside an attribute reads here exactly as it will in the render.
     from weasyprint import HTML
-    probe_html = markdown.Markdown(extensions=["tables", "sane_lists", "attr_list", "meta"]).convert(text)
+    probe_html = markdown_converter().convert(text)
     tree = HTML(string="<!DOCTYPE html><html><head></head><body>\n%s\n</body></html>" % probe_html).etree_element
     for el in tree.iter():
         markup = " ".join(k + "=" + v for k, v in el.attrib.items())
@@ -351,10 +347,8 @@ def kept_details_substitutions(in_path, text, draft):
         _refuse("withheld-value placeholders render only from a source inside its person's folder")
     ident = _identity_module()
     if not os.path.lexists(os.path.join(pdir, ident.IDENTITY_NAME)):
-        if keys:
-            _refuse("the source holds withheld-value placeholders, but its person keeps no details in an "
-                    "identity file; restore it from the latest snapshot, or write the details by role")
-        return None
+        _refuse("the source holds withheld-value placeholders, but its person keeps no details in an "
+                "identity file; restore it from the latest snapshot, or write the details by role")
     unknown = keys - set(PLACEHOLDER_CLASS)
     if unknown:
         _refuse("the source holds an unknown withheld-value placeholder (value withheld)")
@@ -407,25 +401,11 @@ def draft_mark(lang):
     return FOOTER.get(lang, FOOTER["en"])["draft"]
 
 
-def covered_codepoints():
-    try:
-        from fontTools.ttLib import TTFont
-    except ImportError:
-        return None
-    cps = set()
-    for fn in ("handout-sans-400.woff2", "handout-sans-600.woff2",
-               "spectral-500.woff2", "spectral-600.woff2"):  # every weight the CSS actually renders
-        p = os.path.join(FONTS, fn)
-        if os.path.isfile(p):
-            t = TTFont(p); cps |= set(t.getBestCmap().keys()); t.close()
-    return cps or None
-
-
 def pdf_text(path):
     """The PDF's text, pages separated by a form feed (pdftotext's own separator)."""
     try:
         return subprocess.run(["pdftotext", "-layout", path, "-"],
-                              capture_output=True, text=True, timeout=30).stdout
+                              capture_output=True, text=True, timeout=30, check=True).stdout
     except (FileNotFoundError, subprocess.SubprocessError):
         try:
             from pypdf import PdfReader
@@ -459,48 +439,194 @@ def _squeezed(text):
     return re.sub(r"\s+", "", unicodedata.normalize("NFKC", text))
 
 
+def markdown_converter():
+    """The handout's Markdown converter: python-markdown, changed where it would drop or reshape what the
+    fact-check read. Its `extra_cells` counts filled table cells beyond the header's columns, which
+    python-markdown drops without a word (B11)."""
+    import markdown
+    from markdown.blockprocessors import BlockQuoteProcessor
+    from markdown.extensions.sane_lists import SaneOListProcessor
+    from markdown.extensions.tables import TableProcessor
+    from markdown.inlinepatterns import LINK_RE, LinkInlineProcessor
+    from markdown.preprocessors import Preprocessor
+
+    class Nested(Preprocessor):
+        # python-markdown nests a list only at four spaces a level; at two or three, "- Do not take:" and its
+        # drugs would print as equals. A marker two or more spaces deeper than the one above it is nested, and a
+        # paragraph after a blank line belongs to the deepest item it is indented under. An author's comment never
+        # prints, so it goes first: in the middle of a list it would hide the list's shape.
+        def run(self, lines):
+            out, levels = [], []                        # levels: the indent of each open list's markers
+            blank = loose = para = False                # loose: this list holds a blank line; para: an item's paragraph
+            for line in re.sub(r"(?s)<!--.*?-->", "", "\n".join(lines)).split("\n"):
+                line = line if line.strip() else ""
+                m = re.match(r"( *)(?:[-*+]|\d+\.) +\S", line)
+                if m and (levels or len(m.group(1)) < 4):
+                    at, deep = len(m.group(1)), len(levels)
+                    while levels and at < levels[-1]:
+                        levels.pop()
+                    if loose and not blank and (len(levels) < deep or para):
+                        out.append("")                  # or this item would join the sub-list or paragraph above
+                    para = False
+                    if not levels or at >= levels[-1] + 2:
+                        levels.append(at)
+                    if len(levels) > 1:
+                        line = "    " * (len(levels) - 1) + line[at:]
+                elif levels and (blank or para) and line.startswith("  ") and line.strip():
+                    at = len(line) - len(line.lstrip())
+                    line, para = "    " * sum(x + 2 <= at for x in levels) + line[at:], True
+                elif line.startswith("#") or blank and line[:4].strip():
+                    levels, loose, para = [], False, False      # the list has ended
+                blank = not line.strip()
+                loose = loose or blank and bool(levels)
+                out.append(line)
+            return out
+
+    class Quote(BlockQuoteProcessor):
+        # ">" before a number is "greater than" ("- > 180/110"), unless its run of ">" lines also holds other
+        # text or a numbered list
+        RE = re.compile(r"(^|\n)(?=(?: {0,3}>.*\n)*? {0,3}>(?! ?\**(?!\d+\. )[\d=])) {0,3}> ?(.*)")
+
+        def clean(self, line):
+            return re.sub(r"^ {0,3}> ?", "", line)
+
+        def run(self, parent, blocks):              # a list inside the quote nests by the same rule
+            at = self.RE.search(blocks[0]).start()
+            quoted = Nested(md).run([self.clean(line) for line in blocks[0][at:].strip("\n").split("\n")])
+            blocks[0] = blocks[0][:at] + "\n" + "\n".join("> " + line for line in quoted)
+            super().run(parent, blocks)
+
+    class Link(LinkInlineProcessor):
+        def handleMatch(self, m, data):         # "[A](letter 2026-05-14)" is text: only an address makes a link
+            el, start, end = super().handleMatch(m, data)
+            if el is not None and not el.get("href").startswith(("https://", "http://", "mailto:", "tel:", "#")):
+                return None, None, None
+            return el, start, end
+
+    class Numbered(SaneOListProcessor):
+        # python-markdown keeps only a list's first number, so 3, 5, 7 would print 3, 4, 5. Here numbers that
+        # never repeat print as written; any other list (1. 1. 1. or 1. 1. 3.) counts up.
+        written = {}                                    # list element -> the numbers its source lines carry
+
+        def run(self, parent, blocks):
+            numbers = [int(m.group(2)[:-1]) for m in map(self.CHILD_RE.match, blocks[0].split("\n")) if m]
+            super().run(parent, blocks)
+            lst = parent if parent.tag == "ol" else self.lastChild(parent)
+            seen = self.written.setdefault(lst, [])
+            seen += numbers
+            if len(set(seen)) == len(seen):
+                for li, n in zip(lst, seen):
+                    li.set("value", str(n))
+
+    class Tables(TableProcessor):
+        def _build_row(self, row, parent, align):
+            md.extra_cells += sum(1 for c in self._split_row(row)[len(align):] if c.strip())
+            super()._build_row(row, parent, align)
+
+    md = markdown.Markdown(extensions=["tables", "sane_lists", "attr_list", "meta"])
+    md.extra_cells = 0
+    parser = md.parser
+    # each of these replaces the stock one of its name; "nested" is new, and runs after the front matter is read
+    md.preprocessors.register(Nested(md), "nested", 25)
+    parser.blockprocessors.register(Tables(parser, parser.blockprocessors["table"].config), "table", 75)
+    parser.blockprocessors.register(Numbered(parser), "olist", 40)
+    parser.blockprocessors.register(Quote(parser), "quote", 20)
+    md.inlinePatterns.register(Link(LINK_RE, md), "link", 160)
+    parser.blockprocessors.deregister("reference")      # "[1]: https://…" and "[TSH]: 5.2" are lines to print
+    attrs = md.treeprocessors["attr_list"]              # "{: …}", "{#id}" and "{.class}" mark; "{with food}" is text
+    attrs.HEADER_RE, attrs.BLOCK_RE, attrs.INLINE_RE = (
+        re.compile(rx.pattern.replace(r"\{\:?", r"\{(?:\:|(?=[#.][A-Za-z]))")) for rx in (attrs.HEADER_RE, attrs.BLOCK_RE, attrs.INLINE_RE))
+    # "<LOD, CRP >5" is text, not a tag; "\<" is a plain "<"
+    tag = md.inlinePatterns["html"]
+    tag.compiled_re = re.compile(r"(?=<(?:/?(?:img|%s)[\s/>]))%s" % ("|".join(PreviewMarkup.TAGS), tag.pattern),
+                                 re.S | re.I)
+    md.ESCAPED_CHARS = md.ESCAPED_CHARS + ["<"]
+    # a `*` or `**` beside a letter or digit is text, as `_` already is: "2*500 mg … 1*5 mg" would print as
+    # "2500 mg … 15 mg", and flagged results ("7.8*, 208*") would lose their flag
+    md.delimiters.add("*", "strong,em", smart=True)
+    # between two punctuation marks a `*` could open or close; let it open only after an opening bracket or
+    # quote, or as `**` before one ("[1]**[A]**"), or "8.1%*, 208*" and "12.1 (H)*, 40 (H)*" would lose their
+    # flags; a bracketed "(*)" is a flag too, and so is a `*` before a comma or full stop ("11.2 *, 33 *")
+    star, blank = md.delimiters.delimiters["*"], md.delimiters.delimiters["_"]
+    star.boundary = re.compile(star.boundary.pattern.replace(
+        "(?P<ambiguous>", "(?P<ambiguous>(?:(?<=[(\\[{„“«‹⟨])(?![*]+[)\\]}”»›⟩])|(?=[*]{2,}[(\\[{„“«‹⟨]))", 1).replace(
+        "(?P<start>", "(?P<start>(?![*]+[,;:.)\\]])", 1))
+    # only a single `_` is emphasis: "___/___" is a blank to fill in
+    blank.boundary = re.compile(blank.boundary.pattern.replace("{1,}", "{1}"))
+    stock_search = md.delimiters.search
+
+    def search(data, start):        # a lone `*` inside bold is a flag; it never closes half of a `**`
+        m = stock_search(data, start)
+        while m and m.group() == "*" and m.lastgroup == "end" and star.stack and all(e[-1] == 2 for e in star.stack):
+            m = stock_search(data, m.end())
+        return m
+    md.delimiters.search = search
+    return md
+
+
+def tables_past_margin(document):
+    """Whether a table of a laid-out WeasyPrint document reaches past the text area's right edge. Reads the
+    layout boxes, which have no public API: a pin bump that renames them fails here, never silently."""
+    from weasyprint.formatting_structure.boxes import TableBox
+    return any(isinstance(b, TableBox) and b.position_x + b.border_width() > area.content_box_x() + area.width + 1
+               for area in (page._page_box for page in document.pages) for b in area.descendants())   # 1 px for rounding
+
+
+def laid_out_text(document):
+    """The text of a laid-out WeasyPrint document in reading order, without the page margins. A PDF text
+    extraction mixes a table cell's wrapped lines with its neighbour's, and a page's footer into a sentence."""
+    from weasyprint.formatting_structure.boxes import MarginBox, TextBox
+
+    return "".join(box.text for page in document.pages for area in page._page_box.children
+                   if not isinstance(area, MarginBox) for box in area.descendants() if isinstance(box, TextBox))
+
+
 def build_qa(source_text, html, pdf_path, values=(), mark=None):
     """Return a list of human-readable QA failures (empty = clean). `values` are a kept-details
-    seal's filled-in values: B7 ignores them (a surname may read like a marker), B4 names them as the
-    likely cause, and B9 requires each to reach the PDF intact. `mark` is a draft's draft line, which
-    B10 requires on every page."""
+    seal's filled-in values: B7 ignores them (a surname may read like a marker). `mark` is a draft's
+    draft line, which B10 requires on every page."""
     fails = []
-    body = re.sub(r"(?s)^.*?\n\n", "", source_text, count=0)  # keep full text for scans
-    # B1 — a markdown pipe-table must become a real <table>
-    if re.search(r"(?m)^\s*\|.*\|\s*$", source_text) and "<table" not in html:
-        fails.append("B1: a table did not render as <table>")
+    source_text = re.sub(r"(?s)<!--.*?-->", "", source_text)    # an author's note does not print
+    # text that a block holds directly: a table or list that did not form leaves its lines there
+    block = r"</?(?:p|li|ul|ol|pre|blockquote|table)\b[^>]*>"
+    # B1 — a markdown pipe-table must become a real <table>, whatever other table did
+    if any(re.search(r"(?m)^\s*(?:<code>)?\|.*\|\s*$", t) for t in re.split(block, html)):
+        fails.append("B1: a table prints as raw | text — add a blank line above it, leave none inside it, and "
+                     "give its header and separator rows the same number of columns")
     # B2 — the REFERENCES section itself must render as a real <ol>. Scope it: the clinician template
     # also has a numbered Rekomendacje list, so a plain "<ol> anywhere?" test would miss a collapsed
     # Piśmiennictwo — the exact ADR-0026 incident.
     if re.search(r"(?im)^#+\s*(piśmiennictwo|bibliografia|references)\b", source_text):
-        hm = re.search(r"<h[1-3][^>]*>\s*(?:piśmiennictwo|bibliografia|references)\b.*?</h[1-3]>",
+        hm = re.search(r"<h([1-6])[^>]*>\s*(?:piśmiennictwo|bibliografia|references)\b.*?</h\1>",
                        html, re.I | re.S)
         sect = html[hm.end():] if hm else ""
-        nxt = re.search(r"<h[1-3][^>]*>", sect)
+        nxt = re.search(r"<h[1-%s][^>]*>" % hm.group(1), sect) if hm else None
         sect = sect[:nxt.start()] if nxt else sect
         if "<ol" not in sect:
-            fails.append("B2: the references section did not render as a numbered <ol>")
+            fails.append("B2: the references section did not render as a numbered <ol> — write it as "
+                         "a list numbered 1., 2.")
     # B3 — attr_list markers must be consumed, never printed
     if re.search(r"\{:\s*\.", html):
-        fails.append("B3: a literal attr_list marker ({: .…}) leaked into the document")
+        fails.append("B3: a style marker ({: .…}) would print — put it on the line directly under its paragraph, with no "
+                     "blank line between")
     # B8 — a list written with NO blank line above it does not start a list in the pinned
-    # python-markdown (3.10.2) whenever another block precedes it (a title/heading always does in a
+    # python-markdown whenever another block precedes it (a title/heading always does in a
     # real handout): the marker lines render as literal text INSIDE the preceding <p> — a run-in
     # "list", the re-seal failure this check exists for. It is MARKER-AGNOSTIC: "-", "*", "+" and ordered
     # "1." all run in equally (confirmed end-to-end 2026-07-20 — the trigger is the missing blank line
     # after a preceding block, NOT the bullet character; a first-block list is the only case that
     # self-recognises, and real handouts never open with a bare list). em-/en-dashes ("—"/"–",
     # U+2014/2013) are not ASCII "- ", and a range like "5 - 10" has no marker+space at a line start,
-    # so both are excluded. Signature: a list marker on a non-first line inside a rendered <p>.
+    # so both are excluded. Signature: a list marker on a non-first line of a paragraph's or list item's own text
+    # ("1)" counts: it starts no list at all).
     # Authoring fault (halt, no fallback — the fix is one blank line): joins B0/B7 in content_bug.
-    for _pm in re.finditer(r"(?s)<p\b[^>]*>(.*?)</p>", html):
-        if re.search(r"\n[ \t]*(?:[-*+]|\d+\.)[ \t]", _pm.group(1)):
-            fails.append("B8: a list ran into the paragraph above it (no blank line) — add a blank "
-                         "line before the list so it renders as a list, not a run-in paragraph")
-            break
+    if any(re.search(r"\n[ \t]*(?:[-*+]|\d+[.)])[ \t]", t)
+           for t in re.split(block, re.sub(r"(?s)<pre\b.*?</pre>", "", html))):
+        fails.append("B8: a list ran into the text above it (no blank line) — add a blank line before the list, and "
+                     "number it 1. not 1); in a sentence, join the two lines")
     txt = pdf_text(pdf_path)
     if "{:" in txt:
-        fails.append("B3: a literal attr_list marker leaked into the PDF text")
+        fails.append("B3: a style marker reached the PDF text — put it on the line directly under its paragraph")
     # B6 — page number present in the rendered footer
     if not re.search(r"(?:str\.|\bp\.)\s*\d+\s*/\s*\d+", txt):
         fails.append("B6: page number ('str. X / Y') not found in the rendered PDF")
@@ -523,26 +649,6 @@ def build_qa(source_text, html, pdf_path, values=(), mark=None):
     for name in style_words(jt):
         print("WARN: style word in the PDF text: %s — reword it if the reader would not know it; "
               "rendering continues" % name, file=sys.stderr)
-    # B4 — every glyph used is covered by a bundled font (else it may tofu on another host).
-    # CAVEAT (2026-07-06 red-team): this scans the markdown SOURCE (`body`), not the rendered text — safe
-    # while the enabled extensions (tables/sane_lists/attr_list/meta) synthesise no new characters. If a
-    # typography extension (e.g. `smarty` for curly quotes) is ever added, switch this to scan pdf_text()
-    # so a render-introduced glyph cannot slip past uncovered. Below U+02C0 it trusts the fonts: the bite
-    # suite checks that each print font covers printable ASCII, Latin-1 and Latin Extended-A (less the soft
-    # hyphen and ŉ); U+0180–U+02BF goes unchecked.
-    cps = covered_codepoints()
-    if cps is not None:
-        used = {ch for ch in body if ord(ch) > 0x2BF and ch not in ALLOW_FALLBACK and not ch.isspace()}
-        missing = sorted(ch for ch in used if ord(ch) not in cps)
-        if missing:
-            fails.append("B4: glyph(s) not in the bundled fonts (values withheld; may tofu)"
-                         + ("; a filled-in value uses them — tell the operator, the source cannot fix it"
-                            if any(ch in v for v in values for ch in missing) else ""))
-    # B9 — a seal with kept details: every filled-in value reaches the PDF intact (a placeholder inside a
-    # link, an autolink, code or at a list marker's place can mangle or drop it)
-    if values and any(_squeezed(v) not in _squeezed(txt) for v in values):
-        fails.append("B9: a filled-in value did not reach the PDF intact (value withheld) — write the "
-                     "placeholder in plain text, not in a link, code or list marker")
     # B5 — the printed page background must be white (paper-first; no @media-screen fill reached print)
     if page_is_white(pdf_path) is False:
         fails.append("B5: the page background is not white (a fill reached the print layer)")
@@ -550,10 +656,11 @@ def build_qa(source_text, html, pdf_path, values=(), mark=None):
 
 
 def plaintext_fallback(source_text, out_txt, mark=None):
-    t = re.sub(r"\A(?:[^\n:]+:[^\n]*\n)+\n", "", source_text)   # strip the leading front-matter block
+    t = source_text.replace("\r\n", "\n")
+    t = re.sub(r"\A(?:[^\n:]+:[^\n]*\n)+\n", "", t)   # strip the leading front-matter block
+    t = re.sub(r"(?s)<!--.*?-->", "", t).replace("\\*", "*")   # what the PDF leaves out, or prints bare
     t = re.sub(r"(?m)^\{:.*$", "", t)          # drop attr_list marker lines
     t = re.sub(r"\{:\s*[^}]*\}", "", t)         # inline markers
-    t = re.sub(r"(?m)^>\s?", "", t)             # blockquote markers
     if mark:                                    # a draft's fallback opens with the draft line
         t = mark + "\n\n" + t.strip()
     tmp = out_txt + ".tmp"                      # atomic like every other promoted artifact (ADR-0039)
@@ -704,8 +811,8 @@ def preflight_artifact_paths(in_path, out_path, draft):
     """
     fallback = os.path.splitext(out_path)[0] + ".txt"
     if draft and (os.path.lexists(out_path) or os.path.lexists(fallback)):
-        _refuse("draft output already exists; drafts never replace any deliverable "
-                "(locator withheld)")
+        _refuse("draft output already exists; drafts never replace any deliverable — delete the earlier "
+                ".draft.pdf or .draft.txt, then render again (locator withheld)")
     for live in (out_path, fallback):
         if not os.path.lexists(live):
             continue
@@ -751,7 +858,7 @@ def preflight_preview_path(in_path, preview_path):
 class PreviewMarkup(HTMLParser):
     """Handout prose only: a browser must not activate markup the PDF treats as inert text."""
     TAGS = set("a abbr b blockquote br caption code col colgroup dd del div dl dt em h1 h2 h3 h4 "
-               "h5 h6 hr i li ol p pre s small span strong sub sup table tbody td th thead tfoot "
+               "h5 h6 hr i kbd li mark ol p pre s small span strong sub sup table tbody td th thead tfoot "
                "tr u ul".split())
     ATTRS = set("class id title lang dir colspan rowspan scope headers span start reversed value href".split())
 
@@ -786,8 +893,8 @@ class PreviewMarkup(HTMLParser):
             if name not in self.ATTRS:
                 _refuse("HTML preview supports only prose, table and citation-link attributes")
             if name == "href" and value and not value.startswith("#"):
-                if urlsplit(value).scheme.lower() not in ("https", "http", "mailto"):
-                    _refuse("HTML preview links must be explicit web/email links or page anchors")
+                if urlsplit(value).scheme.lower() not in ("https", "http", "mailto", "tel"):
+                    _refuse("HTML preview links must be explicit web, email or phone links or page anchors")
 
 
 def embedded_preview_css():
@@ -801,12 +908,11 @@ def embedded_preview_css():
 
     def embed(match):
         rel = match.group(2)
-        if not re.fullmatch(r"fonts/[a-z0-9-]+\.woff2?", rel):
+        if not re.fullmatch(r"fonts/[a-z0-9-]+\.woff2", rel):
             _refuse("HTML preview stylesheet contains an unsupported resource reference")
         with open(os.path.join(HERE, rel), "rb") as f:
             encoded = base64.b64encode(f.read()).decode("ascii")
-        kind = "woff2" if rel.endswith("woff2") else "woff"
-        return "url('data:font/%s;base64,%s')" % (kind, encoded)
+        return "url('data:font/woff2;base64,%s')" % encoded
 
     if re.search(r"@import\b", css, re.I):
         _refuse("HTML preview stylesheet must use bundled assets only")
@@ -862,9 +968,14 @@ def render(in_path, out_path, audience, allow_fallback=True, draft=False,
         import markdown
         from weasyprint import HTML, CSS
         from weasyprint.text.fonts import FontConfiguration
-    except ImportError as e:
-        sys.exit(f"missing dependency: {e.name}. Install: pip install -r requirements-render.txt "
-                 "(pinned sibling file, ADR-0039)")
+    except (ImportError, OSError):              # OSError: a native library (Pango) is missing
+        sys.exit("the render environment is missing or broken, or this is not its Python (.venv-render/bin/python). "
+                 "Rebuild it, then render again: bash setup/setup-mac.sh handouts")
+    if not hasattr(markdown.Markdown(), "delimiters"):      # Markdown before 3.11
+        sys.exit("the render environment is older than this renderer. Rebuild it, then render again: "
+                 "bash setup/setup-mac.sh handouts")
+    if not os.path.isdir(os.path.dirname(os.path.abspath(out_path))):
+        _refuse("the output folder does not exist — create it first (locator withheld)")
 
     # read the source ONCE and derive everything — render, gate comparison, attested md_sha256 —
     # from the same bytes. A second read opened a TOCTOU window where the seal bound hash(new bytes)
@@ -888,7 +999,7 @@ def render(in_path, out_path, audience, allow_fallback=True, draft=False,
         allow_fallback = False            # a plaintext copy would carry them outside every check
         text = fill_placeholders(text, subs)
 
-    md = markdown.Markdown(extensions=["tables", "sane_lists", "attr_list", "meta"])
+    md = markdown_converter()
     body = md.convert(text)
     meta = {k: (v[0] if v else "") for k, v in getattr(md, "Meta", {}).items()}
     hid = meta.get("id", "").strip()
@@ -939,16 +1050,17 @@ def render(in_path, out_path, audience, allow_fallback=True, draft=False,
     wlog.addHandler(handler); prev = wlog.level; wlog.setLevel(logging.WARNING)
     try:
         fetcher = bundled_only_fetcher()
-        HTML(string=doc, base_url=os.path.dirname(os.path.abspath(in_path)), url_fetcher=fetcher).write_pdf(
-            tmp_path, stylesheets=[CSS(filename=CSS_PATH, font_config=font_config, url_fetcher=fetcher)],
-            font_config=font_config)
+        # presentational_hints: without it WeasyPrint ignores <ol start>, and a list written from 3 prints from 1
+        laid_out = HTML(string=doc, base_url=os.path.dirname(os.path.abspath(in_path)), url_fetcher=fetcher).render(
+            stylesheets=[CSS(filename=CSS_PATH, font_config=font_config, url_fetcher=fetcher)],
+            font_config=font_config, presentational_hints=True)
+        wide_tables = tables_past_margin(laid_out)
+        fonts = []
+        laid_out.write_pdf(tmp_path, finisher=lambda document, pdf: fonts.extend(document.fonts.values()))
     except BaseException as e:            # the engine's fatal fetch error is a BaseException
         if type(e).__name__ != "FatalURLFetchingError":
             raise
-        try:
-            os.remove(tmp_path)
-        except OSError:
-            pass
+        _remove_quietly(tmp_path)
         _refuse("the source refers to a resource outside the bundled assets (a remote or local file); "
                 "a handout embeds nothing and fetches nothing — remove the reference (locator withheld)")
     finally:
@@ -960,11 +1072,37 @@ def render(in_path, out_path, audience, allow_fallback=True, draft=False,
     if "ignored" in warns.lower() and "src" in warns.lower():
         print("WARNING: an @font-face failed to load — check handout.css / fonts.", file=sys.stderr)
 
-    fails = build_qa(text, body, tmp_path, values=tuple(subs.values()) if subs is not None and not draft else (),
-                     mark=draft_mark(lang) if draft else None)
+    values = tuple(subs.values()) if subs is not None and not draft else ()
+    fails = build_qa(text, body, tmp_path, values=values, mark=draft_mark(lang) if draft else None)
+    # B4 — a character no font here can draw prints as a box. One that only a system font has is fine: the PDF
+    # embeds every font it uses. Pango marks the gap with .notdef, and on macOS with Apple's LastResort font.
+    # A private-use character (the ≥ of a Symbol font, copied from a leaflet) is whatever picture a font put there.
+    boxes = {ch for f in fonts if b"LastResort" in f.name for t in f.to_unicode.values() for ch in t}
+    boxes |= {chr(int(cp, 16)) for cp in re.findall(r"\.notdef glyph .*\(U\+([0-9A-F]+)\)", warns)}
+    boxes |= {ch for ch in laid_out_text(laid_out) if unicodedata.category(ch) == "Co"}
+    if boxes:
+        named = ", ".join("U+%04X" % ord(ch) for ch in sorted(boxes) if not any(ch in v for v in values))
+        fails.append("B4: a character that would print as a box or an unrelated picture%s — write it another way"
+                     % (" (%s)" % named if named else ""))
+    # B9 — a seal with kept details: every filled-in value reaches the page intact (a placeholder inside a
+    # link, an autolink, code or at a list marker's place can mangle or drop it)
+    if values:
+        shown = _squeezed(laid_out_text(laid_out))
+        if any(_squeezed(v) not in shown for v in values):
+            fails.append("B9: a filled-in value did not reach the PDF intact (value withheld) — write the "
+                         "placeholder in plain text, not in a link, code or list marker")
+    if md.extra_cells:
+        fails.append("B11: a table row has more cells than its header, and the extra ones would be lost — add the "
+                     "missing header column, or write a literal | inside a cell as \\|")
+    if wide_tables:
+        fails.append("B12: a table is wider than the page and would lose its last columns — put the longer list "
+                     "(usually the dates) in rows, or split the table")
     if not (meta and meta.get("id") and meta.get("date")):
         fails.insert(0, "B0: front-matter id/date missing or not parsed — put it at the very TOP of the "
                         "file (above any comment block).")
+    if set(meta) - {"id", "date", "lang"}:
+        fails.insert(0, "B0: the front matter holds a line other than id, date and lang, which would not print — "
+                        "delete it, or put a blank line above it if it belongs in the handout")
     if fails:
         print("BUILD-QA FAILED:", file=sys.stderr)
         for f in fails:
@@ -973,15 +1111,12 @@ def render(in_path, out_path, audience, allow_fallback=True, draft=False,
         # deliverable (if any) is untouched, which is exactly the crash-safe promise: a failed
         # re-render can no longer destroy the last good artifact. (If the Markdown changed, that
         # prior artifact is already loud-red via L15's stale md_sha256 — never silently green.)
-        try:
-            os.remove(tmp_path)
-        except OSError:
-            pass
-        # B0 (front-matter), B7 (leaked marker) and B8 (run-in list) are CONTENT/authoring
-        # faults — the source is what's wrong, so halt and fix it (a plaintext copy would carry B0/B7
-        # verbatim, and B8's one-blank-line fix yields the intended styled PDF, not a degraded .txt).
+        _remove_quietly(tmp_path)
+        # B0 (front-matter), B1 (raw table), B2 (references), B7 (leaked marker), B8 (run-in list), B11 (extra table cell) and B12 (table too
+        # wide) are CONTENT/authoring faults — the source is what's wrong, so halt and fix it (a plaintext copy
+        # would carry B0/B7 verbatim, and a small edit yields the intended styled PDF, not a degraded .txt).
         # Everything else is a RENDER fault where a plain-but-correct fallback is the safe remedy (ADR-0034).
-        content_bug = any(f[:2] in ("B0", "B7", "B8", "B9") for f in fails)
+        content_bug = any(f.split(":", 1)[0] in ("B0", "B1", "B2", "B3", "B7", "B8", "B9", "B11", "B12") for f in fails)
         if content_bug:
             print("→ CONTENT problem — halting; fix the source. No fallback written.", file=sys.stderr)
         elif allow_fallback:
@@ -998,10 +1133,7 @@ def render(in_path, out_path, audience, allow_fallback=True, draft=False,
                 # never hand over a suspect/stale PDF; the .txt is now THE deliverable at this stem)
                 # and is attested as such (ADR-0039 §4): kind=txt, build_qa=FALLBACK — bound to the
                 # same fact-checked source, so L15 can verify the fallback exactly like a PDF.
-                try:
-                    os.remove(out_path)
-                except OSError:
-                    pass
+                _remove_quietly(out_path)
                 write_attest(txt, in_path, md_sha, factcheck_sha, "txt", sha256_file(txt),
                              audience, lang, hid, "FALLBACK", person, encounter)
                 print("→ RENDER problem — wrote sibling plain-but-correct fallback "
@@ -1027,10 +1159,7 @@ def render(in_path, out_path, audience, allow_fallback=True, draft=False,
     if os.path.isfile(stale_txt):
         # a PDF and a TXT at one stem is a conflicting-deliverable state (L15 red) — the fresh,
         # QA-clean PDF supersedes the old fallback. Seal path only: a draft sweeps nothing.
-        try:
-            os.remove(stale_txt)
-        except OSError:
-            pass
+        _remove_quietly(stale_txt)
     write_attest(out_path, in_path, md_sha, factcheck_sha, "pdf", output_sha,
                  audience, lang, hid, "PASS", person, encounter)
     print("render complete (build-QA clean; sealed + attested; locator/id withheld)")

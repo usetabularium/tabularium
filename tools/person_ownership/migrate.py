@@ -28,21 +28,16 @@ def _walk_stop(err):
     raise MigrationStop('unreadable directory under med/sources (fail closed)')
 
 
-def _today():
-    return datetime.date.today().isoformat()
-
-
 def _acquired_date_from_name(name):
     """L6 source names lead with YYYY-MM-DD. Use that as the (provisional) acquisition date; None if
     the name is not L6-dated."""
-    if len(name) >= 10 and name[4] == '-' and name[7] == '-' and name[:4].isdigit() \
-            and name[5:7].isdigit() and name[8:10].isdigit():
-        try:
-            datetime.date(int(name[:4]), int(name[5:7]), int(name[8:10]))
-            return name[:10]
-        except ValueError:
-            return None
-    return None
+    return name[:10] if schema._is_real_date(name[:10]) else None
+
+
+def _capture_method(name):
+    """Nominal: a text source (a transcription filed as the source of record when the original was
+    lost) is 'transcript'; everything else 'scan'."""
+    return 'transcript' if name.lower().endswith(('.md', '.txt')) else 'scan'
 
 
 def _patient_source_files(sources_dir):
@@ -96,7 +91,7 @@ def build_records(root, handle, person_id, today=None):
     """Build the legacy-folder-only manifest records for a patient (pure of writes; caller persists).
     Binds each `.ocr.md` 1:1 to the primary source sharing its stem; a derivative with no unambiguous
     single primary -> MigrationStop (never invent a parent)."""
-    today = today or _today()
+    today = today or datetime.date.today().isoformat()
     sources_dir = os.path.join(root, 'patients', handle, 'med', 'sources')
     primary, ocr = _patient_source_files(sources_dir)
     # record NFC relpaths (the on-disk name may be NFD on macOS; `full` stays the real path for
@@ -128,13 +123,10 @@ def build_records(root, handle, person_id, today=None):
             rid = secrets.token_hex(8)
         used_ids.add(rid)
         acquired = _acquired_date_from_name(name) or today
-        # nominal capture_method for legacy metadata: a text source (a transcription filed as the
-        # source-of-record when the original was lost) is 'transcript'; everything else 'scan'.
-        capture = 'transcript' if name.lower().endswith(('.md', '.txt')) else 'scan'
         records.append({
             'schema_version': schema.SCHEMA_VERSION, 'record_id': rid, 'person_record_id': person_id,
             'source_relpath': rel, 'sha256': _sha256_file(full), 'acquired_date': acquired,
-            'capture_method': capture, 'identity_status': 'legacy-folder-only',
+            'capture_method': _capture_method(name), 'identity_status': 'legacy-folder-only',
             'identity_reviewer': 'intake-pipeline',
             'identity_source': 'legacy migration ' + today + ' — folder position only, unverified',
             'review_date': today, 'derivatives': derivs_for.get(rel, []),
@@ -170,41 +162,29 @@ def _fsync_dir(path):
         os.close(fd)
 
 
-def _is_pristine_initial_manifest(manifest_path):
-    """True iff the manifest is exactly what a first ledger write produces: parseable, non-empty, and
+def _is_pristine_initial_manifest(records):
+    """True iff the manifest's records are exactly what a first ledger write produces: non-empty, and
     every record is `legacy-folder-only` with no supersession (`supersedes == ''`). Anything else — an
     operator-confirmed record, or any rename/rehash/confirm/wrong-owner supersession row — is later
     work that deleting the ledger would silently destroy, so it must be surfaced, never deleted."""
-    try:
-        with open(manifest_path, 'rb') as f:
-            records = schema.parse_manifest_bytes(f.read())
-    except (OSError, schema.ManifestError):
-        return False
-    if not records:
-        return False
     # Full per-row schema validation, not just the two pristine fields: a pristine-SHAPED row with a
     # malformed field (e.g. `"derivatives": null`) would otherwise reach _recorded_inventory and die
     # with a raw TypeError instead of the fail-closed surfaced skip (merge red-team 2026-07-19).
     if any(schema.validate_record(r) for r in records):
         return False
-    return all(r.get('identity_status') == 'legacy-folder-only' and r.get('supersedes', '') == ''
+    return bool(records) and all(r.get('identity_status') == 'legacy-folder-only' and r.get('supersedes', '') == ''
                for r in records)
 
 
-def _recorded_inventory(manifest_path):
+def _recorded_inventory(records):
     """The manifest's own recorded evidence inventory — sorted (relpath, sha256) over every record's
-    primary + derivatives — or None if unreadable. Comparison basis against `_evidence_inventory`:
+    primary + derivatives. Comparison basis against `_evidence_inventory`:
     rebuilding a checkpointless ledger is safe ONLY when the two agree byte-for-byte (then the rebuild
     is deterministic and can only discard an L13-unchecked metadata hand-edit). Any disagreement — a
     recorded source missing on disk, drifted bytes, an extra file — is an L13-CHECKED signal the
     recorded ledger is carrying; rebuilding would silently re-bless it (drop the missing record /
     adopt the drifted hash), erasing the exact RED the checkpoint-lost restore scenario most needs.
     Surface those instead."""
-    try:
-        with open(manifest_path, 'rb') as f:
-            records = schema.parse_manifest_bytes(f.read())
-    except (OSError, schema.ManifestError):
-        return None
     inv = []
     for r in records:
         inv.append((unicodedata.normalize('NFC', r.get('source_relpath', '')), r.get('sha256', '')))

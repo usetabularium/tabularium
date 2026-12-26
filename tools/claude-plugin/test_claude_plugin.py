@@ -38,6 +38,11 @@ def run_hook(cwd, hook=HOOK, env=None):
     return results.pop()
 
 
+def essence():
+    with open(ESSENCE, encoding="utf-8") as f:
+        return f.read()
+
+
 def contract_first_line():
     with open(os.path.join(REPO, "CLAUDE.md"), encoding="utf-8") as f:
         return f.readline().rstrip("\r\n")
@@ -51,15 +56,12 @@ class Essence(unittest.TestCase):
         shutil.rmtree(self.tmp, ignore_errors=True)
 
     def test_size_under_limit(self):
-        with open(ESSENCE, encoding="utf-8") as f:
-            n = len(f.read())
+        n = len(essence())
         self.assertLessEqual(n, SIZE_LIMIT, f"essence.md is {n} characters, over {SIZE_LIMIT}: shorten it, "
                              f"or split it across two hooks that each stand alone")
 
     def test_adds_essence_in_ordinary_folder(self):
-        with open(ESSENCE, encoding="utf-8") as f:
-            text = f.read()
-        self.assertEqual(run_hook(self.tmp), (0, text))
+        self.assertEqual(run_hook(self.tmp), (0, essence()))
 
     def test_adds_essence_without_python(self):
         bin_dir = os.path.join(self.tmp, "bin")
@@ -67,9 +69,7 @@ class Essence(unittest.TestCase):
         os.symlink(shutil.which("cat"), os.path.join(bin_dir, "cat"))
         work = os.path.join(self.tmp, "work")
         os.makedirs(work)
-        with open(ESSENCE, encoding="utf-8") as f:
-            text = f.read()
-        self.assertEqual(run_hook(work, env={"PATH": bin_dir}), (0, text))
+        self.assertEqual(run_hook(work, env={"PATH": bin_dir}), (0, essence()))
 
     def test_silent_in_full_install_and_below(self):
         with open(os.path.join(self.tmp, "CLAUDE.md"), "w", encoding="utf-8") as f:
@@ -87,9 +87,7 @@ class Essence(unittest.TestCase):
     def test_other_claude_md_does_not_silence(self):
         with open(os.path.join(self.tmp, "CLAUDE.md"), "w", encoding="utf-8") as f:
             f.write("# CLAUDE.md — some other project\n")
-        with open(ESSENCE, encoding="utf-8") as f:
-            text = f.read()
-        self.assertEqual(run_hook(self.tmp), (0, text))
+        self.assertEqual(run_hook(self.tmp), (0, essence()))
 
     def test_unreadable_essence_shows_a_line(self):
         copy = os.path.join(self.tmp, "plugin")

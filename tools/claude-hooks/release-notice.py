@@ -3,11 +3,16 @@
 accepted 2026-10-25; ROADMAP F7).
 
 A SessionStart hook, matcher `startup`, wired by `checks/install-instance.sh care` only. It runs the
-host-neutral check, `checks/release-notice.sh --daily`, and speaks only when a release raising MINOR or
+host-neutral check, `setup/release-notice.sh --daily`, and speaks only when a release raising MINOR or
 MAJOR waits: one fixed line naming the newer release, the release in use and `/update`. Everything
 else — no newer release, a patch only, an opted-out machine, a check already made today, a failure of
 any kind — prints nothing and exits 0. What it prints is fixed words around two release names checked
 against the release shape here again; never the remote address, git's messages or a tag's message.
+
+It first asks whether the session itself starts in a linked worktree of the care folder (ROADMAP F23):
+the desktop app runs this hook from the main care folder even then, with the session's own folder in
+the input's `cwd`. If so, it prints the worktree notice instead (`worktree_notice`), and no release
+notice: the new session in the care folder gets that one.
 
 Exit status is always 0: a SessionStart hook cannot block anything, and a notice never reds.
 """
@@ -35,37 +40,75 @@ def notice(newest, pinned, gap):
     return line, context
 
 
+def ask(root, folder, name, *args):
+    """(exit status, {key: value}) of one of the tree's own scripts; (None, {}) if it cannot run."""
+    script = os.path.join(root, folder, name)
+    if not os.path.isfile(script) or os.path.islink(script):
+        return None, {}
+    try:
+        run = subprocess.run(["bash", script, *args], cwd=root, stdin=subprocess.DEVNULL,
+                             stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=TIMEOUT)
+    except Exception:
+        return None, {}
+    lines = run.stdout.decode("utf-8", "replace").splitlines()
+    return run.returncode, dict(raw.split("=", 1) for raw in lines if "=" in raw)
+
+
+def speak(line, context):
+    print(json.dumps({
+        "systemMessage": line,
+        "hookSpecificOutput": {"hookEventName": "SessionStart", "additionalContext": context},
+    }))
+
+
+def care_worktree(root, cwd):
+    """The care folder's absolute path when `cwd` is a linked worktree of a care checkout family, else
+    None. The one instance derivation decides (`check.sh --instance-mode`: git dir against common dir,
+    the family verified, its marker); only its exact keys are read."""
+    _, answer = ask(root, "checks", "check.sh", "--instance-mode", cwd)
+    family = answer.get("family", "")
+    if (answer.get("kind"), answer.get("status"), answer.get("marker"), answer.get("marker_state")) != (
+            "worktree", "ok", "care", "ok") or not family.isprintable():
+        return None
+    return family
+
+
+def worktree_notice(family):
+    """ROADMAP F23: a care session started in a worktree sees no records (they are never in git), and the
+    app may delete the worktree once the session is archived. Fixed text; the path only in context."""
+    line = ("This session runs in a worktree: a copy of the Tabularium folder without the records. "
+            "For care work, start a new session on the Tabularium folder with Worktree turned off.")
+    context = ("Tabularium worktree notice, already shown to the operator on screen, in English: " + line
+               + " The Tabularium folder is " + family + ". No record is in this folder, so nothing here "
+               "says anything about a person. Open your first reply (after an emergency line, if one is "
+               "needed) with one line in the operator's language: start a new session on that folder with "
+               "Worktree off. Do not start it for them: a session started from here opens in a worktree "
+               "too.")
+    return line, context
+
+
 def main():
     try:
         payload = json.load(sys.stdin)
     except Exception:
         payload = {}
-    if isinstance(payload, dict) and payload.get("source") not in (None, "startup"):
+    if not isinstance(payload, dict):
+        payload = {}
+    if payload.get("source") not in (None, "startup"):
         return 0
     root = os.environ.get("CLAUDE_PROJECT_DIR") or os.path.dirname(
         os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-    script = os.path.join(root, "checks", "release-notice.sh")
-    if not os.path.isfile(script) or os.path.islink(script):
+    cwd = payload.get("cwd")
+    family = care_worktree(root, cwd if isinstance(cwd, str) and cwd else os.getcwd())
+    if family:
+        speak(*worktree_notice(family))
         return 0
-    try:
-        run = subprocess.run(["bash", script, "--daily"], cwd=root, stdin=subprocess.DEVNULL,
-                             stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=TIMEOUT)
-    except Exception:
-        return 0
-    result = {}
-    for raw in run.stdout.decode("utf-8", "replace").splitlines():
-        key, sep, value = raw.partition("=")
-        if sep:
-            result[key] = value
+    status, result = ask(root, "setup", "release-notice.sh", "--daily")
     newest, pinned, gap = result.get("newest", ""), result.get("pinned", ""), result.get("gap", "")
-    if (run.returncode != 1 or result.get("status") != "ok" or gap not in ("minor", "major")
+    if (status != 1 or result.get("status") != "ok" or gap not in ("minor", "major")
             or not STRICT.match(newest) or not NAME.match(pinned)):
         return 0
-    line, context = notice(newest, pinned, gap)
-    print(json.dumps({
-        "systemMessage": line,
-        "hookSpecificOutput": {"hookEventName": "SessionStart", "additionalContext": context},
-    }))
+    speak(*notice(newest, pinned, gap))
     return 0
 
 

@@ -200,7 +200,7 @@ profile_sha256: <the SHA-256 of that handle's profile.md, lowercase hex>
 medications_sha256: <the SHA-256 of that handle's medications.md, lowercase hex>
 
 # Fact-check ledger — <handout filename>
-<one row per checked assertion: its heading and whole sentence, verbatim → status → MUST-FIX/advisory (+ fix class) → the source (file + line/section) or "none">
+<one row per checked assertion: its heading and whole sentence, verbatim → status → MUST-FIX/advisory (+ fix class) → the source (file name + line/section, written out in every row) or "none">
 <then a MUST-FIX summary block grouped by fix class, and an advisory block>
 ```
 

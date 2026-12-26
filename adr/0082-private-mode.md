@@ -62,7 +62,7 @@ Each point is the rule; the named file owns how it is done and where it stops.
    pages that passed the gate (operator, 2026-11-07). Owner: `tools/private-mode/topics/pipeline.md`.
 10. **Measured method.** A change to the prompt, the model or the frozen settings needs a new
     measuring round first. A check on real documents stays recommended at the operator's choice and
-    gates nothing (2026-11-13). Owner: `evals/local-masking/README.md`.
+    gates nothing (2026-11-13). Owner: the development repository's masking README (it does not ship).
 11. **One route in.** Pages come only through the person's intake tray, after the profile is read
     in a step of its own (2026-09-29). A chat attachment is refused: the session says what reached
     the service, uses nothing from it and links the tray (operator, 2026-09-17; 2026-10-26). If the

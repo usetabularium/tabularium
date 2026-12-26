@@ -15,8 +15,8 @@ unable to leak patient data.
 
 ## Decision
 
-What holds now: `checks/publish-skeleton.sh`, `checks/topics/relay-and-export.md` → *The release
-export — the mechanics*, `checks/PUBLISH-HOLD` and `contributing/instances.md` → *Publishing — the
+What holds now: `release/publish-skeleton.sh`, `checks/topics/relay-and-export.md` → *The release
+export — the mechanics*, `release/PUBLISH-HOLD` and `contributing/instances.md` → *Publishing — the
 export process*.
 
 1. **A scripted, firewalled export** (`checks/publish-skeleton.sh`): a fresh, history-free,

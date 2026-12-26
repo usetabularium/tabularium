@@ -16,7 +16,7 @@ early publishing must be remembered; a structural one need not be.
 ## Decision
 
 What holds now: `checks/README.md` → *Version control & backups*, `checks/git-hooks/pre-push`,
-`checks/PUBLISH-HOLD`, `.gitignore` and `checks/topics/relay-and-export.md`.
+`release/PUBLISH-HOLD`, `.gitignore` and `checks/topics/relay-and-export.md`.
 
 1. **Local-only.** The contaminated remote repository is deleted, and the wedged `.git` is replaced
    by a fresh repository with no remote and a `pre-push` hook that blocks every push

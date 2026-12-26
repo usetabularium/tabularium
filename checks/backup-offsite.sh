@@ -55,7 +55,7 @@ ROOT="$(pwd)"
 # ---------------------------------------------------------------------------------------------
 # Destination resolution. The path contains the operator's provider account name, which is PII, so it
 # is NEVER hardcoded here — checks/ ships in the published skeleton. It comes from the environment or
-# from an untracked, never-published sentinel file, the same convention as checks/PUBLISH-HOLD.
+# from an untracked, never-published sentinel file, the same convention as release/PUBLISH-HOLD.
 # ---------------------------------------------------------------------------------------------
 DEST_CFG="$ROOT/checks/OFFSITE-DEST"
 DEST="${TABULARIUM_OFFSITE_DEST:-}"
@@ -80,7 +80,7 @@ case "$DEST" in
   *)  echo "FAIL: offsite destination must be an absolute path (got '$DEST')"; exit 2 ;;
 esac
 # A symlinked destination could redirect the complete private tree into an unintended or shared
-# location. Same stance as snapshot.sh / backup-tree.sh: refuse, never follow.
+# location. Same stance as snapshot.sh / setup/backup-tree.sh: refuse, never follow.
 [ -L "$DEST" ] && { echo "FAIL: offsite destination is a symlink — refusing to write private records through it"; exit 2; }
 [ -d "$DEST" ] || {
   echo "FAIL: offsite destination does not exist or is not a directory: $DEST"
@@ -201,7 +201,7 @@ command -v python3 >/dev/null 2>&1 || {
 # placeholder is not downloaded) and a same-size content change is NOT caught here — the evidence
 # layer's bytes are proven below, by the ownership ledger.
 # Names are compared Unicode-normalized (NFC), never as raw bytes. A byte-level name comparison is the
-# trap this repo has already been bitten by (see the red-team note at the end of backup-tree.sh): a
+# trap this repo has already been bitten by (see the red-team note at the end of setup/backup-tree.sh): a
 # provider filesystem may hand an accented scan name back decomposed (NFD), the same file under other
 # bytes, and the check then fails a perfectly good backup — or, worse, provokes a fix that deletes it.
 # The output gives counts, never names: a file name can carry a private-mode identifier, and a model

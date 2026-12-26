@@ -27,6 +27,9 @@ To install it in Claude Code, run in a session:
 
 Automatic updates are off by default for this marketplace, so an install keeps the text it came with
 until you update it by hand: in your shell, `claude plugin update tabularium-essence@tabularium`.
+To turn them on, run `/plugin` in a session, open the **Marketplaces** tab, select `tabularium` and
+switch auto-update on. Claude Code then updates the plugin once per session, a few minutes after your
+first message; the new text reaches your next session; `/reload-plugins` does not add it.
 
 Supported on macOS in two places: Claude Code in the terminal, and a local session in the Code tab of
 the Claude desktop app. Supported means one real session there showed the whole rules text arriving.

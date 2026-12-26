@@ -16,8 +16,8 @@ approved.
 
 Say it as it is: experimental. On 150 invented Polish pages, 0 to 6 personal details stayed visible; on 82
 invented US pages, the national ID once in 118 printings, a phone once in 109 and a case reference twice in
-63. Private mode runs one of two local models, the first this Mac has: qwen3.5:9b, the one measured above, or
-its q4_K_M build (`qwen3.5:9b-q4_K_M`), which setup installs. On a larger set of 164 invented US pages (round 6's pages
+63. Private mode runs one of two local models, the first this Mac has: qwen3.5:9b, the one measured above, which
+setup installs, or its q4_K_M build (`qwen3.5:9b-q4_K_M`), which earlier setups installed. On a larger set of 164 invented US pages (round 6's pages
 and round 7's planted documents) the q4_K_M build left more visible: a phone 8 times in 196 (qwen3.5:9b: 4), a name 3 times in 328 (0), a case reference never in 131
 (2); it masked medical text by mistake more often, 3.2% against 1.5%. On invented Polish pages it protected as
 well and masked medical text by mistake less often (6 items against 13), but held 2 more clean pages of 40 (4
@@ -76,9 +76,10 @@ mask covers. No run unmasks it; the same holds for a number masked by mistake.
 
 ## Limits
 
-- Each model's pin is the manifest Ollama wrote for its tag: qwen3.5:9b's under Ollama 0.40.15, and it can no
-  longer be downloaded in that form; qwen3.5:9b-q4_K_M's under Ollama 0.40.16. A moved registry tag or another
-  Ollama version can give other bytes, and then private mode refuses to mask.
+- Each model's pin is the manifest Ollama wrote for its tag: qwen3.5:9b's under Ollama 0.40.15, which setup
+  rebuilds from the pieces Ollama's registry still serves by checksum; qwen3.5:9b-q4_K_M's under Ollama 0.40.16.
+  If the registry stops serving a piece, setup says so. Other bytes under a tag, from a moved registry tag or
+  another Ollama version, and private mode refuses to mask.
 - Whose page it is: another valid Polish national ID beside the ID label holds the page and the operator is
   asked whose it is, except one with the person's own date of birth, which the tool cannot tell from theirs;
   a namesake's page with the same date of birth may pass. The rules look for no other US number: on US pages

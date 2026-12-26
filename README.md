@@ -25,8 +25,8 @@ AI safeguards serve those outcomes; the checks below do not show that they have 
 
 **You need** a Mac (the only supported system), the Claude desktop app (claude.com/download), signed
 in, and a paid plan (Pro, Max, Ultra, Team or Enterprise) for its Code tab, where Tabularium runs. It
-uses Claude Opus 5.5, the model its behavioural tests last passed on and the Code tab's default on
-those plans.
+uses Claude Opus 5.6, the model its behavioural tests last passed on and the default on those plans
+(on Enterprise, your organization may have to allow it).
 
 **Set it up**
 1. In the app, open the **Code** tab and click **+ New**.
@@ -107,7 +107,9 @@ Visit [usetabularium.com](https://usetabularium.com) for more information.
 patients/<handle>/   profile.md · medications.md · med/{sources,analysis,handouts} · nmed/
 _shared/             joint matters
 reference-library/   your vetted clinical sources — the bar ships, the entries are yours
-checks/              executable checks, recovery and Mac setup
+checks/              executable checks and recovery
+release/             release tooling: the export gate and the CARE→DEV relay scan
+setup/               instance lifecycle: Mac setup, release adoption and its notice, tree backup, worktree retirement
 tools/               private mode, ownership ledger, handout sealing, interview capture, skills
 evals/               behavioural cases and their runner
 adr/                 decision records

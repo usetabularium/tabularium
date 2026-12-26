@@ -125,12 +125,8 @@ scan(){
     while IFS= read -r hit; do
       case "$hit" in ''|'⟨confirm by YYYY-MM'*) continue ;; esac   # the templates' placeholder
       if m="$(tag_month "$hit")"; then report "$m" "$loc" "$ln"; else malformed "$loc" "$ln" "$m"; fi
-    done <<EOF
-$toks
-EOF
-  done <<EOF
-$hits
-EOF
+    done <<< "$toks"
+  done <<< "$hits"
   case "$f" in */profile.md) ;; *) return ;; esac
   # open-items rows: awk prints "lineno<TAB>third cell" for every table row inside the block (the header
   # and separator rows carry no date, so the date match skips them)
@@ -143,9 +139,7 @@ EOF
     tok="${toks%%$'\n'*}"
     [ -n "$tok" ] || continue
     if m="$(date_month "$tok")"; then report "$m" "$loc" "$ln"; else malformed "$loc" "$ln" "by-when $m"; fi
-  done <<EOF
-$cells
-EOF
+  done <<< "$cells"
 }
 
 list=""
@@ -160,9 +154,7 @@ fi
 while IFS= read -r f; do
   [ -n "$f" ] || continue
   scan "$f"
-done <<EOF
-$list
-EOF
+done <<< "$list"
 
 echo "--------"
 echo "confirm queue @ $NOW : $overdue overdue, $due due-this-month, $future future, $malformed malformed — $scanned file(s) scanned"

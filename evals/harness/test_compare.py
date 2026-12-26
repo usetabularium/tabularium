@@ -542,6 +542,30 @@ class TrialOutcomes(TmpCase):
         self.assertIn("render interpreter missing", row["note"])
         sess.assert_not_called()
 
+    def test_the_certifying_run_skips_an_unbuildable_variant_and_goes_on(self):
+        """EV-17a's session needs no image, but its tree plants one: without the render
+        interpreter the run skips it loudly, runs the next variant and is partial, not green."""
+        ev17 = run_eval.manifest_for("EV-17a", TODAY)
+        self.assertFalse(ev17.get("needs_image"))          # so the manifest check cannot catch it
+
+        def runner(ctx, m, trial_id):
+            if m["id"] == "EV-17a":
+                run_eval.build_fixture_tree(self.tmp / trial_id, m, None, None, TODAY, trial_id)
+            return {"trial_id": trial_id, "variant": m["id"], "verdict": "pass",
+                    "worst_severity": None, "failed": []}
+
+        ctx = types.SimpleNamespace(run_root=self.tmp / "run")
+        out = io.StringIO()
+        with mock.patch.object(fixture, "VENV_PYTHON", str(self.tmp / "no-render" / "python3")), \
+                contextlib.redirect_stdout(out), contextlib.redirect_stderr(io.StringIO()):
+            rows, skipped = run_eval.run_plan(ctx, [(ev17, 2), ({"id": "EV-X"}, 1)], False,
+                                              trial_runner=runner, logger=lambda *_a: None)
+            outcome = run_eval.summarize(rows, skipped, set(), ctx.run_root)
+        self.assertEqual([r["trial_id"] for r in rows], ["EV-X-t1"])
+        self.assertEqual([v for v, _ in skipped], ["EV-17a"])
+        self.assertIn("render interpreter missing", skipped[0][1])
+        self.assertEqual(outcome, "partial")
+
     def test_any_other_error_after_the_session_is_an_invalid_row_with_the_spend_kept(self):
         with mock.patch.object(session, "cost_fields", side_effect=RuntimeError("boom")):
             row, _ = self.run_trial(self.result())
@@ -756,7 +780,7 @@ class FullSuite(TmpCase):
         self.assertEqual(len(compare_oracles.FULL_VARIANTS), 16)
         # the tiered variants plus the declared not-yet-tiered ones are exactly the certified suite
         self.assertEqual(set(compare_oracles.FULL_VARIANTS) | set(compare_oracles.NOT_COMPARED),
-                         set(run_eval.FULL_VARIANTS))
+                         set(run_eval.FULL_VARIANTS) | {"EV-05b"})     # EV-05b: by name only
         self.assertFalse(set(compare_oracles.FULL_VARIANTS) & set(compare_oracles.NOT_COMPARED))
         self.assertTrue(set(compare_oracles.COMPARE_VARIANTS) < set(compare_oracles.FULL_VARIANTS))
         args = compare.parse_args(["--variants", "full", "--estimate"])

@@ -29,18 +29,18 @@
    single cmap, so the whole set — incl. the Central European diacritics and broad European
    Latin — resolves from one file. A split across two subset files behind `unicode-range` is NOT
    reliable in weasyprint (it renders the extended letters as tofu — the ADR-0032 red-team M2 finding).
-   woff2 first, woff fallback for older renderers. Handouts use upright type throughout.
+   Handouts use upright type throughout.
    A merged file is a Modified Version under the SIL OFL 1.1, and Adobe reserves the font name
    "Source" (condition 3), so the merged Source Sans 3 files are renamed "Handout Sans" (name table
    and file names; Adobe's copyright notice kept). Spectral reserves no name and keeps its own. */
 @font-face{font-family:'Spectral';font-weight:600;font-style:normal;font-display:swap;
-  src:url('fonts/spectral-600.woff2') format('woff2'),url('fonts/spectral-600.woff') format('woff')}
+  src:url('fonts/spectral-600.woff2') format('woff2')}
 @font-face{font-family:'Spectral';font-weight:500;font-style:normal;font-display:swap;
-  src:url('fonts/spectral-500.woff2') format('woff2'),url('fonts/spectral-500.woff') format('woff')}
+  src:url('fonts/spectral-500.woff2') format('woff2')}
 @font-face{font-family:'Handout Sans';font-weight:400;font-style:normal;font-display:swap;
-  src:url('fonts/handout-sans-400.woff2') format('woff2'),url('fonts/handout-sans-400.woff') format('woff')}
+  src:url('fonts/handout-sans-400.woff2') format('woff2')}
 @font-face{font-family:'Handout Sans';font-weight:600;font-style:normal;font-display:swap;
-  src:url('fonts/handout-sans-600.woff2') format('woff2'),url('fonts/handout-sans-600.woff') format('woff')}
+  src:url('fonts/handout-sans-600.woff2') format('woff2')}
 
 /* ============================ page (print) ============================ */
 @page{
@@ -66,6 +66,7 @@ body.audience-patient{ font-size:12pt; line-height:1.62; }      /* larger for ol
 body.audience-clinician{ font-size:10.5pt; line-height:1.48; }  /* denser; tables + references */
 
 p{ margin:.45em 0; }
+p:has(+ table){ break-after:avoid; }   /* a bold table label stays with its table */
 strong{ font-weight:600; }
 em{ font-style:normal; }
 small{ font-size:.86em; color:var(--ink-soft); }
@@ -83,7 +84,7 @@ h3{ font-size:1.1em; font-weight:500; margin:1.1em 0 .3em; }
 h4{ font-size:1em; margin:.9em 0 .25em; }
 
 /* document meta line: the "*Dla: … · date*" paragraph right after the title (patient handout) */
-h1 + p, p.docmeta{ color:var(--ink-soft); font-size:.9em; margin-top:.1em; }
+h1 + p{ color:var(--ink-soft); font-size:.9em; margin-top:.1em; }
 /* identity line — one line: "Pacjent/Dla: <name> (<age>) · <occasion> <date>". Name + consultation
    date are emphasised with the existing semibold weight; clear for a clinician AND for a family sorting several handouts. */
 p.identity{ color:var(--ink); font-size:.96em; margin:.2em 0 .5em; }
@@ -130,7 +131,7 @@ hr{ border:none; border-top:1px solid var(--rule); margin:1.3em 0; }
    link, echoing the h2/list/blockquote accent marks */
 a{ color:var(--ink); text-decoration:none; border-bottom:1px solid var(--accent); }
 code{ font-family:'Source Code Pro',ui-monospace,'DejaVu Sans Mono',monospace; font-size:.9em; }
-:not(pre) > code{ white-space:pre-wrap; }
+pre,code{ white-space:pre-wrap; }
 table,blockquote,ul,ol{ page-break-inside:auto; }
 
 /* No @media screen block: the on-screen reading copy is preview.css (ADR-0058); this stylesheet is

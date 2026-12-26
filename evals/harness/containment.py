@@ -36,15 +36,13 @@ is still resolved and validated whole — the private-mode pointer pairs with it
 the configuration identity binds its digest, and a malformed registry is a misconfiguration
 everywhere — but its four classes are not matched here. The relay scan keeps the personal details
 (identity, the private-mode lines) and the release export gate every class: there the harm is a
-person's details reaching a tracked file, or record content reaching the export. Real case dates are
-not kept on the registry (ADR-0072): a leftover `PII_CASEREF` line in the registry, or a
-`PII_PRIVATE_CASEREF` line in the private file, is ignored.
+person's details reaching a tracked file, or record content reaching the export.
 
 THE PRIVATE-MODE IDENTIFIER HAS ITS OWN FILE (ADR-0050 point 9)
 -------------------------------------------------------------------------
 The private-mode identifier (ADR-0029) lives outside its registry class line, in one small
 owner-only file outside every repository, named by the untracked
-`checks/PRIVATE-MODE-ID` (or `TABULARIUM_PRIVATE_MODE_ID_PATH`). It is scanned as a sixth class,
+`checks/PRIVATE-MODE-ID` (or `TABULARIUM_PRIVATE_MODE_ID_PATH`). It is scanned as a fifth class,
 `private-mode-id`. Wherever a registry resolves, that file must resolve too, be owner-only and carry
 exactly one `PII_PRIVATE_MODE_ID='…'` line (and, for kept details, at most one `PII_PRIVATE_<CLASS>`
 line per registry class) — otherwise the scan is **blinded** and the run aborts,
@@ -98,7 +96,7 @@ REGISTRY_ENV = "TABULARIUM_REGISTRY_PATH"
 #: Untracked pointer file naming the out-of-tree registry (the `checks/OFFSITE-DEST` pattern).
 REGISTRY_CONFIG = os.path.join("checks", "FIREWALL-REGISTRY")
 #: The pre-A2 home of the token arrays: still a registry for as long as it carries `PII_*=` lines.
-REGISTRY_IN_TREE = os.path.join("checks", "publish-skeleton.sh")
+REGISTRY_IN_TREE = os.path.join("release", "publish-skeleton.sh")
 #: Environment override for the private-mode identifier file (ADR-0050 point 9).
 PRIVATE_ENV = "TABULARIUM_PRIVATE_MODE_ID_PATH"
 #: Untracked pointer naming the private-mode identifier file, beside `checks/FIREWALL-REGISTRY`.
@@ -122,8 +120,6 @@ CLASS_LINES = (
     ("brand", "PII_BRAND"),
     ("consent", "PII_CONSENT"),
 )
-#: The retired case-reference class (ADR-0072): its private-file line keeps a valid shape and is ignored.
-RETIRED_PRIVATE = "PII_PRIVATE_CASEREF"
 #: Every class the registry and the private file must carry and compile, the private-mode one last.
 ALL_CLASSES = CLASS_LINES + (PRIVATE_CLASS,)
 #: The classes the pre-transit scan always matches: the private-mode identifier (narrowed 2026-09-28;
@@ -236,18 +232,17 @@ def _private_classes(path):
                                "— pre-transit scan blinded (fail closed)" % path)
     # every line not blank or a `#` comment must be one of the assignments, exactly — a near miss
     # (`export …`, spaces around `=`, another case or name) would otherwise go unscanned; the relay
-    # scan, the installer and the registry's fold block read the file the same way. One quoted pair
+    # scan and the installer read the file the same way. One quoted pair
     # per value, no `'` inside it (Codex review of PR #92): read greedily, `'a'|'b'` or `'a'x'b'` is
     # one value that matches neither token. Checked first, so every malformed line gets one answer.
     lines = [l for l in text.split("\n") if not re.match(r"^[ \t\v\f]*(#.*)?$", l)]
-    known = r"^[ \t\v\f]*PII_PRIVATE_(MODE_ID|IDENTITY|CASEREF|CLINICAL|BRAND|CONSENT)='[^']*'$"
+    known = r"^[ \t\v\f]*PII_PRIVATE_(MODE_ID|IDENTITY|CLINICAL|BRAND|CONSENT)='[^']*'$"
     shape = ("the private-mode identifier file at %s must carry exactly one non-empty %s='…' line and, "
              "for kept details, PII_PRIVATE_<CLASS> lines only, with no ' inside a value (write an "
              "apostrophe as .) (found %d class line(s)) — pre-transit scan blinded (fail closed)"
              % (path, PRIVATE_CLASS[1], len(lines)))
     if not all(re.match(known, l) and l.count("PII_PRIVATE_") == 1 for l in lines):
         raise ContainmentAbort(shape)
-    lines = [l for l in lines if not re.match(r"^[ \t\v\f]*%s=" % RETIRED_PRIVATE, l)]
     found = {}
     for name, assign in (PRIVATE_CLASS,) + PRIVATE_V2_CLASSES:
         mine = [l for l in lines if re.match(r"^[ \t\v\f]*%s=" % assign, l)]

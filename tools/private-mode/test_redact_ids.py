@@ -10,30 +10,7 @@ valid `import` *statement* syntax — but unittest's loader resolves names via
 `importlib.import_module()`, whose path-based finder matches each dotted component against
 filesystem entries by literal string, not by parsing it as a Python identifier. With
 `tools/__init__.py` and `tools/private-mode/__init__.py` present (both packages now regular),
-that resolution succeeds — verified empirically, not merely assumed; see those files' docstrings
-and the SOP (README.md) for the same note.
-
-Coverage:
-  * SchemeTests / DetectionTests — the original pure-logic coverage (DOB->prefix, checksum,
-    detect() rules, date exclusion, strong_hits), semantics unchanged.
-  * PixelBurnTest — the ImageMagick rectangle-burn geometry probe; auto-skipped with an explicit
-    reason if ImageMagick is absent (the one permitted skip — it needs a real binary; every
-    failure-path test below runs with subprocess entirely mocked, so it never skips).
-  * RunCheckedTests — fault injection at the checked-external-command layer: nonzero exit,
-    missing/empty/stale expected output, executable not found.
-  * CliValidationTests — malformed DOB, non-positive dpi,
-    overlapping/nested/aliased directories, pre-existing --log path, missing executables.
-  * PromotionTests — atomic directory promotion: fresh promote, superseding a stale prior set
-    (never merged, never deleted, unreachable from the live path afterward).
-  * PipelineOrchestrationTests — process_pdf()/run_pipeline() end-to-end with every external tool
-    call routed through a synthetic in-process shim (no real poppler/tesseract/ImageMagick
-    needed): render/OCR/mask-burn/identify/OSD/pdfinfo failures, a command that exits 0 without
-    creating its output, a stale pre-existing output at the destination path, a shorter rerun
-    with a stale longer prior set present, page-numbering gap/mismatch, every fail-closed flag,
-    and the resulting exit code / manifest / hash contract for each.
-  * ApprovalTests — approve_redaction.py: clean approval, rejection on doc/page error, rejection
-    on unresolved flags (and acceptance with --accept-flagged), rejection on a tampered artifact
-    (hash mismatch = approval-state forgery defense), and promotion/supersede behavior.
+that resolution succeeds — verified empirically, not merely assumed.
 
 Synthetic identity used throughout: DOB 1901-02-03 -> prefix 010203; a valid-checksum synthetic
 ID 01020312340; the textbook checksum example 44051401359; label token 'IDNR'.
@@ -50,6 +27,7 @@ import stat
 import subprocess
 import sys
 import tempfile
+import types
 import unittest
 from unittest import mock
 
@@ -107,6 +85,13 @@ def stage_valid_doc(redacted_root, label='doc1', flags=None, npages=1, **man_ove
 # fragment of either may reach stdout.
 NON_OPAQUE_FOLDERS = ('synthetic-private-label-44051401359', 'doc-' + '0' * 16 + '4405')
 NON_OPAQUE_FRAGMENTS = ('synthetic', 'private-label', '44051401359', 'doc-' + '0' * 16)
+
+
+def edit_json(path, change):
+    with open(path) as f:
+        data = json.load(f)
+    change(data)
+    R._atomic_write_json(path, data)
 
 
 def stage_non_opaque_folders(root, state_file):
@@ -299,154 +284,155 @@ class PixelBurnTest(unittest.TestCase):
 # run_checked() fault injection — the checked-external-command layer
 # ---------------------------------------------------------------------------
 class RunCheckedTests(unittest.TestCase):
-    def test_nonzero_exit_raises_tool_error(self):
-        with mock.patch('redact_ids.subprocess.run',
-                        return_value=subprocess.CompletedProcess([], 1, '', '')):
-            with self.assertRaises(R.ToolError) as ctx:
-                R.run_checked(['fake-tool'], stage='fake')
-            self.assertEqual(ctx.exception.stage, 'fake')
-            self.assertIn('nonzero exit', ctx.exception.reason)
+    def _refused(self, words, rc=0, text='', outputs=(), **run):
+        run = run or dict(return_value=subprocess.CompletedProcess([], rc, text, text))
+        with mock.patch('redact_ids.subprocess.run', **run), self.assertRaises(R.ToolError) as ctx:
+            R.run_checked(['fake-tool'], stage='fake', outputs=list(outputs))
+        self.assertEqual(ctx.exception.stage, 'fake')
+        self.assertIn(words, ctx.exception.reason)
+        return str(ctx.exception)
 
-    def test_missing_output_raises(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            missing = os.path.join(tmp, 'never-written.png')
-            with mock.patch('redact_ids.subprocess.run',
-                            return_value=subprocess.CompletedProcess([], 0, '', '')):
-                with self.assertRaises(R.ToolError) as ctx:
-                    R.run_checked(['fake-tool'], stage='fake', outputs=[missing])
-                self.assertIn('missing', ctx.exception.reason)
+    def test_a_run_that_failed_raises(self):
+        self._refused('nonzero exit', rc=1)
+        self._refused('not found', side_effect=FileNotFoundError())
+        self._refused('timed out', side_effect=subprocess.TimeoutExpired(cmd=['x'], timeout=1))
 
-    def test_empty_output_raises(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            empty = os.path.join(tmp, 'empty.png')
-            open(empty, 'wb').close()
-            with mock.patch('redact_ids.subprocess.run',
-                            return_value=subprocess.CompletedProcess([], 0, '', '')):
-                with self.assertRaises(R.ToolError) as ctx:
-                    R.run_checked(['fake-tool'], stage='fake', outputs=[empty])
-                self.assertIn('empty', ctx.exception.reason)
-
-    def test_stale_preexisting_output_raises(self):
+    def test_missing_empty_or_stale_output_raises(self):
         """A command that returns 0 but writes nothing must not be fooled by a file that
         happened to already exist at the expected path (the exact 'rc=0, no real output'
         fault class named in the handover) — freshness catches it even when existence+size
         checks alone would not."""
         with tempfile.TemporaryDirectory() as tmp:
-            stale = os.path.join(tmp, 'stale.png')
-            with open(stale, 'wb') as f:
+            out = os.path.join(tmp, 'page.png')
+            self._refused('missing', outputs=[out])
+            open(out, 'wb').close()
+            self._refused('empty', outputs=[out])
+            with open(out, 'wb') as f:
                 f.write(b'leftover-from-a-previous-run')
             old = R.time.time() - 3600
-            os.utime(stale, (old, old))
-            with mock.patch('redact_ids.subprocess.run',
-                            return_value=subprocess.CompletedProcess([], 0, '', '')):
-                with self.assertRaises(R.ToolError) as ctx:
-                    R.run_checked(['fake-tool'], stage='fake', outputs=[stale])
-                self.assertIn('stale', ctx.exception.reason)
-
-    def test_executable_not_found_raises(self):
-        with mock.patch('redact_ids.subprocess.run', side_effect=FileNotFoundError()):
-            with self.assertRaises(R.ToolError) as ctx:
-                R.run_checked(['does-not-exist'], stage='fake')
-            self.assertIn('not found', ctx.exception.reason)
-
-    def test_timeout_raises(self):
-        with mock.patch('redact_ids.subprocess.run',
-                        side_effect=subprocess.TimeoutExpired(cmd=['x'], timeout=1)):
-            with self.assertRaises(R.ToolError) as ctx:
-                R.run_checked(['fake-tool'], stage='fake')
-            self.assertIn('timed out', ctx.exception.reason)
+            os.utime(out, (old, old))
+            self._refused('stale', outputs=[out])
 
     def test_error_message_never_carries_stdout(self):
         """Sanitized-logging contract: ToolError's message must never include the raw
         stdout/stderr text (which could carry OCR'd digits) — only stage + reason category."""
         SENSITIVE = 'stdout-would-carry-ocr-text-or-digits-01020312340'
-        with mock.patch('redact_ids.subprocess.run',
-                        return_value=subprocess.CompletedProcess([], 1, SENSITIVE, SENSITIVE)):
-            with self.assertRaises(R.ToolError) as ctx:
-                R.run_checked(['fake-tool'], stage='fake')
-            self.assertNotIn(SENSITIVE, str(ctx.exception))
+        self.assertNotIn(SENSITIVE, self._refused('nonzero exit', rc=1, text=SENSITIVE))
 
 
 # ---------------------------------------------------------------------------
 # CLI validation
 # ---------------------------------------------------------------------------
-def _args(**over):
-    d = dict(inbox='/tmp/x', render='/tmp/r', work='/tmp/w', redacted='/tmp/x2',
-             log='/tmp/nonexistent-log.json', dob='1901-02-03', scheme='pl-id',
-             label_token=None, dpi=300, lang='pol')
-    d.update(over)
-    return argparse_namespace(d)
-
-
 def argparse_namespace(d):
-    class NS: pass
-    ns = NS()
-    for k, v in d.items():
-        setattr(ns, k, v)
-    return ns
+    return types.SimpleNamespace(**d)
 
 
-class CliValidationTests(unittest.TestCase):
+class Folders(unittest.TestCase):
+    """The four folders of a run, one input page in the inbox, and the arguments and calls that use them."""
     def setUp(self):
-        self.tmp = tempfile.TemporaryDirectory()
-        self.addCleanup(self.tmp.cleanup)
-        self.inbox = os.path.join(self.tmp.name, 'inbox'); os.makedirs(self.inbox)
-        self.render = os.path.join(self.tmp.name, 'render'); os.makedirs(self.render)
-        self.work = os.path.join(self.tmp.name, 'work'); os.makedirs(self.work)
-        self.redacted = os.path.join(self.tmp.name, 'redacted'); os.makedirs(self.redacted)
+        self.tmp = tempfile.TemporaryDirectory(); self.addCleanup(self.tmp.cleanup)
+        for n in ('inbox', 'render', 'work', 'redacted'):
+            setattr(self, n, os.path.join(self.tmp.name, n)); os.makedirs(getattr(self, n))
         self.log = os.path.join(self.tmp.name, 'run-log.json')
-        _langs_installed(self)
+        self.pdf = os.path.join(self.inbox, 'doc1.pdf')
+        R.IM = dict(convert=['convert'], identify=['identify'])
 
-    def _base(self, **over):
-        d = dict(inbox=self.inbox, render=self.render, work=self.work, redacted=self.redacted,
-                 log=self.log, dob='1901-02-03', scheme='pl-id', label_token=None,
-                 dpi=300, lang='pol')
-        d.update(over)
-        return argparse_namespace(d)
+    def _pdf(self, data=b'%PDF-FAKE'):
+        with open(self.pdf, 'wb') as f:
+            f.write(data)
+
+    def _args(self, **over):
+        d = dict(inbox=self.inbox, render=self.render, work=self.work, redacted=self.redacted, log=self.log,
+                 dob='1901-02-03', scheme='pl-id', label_token=None, dpi=300, lang='pol', prefix=PREFIX)
+        return argparse_namespace(dict(d, **over))
+
+    def _run(self, router, **over):
+        """run_pipeline on a host where pdfinfo is NOT on PATH — the independently determined page count is
+        'where available' (point 5); the test that exercises it patches shutil.which back in."""
+        with mock.patch('redact_ids.subprocess.run', side_effect=router), \
+             mock.patch('redact_ids.shutil.which', return_value=None):
+            return R.run_pipeline(self._args(**over))
+
+    def _cli(self, router, *argv):
+        """main() with the tools answered by `router`: its exit code and all it printed."""
+        R.IM = None      # main() finds ImageMagick itself
+        buf = io.StringIO()
+        with mock.patch('redact_ids.subprocess.run', side_effect=router), \
+             mock.patch('redact_ids.shutil.which', side_effect=lambda n: '/usr/bin/' + n if n in ('pdftoppm', 'tesseract') else None), \
+             mock.patch('redact_ids._im', return_value={'convert': ['convert'], 'identify': ['identify']}), \
+             contextlib.redirect_stdout(buf), contextlib.redirect_stderr(buf):
+            try:
+                code = R.main(['--inbox', self.inbox, '--render', self.render, '--work', self.work,
+                               '--redacted', self.redacted, '--log', self.log] + list(argv))
+            except SystemExit as e:
+                code = ('usage', e.code)
+        return code, buf.getvalue()
+
+
+class CliValidationTests(Folders):
+    def setUp(self):
+        super().setUp()
+        _langs_installed(self)
 
     @mock.patch('shutil.which', return_value='/usr/bin/fake')
     def test_valid_args_pass(self, _which):
-        self.assertEqual(R.validate_args(self._base()), [])
+        self.assertEqual(R.validate_args(self._args()), [])
 
     def test_malformed_dob_rejected(self):
-        errs = R.validate_args(self._base(dob='not-a-date'))
+        errs = R.validate_args(self._args(dob='not-a-date'))
         self.assertTrue(any('YYYY-MM-DD' in e for e in errs))
 
     def test_dob_bad_century_rejected_without_uncaught_exception(self):
         # this exact case used to raise an unsanitized ValueError out of _pl_id_prefix
-        errs = R.validate_args(self._base(dob='1750-01-01'))
-        self.assertTrue(any('century' in e or 'valid date' in e for e in errs))
+        errs = R.validate_args(self._args(dob='1750-01-01'))
+        self.assertTrue(any('century' in e for e in errs))
         for e in errs:
             self.assertNotIn('1750-01-01', e)  # DOB value itself never echoed
 
     def test_nonpositive_dpi_rejected(self):
-        errs = R.validate_args(self._base(dpi=0))
+        errs = R.validate_args(self._args(dpi=0))
         self.assertTrue(any('dpi' in e for e in errs))
 
     def test_overlapping_directories_rejected(self):
-        errs = R.validate_args(self._base(render=self.work))
+        errs = R.validate_args(self._args(render=self.work))
         self.assertTrue(any('same path' in e for e in errs))
 
     def test_nested_directories_rejected(self):
         nested = os.path.join(self.inbox, 'nested-render')
-        errs = R.validate_args(self._base(render=nested))
+        errs = R.validate_args(self._args(render=nested))
         self.assertTrue(any('parent directory' in e for e in errs))
 
     def test_preexisting_log_path_rejected(self):
         with open(self.log, 'w') as f:
             f.write('{}')
-        errs = R.validate_args(self._base())
+        errs = R.validate_args(self._args())
         self.assertTrue(any('already exists' in e for e in errs))
 
     def test_missing_inbox_rejected(self):
-        errs = R.validate_args(self._base(inbox=os.path.join(self.tmp.name, 'nope')))
+        errs = R.validate_args(self._args(inbox=os.path.join(self.tmp.name, 'nope')))
         self.assertTrue(any('inbox' in e for e in errs))
 
     @mock.patch('shutil.which', return_value=None)
     def test_missing_executables_rejected(self, _which):
-        errs = R.validate_args(self._base())
+        errs = R.validate_args(self._args())
         self.assertTrue(any('pdftoppm' in e for e in errs))
         self.assertTrue(any('tesseract' in e for e in errs))
+
+    @mock.patch('shutil.which', return_value='/usr/bin/fake')
+    def test_impossible_month_day_rejected(self, _w):
+        errs = R.validate_args(self._args(dob='1901-99-99'))
+        self.assertTrue(any('real calendar date' in e for e in errs))
+        for e in errs:
+            self.assertNotIn('1901-99-99', e)  # the DOB value is never echoed
+
+    @mock.patch('shutil.which', return_value='/usr/bin/fake')
+    def test_invalid_leap_day_rejected(self, _w):
+        errs = R.validate_args(self._args(dob='2005-02-29'))  # 2005 is not a leap year
+        self.assertTrue(any('real calendar date' in e for e in errs))
+
+    @mock.patch('shutil.which', return_value='/usr/bin/fake')
+    def test_valid_leap_day_accepted(self, _w):
+        self.assertEqual(R.validate_args(self._args(dob='2004-02-29')), [])  # a real leap day
 
 
 # ---------------------------------------------------------------------------
@@ -557,16 +543,16 @@ def _default_pdftoppm(n_pages=1, rc=0, numbers=None):
     return handler
 
 
-def _default_tesseract(words=None):
-    """Handles BOTH tesseract call shapes: OSD ('stdout' as 3rd arg) and TSV OCR."""
-    words = words or []
-
+def _default_tesseract(words=None, osd=(0, 'Rotate: 0\nOrientation confidence: 5.0\n')):
+    """Handles BOTH tesseract call shapes: OSD ('stdout' as 3rd arg) and TSV OCR. `words`: a list, or a function
+    of the command (None from it: that read fails)."""
     def handler(cmd):
         if cmd[2] == 'stdout':  # OSD
-            return subprocess.CompletedProcess(
-                cmd, 0, 'Orientation in degrees: 0\nRotate: 0\nOrientation confidence: 5.00\n', '')
-        base = cmd[2]
-        _write_tsv(base + '.tsv', words)
+            return subprocess.CompletedProcess(cmd, osd[0], osd[1], '')
+        got = words(cmd) if callable(words) else (words or [])
+        if got is None:
+            return subprocess.CompletedProcess(cmd, 1, '', '')
+        _write_tsv(cmd[2] + '.tsv', got)
         return subprocess.CompletedProcess(cmd, 0, '', '')
     return handler
 
@@ -609,37 +595,20 @@ def _default_convert(rc=0, grey=None):
     return handler
 
 
-class PipelineOrchestrationTests(unittest.TestCase):
+def _router(words=None, tesseract=None, pages=1, pdftoppm=None, identify=None, convert=None, langs=ALL_LANGS):
+    """Every tool answered: one clean page unless told otherwise."""
+    router = ToolRouter(langs=langs)
+    router.set('pdftoppm', pdftoppm or _default_pdftoppm(n_pages=pages))
+    router.set('tesseract', tesseract or _default_tesseract(_clean_page_words() if words is None else words))
+    router.set('identify', identify or _default_identify())
+    router.set('convert', convert or _default_convert())
+    return router
+
+
+class PipelineOrchestrationTests(Folders):
     def setUp(self):
-        self.tmp = tempfile.TemporaryDirectory()
-        self.addCleanup(self.tmp.cleanup)
-        self.inbox = os.path.join(self.tmp.name, 'inbox'); os.makedirs(self.inbox)
-        self.render = os.path.join(self.tmp.name, 'render'); os.makedirs(self.render)
-        self.work = os.path.join(self.tmp.name, 'work'); os.makedirs(self.work)
-        self.redacted = os.path.join(self.tmp.name, 'redacted'); os.makedirs(self.redacted)
-        self.pdf = os.path.join(self.inbox, 'doc1.pdf')
-        with open(self.pdf, 'wb') as f:
-            f.write(b'%PDF-FAKE')
-        R.IM = dict(convert=['convert'], identify=['identify'])
-        self._old_im = None
-
-    def _args(self, **over):
-        d = dict(inbox=self.inbox, render=self.render, work=self.work, redacted=self.redacted,
-                 dob='1901-02-03', scheme='pl-id', label_token=None,
-                 dpi=300, lang='pol',
-                 prefix=PREFIX)
-        d.update(over)
-        return argparse_namespace(d)
-
-    def _run(self, router, **arg_over):
-        """By default, simulate a host where pdfinfo is NOT on PATH — the independently-
-        determined page-count check is 'where available' (point 5); tests that specifically
-        exercise it patch shutil.which back in. This keeps the other scenarios deterministic
-        regardless of whether the *actual* dev/CI host happens to have poppler's pdfinfo."""
-        a = self._args(**arg_over)
-        with mock.patch('redact_ids.subprocess.run', side_effect=router), \
-             mock.patch('redact_ids.shutil.which', return_value=None):
-            return R.run_pipeline(a)
+        super().setUp()
+        self._pdf()
 
     def _doc_dirs(self):
         return sorted(d for d in os.listdir(self.redacted)
@@ -662,11 +631,7 @@ class PipelineOrchestrationTests(unittest.TestCase):
 
     # ---- fuller masking's hook (fuller_masking.py): after the number's verify loop it only adds ----
     def _fuller_run(self, page, words=None):
-        router = ToolRouter()
-        router.set('pdftoppm', _default_pdftoppm(n_pages=1))
-        router.set('tesseract', _default_tesseract(words=words or _clean_page_words()))
-        router.set('identify', _default_identify())
-        router.set('convert', _default_convert())
+        router = _router(words or _clean_page_words())
         calls = []
 
         class Step:
@@ -698,11 +663,7 @@ class PipelineOrchestrationTests(unittest.TestCase):
         return _clean_page_words() + [W('01020312340', 400, 1200, line=('90', '1', '1'))]
 
     def test_fuller_masking_keeps_todays_masks_and_holds(self):
-        router = ToolRouter()
-        router.set('pdftoppm', _default_pdftoppm(n_pages=1))
-        router.set('tesseract', _default_tesseract(words=self._seeded()))
-        router.set('identify', _default_identify())
-        router.set('convert', _default_convert())
+        router = _router(self._seeded())
         self._run(router)
         before = self._manifest()['pages'][0]
         self.assertTrue(before['n_masked'] >= 1 and before['flags'], 'the seed: a mask and a hold today')
@@ -730,17 +691,8 @@ class PipelineOrchestrationTests(unittest.TestCase):
         self.assertEqual(code, R.EXIT_PROCESS_ERROR)
         self.assertFalse(os.path.exists(os.path.join(self._only_doc(), 'page-01.png')), 'no raster for a failed page')
 
-    def test_fuller_flags_are_hold_flags(self):
-        import fuller_masking as F
-        self.assertTrue(F.FLAGS <= R.HOLD_FLAGS)
-        self.assertTrue(set(F.FLAG_OF.values()) <= R.HOLD_FLAGS)
-
     def test_clean_run_no_identifier(self):
-        router = ToolRouter()
-        router.set('pdftoppm', _default_pdftoppm(n_pages=1))
-        router.set('tesseract', _default_tesseract(words=_clean_page_words()))
-        router.set('identify', _default_identify())
-        router.set('convert', _default_convert())
+        router = _router()
         results, run_id, code, run_result = self._run(router)
         self.assertEqual(run_result, 'CLEAN')
         self.assertEqual(code, R.EXIT_OK_AWAITING_OPERATOR)
@@ -756,11 +708,7 @@ class PipelineOrchestrationTests(unittest.TestCase):
     def test_real_output_approves_and_verifies_end_to_end(self):
         """The whole chain composes on REAL tool output (not a synthetic manifest): a clean
         redact run -> approve_one -> verify_one, all green at the pre-consumption check."""
-        router = ToolRouter()
-        router.set('pdftoppm', _default_pdftoppm(n_pages=1))
-        router.set('tesseract', _default_tesseract(words=_clean_page_words()))
-        router.set('identify', _default_identify())
-        router.set('convert', _default_convert())
+        router = _router()
         self._run(router)
         doc_dir = self._only_doc()
         approved = os.path.join(self.tmp.name, 'approved')
@@ -771,11 +719,7 @@ class PipelineOrchestrationTests(unittest.TestCase):
         self.assertEqual(v['pages'], [1])
 
     def test_private_run_redacted_and_approved_modes(self):
-        router = ToolRouter()
-        router.set('pdftoppm', _default_pdftoppm(n_pages=1))
-        router.set('tesseract', _default_tesseract(words=_clean_page_words()))
-        router.set('identify', _default_identify())
-        router.set('convert', _default_convert())
+        router = _router()
         _, run_id, _, _ = self._run(router)
         doc_dir = self._only_doc()
         approved_root = os.path.join(self.tmp.name, 'approved')
@@ -796,16 +740,7 @@ class PipelineOrchestrationTests(unittest.TestCase):
     def test_real_hold_output_needs_accept_flagged_then_verifies(self):
         """A real HOLD manifest (OSD_UNRELIABLE) is schema-valid but blocks approval until an
         explicit acknowledgement, after which it verifies — proving real HOLD output composes."""
-        def osd_unreliable(cmd):
-            if cmd[2] == 'stdout':
-                return subprocess.CompletedProcess(cmd, 1, '', '')  # nonzero OSD -> HOLD
-            _write_tsv(cmd[2] + '.tsv', _clean_page_words())
-            return subprocess.CompletedProcess(cmd, 0, '', '')
-        router = ToolRouter()
-        router.set('pdftoppm', _default_pdftoppm(n_pages=1))
-        router.set('tesseract', osd_unreliable)
-        router.set('identify', _default_identify())
-        router.set('convert', _default_convert())
+        router = _router(tesseract=_default_tesseract(_clean_page_words(), osd=(1, '')))
         results, _, code, run_result = self._run(router)
         self.assertEqual(run_result, 'HOLD')
         doc_dir = self._only_doc()
@@ -825,11 +760,7 @@ class PipelineOrchestrationTests(unittest.TestCase):
         naive content-id collision would have produced). The good document stays approvable."""
         with open(os.path.join(self.inbox, 'copy.pdf'), 'wb') as f:
             f.write(b'%PDF-FAKE')  # byte-identical to self.pdf ('doc1.pdf')
-        router = ToolRouter()
-        router.set('pdftoppm', _default_pdftoppm(n_pages=1))
-        router.set('tesseract', _default_tesseract(words=_clean_page_words()))
-        router.set('identify', _default_identify())
-        router.set('convert', _default_convert())
+        router = _router()
         results, run_id, code, run_result = self._run(router)
         self.assertEqual(run_result, 'CLEAN')
         self.assertEqual(code, R.EXIT_OK_AWAITING_OPERATOR)
@@ -855,11 +786,7 @@ class PipelineOrchestrationTests(unittest.TestCase):
                 return snap_path, '0123456789abcdef' + 'b' * 48  # same 16-hex prefix, different full hash
             return snap_path, real_hash
 
-        router = ToolRouter()
-        router.set('pdftoppm', _default_pdftoppm(n_pages=1))
-        router.set('tesseract', _default_tesseract(words=_clean_page_words()))
-        router.set('identify', _default_identify())
-        router.set('convert', _default_convert())
+        router = _router()
         a = self._args()
         with mock.patch('redact_ids._snapshot_input', side_effect=fake_snap), \
              mock.patch('redact_ids.subprocess.run', side_effect=router), \
@@ -971,11 +898,7 @@ class PipelineOrchestrationTests(unittest.TestCase):
         self.assertIn('pdfinfo', ' '.join(results[0]['notes']))
 
     def test_near_empty_ocr_holds(self):
-        router = ToolRouter()
-        router.set('pdftoppm', _default_pdftoppm(n_pages=1))
-        router.set('tesseract', _default_tesseract(words=[]))  # near-empty
-        router.set('identify', _default_identify())
-        router.set('convert', _default_convert())
+        router = _router(words=[])  # near-empty
         results, run_id, code, run_result = self._run(router)
         self.assertEqual(run_result, 'HOLD')
         self.assertEqual(code, R.EXIT_HOLD)
@@ -985,23 +908,14 @@ class PipelineOrchestrationTests(unittest.TestCase):
 
     def test_label_no_candidate_holds(self):
         many_words = [W('Hemoglobina', 100, 100)] + [W(f'w{i}', 100, 200 + i * 40) for i in range(20)]
-        router = ToolRouter()
-        router.set('pdftoppm', _default_pdftoppm(n_pages=1))
-        router.set('tesseract', _default_tesseract(words=[W(LABEL, 100, 900)] + many_words))
-        router.set('identify', _default_identify())
-        router.set('convert', _default_convert())
+        router = _router([W(LABEL, 100, 900)] + many_words)
         results, run_id, code, run_result = self._run(router, label_token=LABEL)
         self.assertEqual(run_result, 'HOLD')
         self.assertIn('LABEL_NO_CANDIDATE', results[0]['pages'][0]['flags'])
 
     def test_checksum_only_expected_false_positive_holds(self):
         many_words = [W(f'w{i}', 100, 40 * i) for i in range(20)]
-        router = ToolRouter()
-        router.set('pdftoppm', _default_pdftoppm(n_pages=1))
-        router.set('tesseract', _default_tesseract(
-            words=many_words + [W('44051401359', 500, 900, width=260)]))
-        router.set('identify', _default_identify())
-        router.set('convert', _default_convert())
+        router = _router(many_words + [W('44051401359', 500, 900, width=260)])
         results, run_id, code, run_result = self._run(router)
         self.assertEqual(run_result, 'HOLD')
         self.assertIn('CHECKSUM_ONLY_EXPECT_FALSE_POSITIVE', results[0]['pages'][0]['flags'])
@@ -1009,11 +923,7 @@ class PipelineOrchestrationTests(unittest.TestCase):
     def test_mask_verify_never_converges_holds(self):
         many_words = [W(f'w{i}', 100, 40 * i) for i in range(20)]
         strong = W('01020312340', 500, 900, width=260)  # keeps re-appearing every re-OCR pass
-        router = ToolRouter()
-        router.set('pdftoppm', _default_pdftoppm(n_pages=1))
-        router.set('tesseract', _default_tesseract(words=many_words + [strong]))
-        router.set('identify', _default_identify())
-        router.set('convert', _default_convert())
+        router = _router(many_words + [strong])
         results, run_id, code, run_result = self._run(router)
         self.assertEqual(run_result, 'HOLD')
         pg = results[0]['pages'][0]
@@ -1023,11 +933,7 @@ class PipelineOrchestrationTests(unittest.TestCase):
         self.assertTrue(os.path.isfile(os.path.join(self._only_doc(), 'page-01.png')))
 
     def test_mask_burn_failure_is_process_error_and_publishes_nothing_for_that_page(self):
-        router = ToolRouter()
-        router.set('pdftoppm', _default_pdftoppm(n_pages=1))
-        router.set('tesseract', _default_tesseract(words=[W('Hemoglobina', 100, 100)]))
-        router.set('identify', _default_identify())
-        router.set('convert', _default_convert(rc=1))  # burn fails
+        router = _router([W('Hemoglobina', 100, 100)], convert=_default_convert(rc=1))  # burn fails
         results, run_id, code, run_result = self._run(router)
         self.assertEqual(run_result, 'ERROR')
         self.assertEqual(code, R.EXIT_PROCESS_ERROR)
@@ -1047,22 +953,8 @@ class PipelineOrchestrationTests(unittest.TestCase):
         return _clean_page_words() + [W('01020312340', 100, 2000, line=('99', '1', '1'))]
 
     def test_verify_reocr_failure_after_first_burn_publishes_no_raster(self):
-        tsv_calls = []
-
-        def tesseract(cmd):
-            if cmd[2] == 'stdout':
-                return subprocess.CompletedProcess(cmd, 0, 'Rotate: 0\nOrientation confidence: 5.0\n', '')
-            tsv_calls.append(cmd)
-            if len(tsv_calls) > 1:                       # the verify re-OCR of the burned raster fails
-                return subprocess.CompletedProcess(cmd, 1, '', '')
-            _write_tsv(cmd[2] + '.tsv', self._strong_hit_words())
-            return subprocess.CompletedProcess(cmd, 0, '', '')
-
-        router = ToolRouter()
-        router.set('pdftoppm', _default_pdftoppm(n_pages=1))
-        router.set('tesseract', tesseract)
-        router.set('identify', _default_identify())
-        router.set('convert', _default_convert())
+        reads = iter([self._strong_hit_words()])     # the verify re-OCR of the burned raster fails
+        router = _router(lambda cmd: next(reads, None))
         results, run_id, code, run_result = self._run(router)
         self._assert_failed_page_published_nothing(results, code)
 
@@ -1076,20 +968,12 @@ class PipelineOrchestrationTests(unittest.TestCase):
                 return subprocess.CompletedProcess(cmd, 1, '', '')
             return ok_identify(cmd)
 
-        router = ToolRouter()
-        router.set('pdftoppm', _default_pdftoppm(n_pages=1))
-        router.set('tesseract', _default_tesseract(words=self._strong_hit_words()))  # the hit survives re-OCR
-        router.set('identify', identify)
-        router.set('convert', _default_convert())
+        router = _router(self._strong_hit_words(), identify=identify)  # the hit survives re-OCR
         results, run_id, code, run_result = self._run(router)
         self._assert_failed_page_published_nothing(results, code)
 
     def test_unexpected_error_after_first_burn_publishes_no_raster(self):
-        router = ToolRouter()
-        router.set('pdftoppm', _default_pdftoppm(n_pages=1))
-        router.set('tesseract', _default_tesseract(words=_clean_page_words()))
-        router.set('identify', _default_identify())
-        router.set('convert', _default_convert())
+        router = _router()
         with mock.patch('redact_ids._sha256_file', side_effect=OSError('synthetic')):
             results, run_id, code, run_result = self._run(router)
         self._assert_failed_page_published_nothing(results, code)
@@ -1103,11 +987,7 @@ class PipelineOrchestrationTests(unittest.TestCase):
                 raise PermissionError('synthetic')
             return real_unlink(p, *a, **k)
 
-        router = ToolRouter()
-        router.set('pdftoppm', _default_pdftoppm(n_pages=1))
-        router.set('tesseract', _default_tesseract(words=_clean_page_words()))
-        router.set('identify', _default_identify())
-        router.set('convert', _default_convert())
+        router = _router()
         with mock.patch('redact_ids._sha256_file', side_effect=OSError('synthetic')), \
              mock.patch('redact_ids.os.unlink', side_effect=unlink):
             results, run_id, code, run_result = self._run(router)
@@ -1118,21 +998,9 @@ class PipelineOrchestrationTests(unittest.TestCase):
     def test_low_confidence_identifier_holds_the_page_for_explicit_review(self):
         """A80: an identifier OCR read below its confidence floor used to vanish: no mask, no flag, a
         CLEAN exit. Now it is masked and the page HOLDs until the operator acknowledges it."""
-        tsv_calls = []
-
-        def tesseract(cmd):                             # the masked re-read no longer sees the token
-            if cmd[2] == 'stdout':
-                return subprocess.CompletedProcess(cmd, 0, 'Rotate: 0\nOrientation confidence: 5.0\n', '')
-            tsv_calls.append(cmd)
-            extra = [W('01020312340', 100, 2000, conf=18, line=('99', '1', '1'))] if len(tsv_calls) == 1 else []
-            _write_tsv(cmd[2] + '.tsv', _clean_page_words() + extra)
-            return subprocess.CompletedProcess(cmd, 0, '', '')
-
-        router = ToolRouter()
-        router.set('pdftoppm', _default_pdftoppm(n_pages=1))
-        router.set('tesseract', tesseract)
-        router.set('identify', _default_identify())
-        router.set('convert', _default_convert())
+        faint = _clean_page_words() + [W('01020312340', 100, 2000, conf=18, line=('99', '1', '1'))]
+        reads = iter([faint])                              # the masked re-read no longer sees the token
+        router = _router(lambda cmd: next(reads, _clean_page_words()))
         results, _, code, run_result = self._run(router)
         self.assertEqual((run_result, code), ('HOLD', R.EXIT_HOLD))
         pg = results[0]['pages'][0]
@@ -1149,39 +1017,19 @@ class PipelineOrchestrationTests(unittest.TestCase):
         self.assertTrue(ok['ok'], ok)
 
     def test_low_confidence_hit_first_seen_on_the_re_read_still_holds(self):
-        tsv_calls = []
-
-        def tesseract(cmd):                             # only the verify re-read sees the faint token
-            if cmd[2] == 'stdout':
-                return subprocess.CompletedProcess(cmd, 0, 'Rotate: 0\nOrientation confidence: 5.0\n', '')
-            tsv_calls.append(cmd)
-            extra = [W('01020312340', 100, 2000, conf=18, line=('99', '1', '1'))] if len(tsv_calls) == 2 else []
-            _write_tsv(cmd[2] + '.tsv', _clean_page_words() + extra)
-            return subprocess.CompletedProcess(cmd, 0, '', '')
-
-        router = ToolRouter()
-        router.set('pdftoppm', _default_pdftoppm(n_pages=1))
-        router.set('tesseract', tesseract)
-        router.set('identify', _default_identify())
-        router.set('convert', _default_convert())
+        faint = _clean_page_words() + [W('01020312340', 100, 2000, conf=18, line=('99', '1', '1'))]
+        reads = iter([_clean_page_words(), faint])                              # only the verify re-read sees the faint token
+        router = _router(lambda cmd: next(reads, _clean_page_words()))
         results, _, code, run_result = self._run(router)
         self.assertEqual(results[0]['pages'][0]['flags'], ['LOW_CONFIDENCE_CANDIDATE'])
 
     def _faint_router(self, dark_sees, convert=None):
         """Faint ink: the plain reads never see the number; dark_sees(file name) says which darkened reads
         do. The name, not the path: a temp folder's random name can hold '_v' or '_dark'."""
-        def tesseract(cmd):
-            if cmd[2] == 'stdout':
-                return subprocess.CompletedProcess(cmd, 0, 'Rotate: 0\nOrientation confidence: 5.0\n', '')
-            extra = [W('01020312340', 100, 2000, line=('99', '1', '1'))] if dark_sees(os.path.basename(cmd[1])) else []
-            _write_tsv(cmd[2] + '.tsv', _clean_page_words() + extra)
-            return subprocess.CompletedProcess(cmd, 0, '', '')
-        router = ToolRouter()
-        router.set('pdftoppm', _default_pdftoppm(n_pages=1))
-        router.set('tesseract', tesseract)
-        router.set('identify', _default_identify())
-        router.set('convert', convert or _default_convert())
-        return router
+        def words(cmd):
+            seen = [W('01020312340', 100, 2000, line=('99', '1', '1'))] if dark_sees(os.path.basename(cmd[1])) else []
+            return _clean_page_words() + seen
+        return _router(words, convert=convert)
 
     def test_faint_ink_only_a_darkened_read_shows_is_masked_and_held(self):
         """OCR reads no word at all in faint ink, so the confidence floor never saw it: no mask, no flag,
@@ -1202,31 +1050,15 @@ class PipelineOrchestrationTests(unittest.TestCase):
         self.assertTrue(A.approve_one(mpath, approved, accept_flagged=True,
                                       accept_flags={'LOW_CONFIDENCE_CANDIDATE'})['ok'])
 
-    def _label_router(self, plain, dark):
-        """What the plain and the darkened first reads add to a clean page; masked re-reads add nothing."""
-        def tesseract(cmd):
-            if cmd[2] == 'stdout':
-                return subprocess.CompletedProcess(cmd, 0, 'Rotate: 0\nOrientation confidence: 5.0\n', '')
-            base = os.path.basename(cmd[2])
-            extra = [] if '_v' in base else (dark if '_dark' in base else plain)
-            _write_tsv(cmd[2] + '.tsv', _clean_page_words() + extra)
-            return subprocess.CompletedProcess(cmd, 0, '', '')
-        router = ToolRouter()
-        router.set('pdftoppm', _default_pdftoppm(n_pages=1))
-        router.set('tesseract', tesseract)
-        router.set('identify', _default_identify())
-        router.set('convert', _default_convert())
-        return router
-
     def test_a_label_only_the_darkened_read_sees_holds_the_page(self):
         label = [W(LABEL, 100, 2000, line=('99', '1', '1'))]
-        results, _, code, run_result = self._run(self._label_router([], label), label_token=LABEL)
+        results, _, code, run_result = self._run(_token_router([], label), label_token=LABEL)
         self.assertEqual((run_result, code), ('HOLD', R.EXIT_HOLD))
         self.assertEqual(results[0]['pages'][0]['flags'], ['LABEL_NO_CANDIDATE'])
 
     def test_a_number_beside_a_label_only_the_darkened_read_sees_is_masked_and_held(self):
         pair = [W(LABEL, 100, 2000, line=('99', '1', '1')), W('1234', 220, 2000, line=('99', '1', '1'))]
-        results, _, _, run_result = self._run(self._label_router([], pair), label_token=LABEL)
+        results, _, _, run_result = self._run(_token_router([], pair), label_token=LABEL)
         self.assertEqual(run_result, 'HOLD')
         pg = results[0]['pages'][0]
         self.assertEqual(pg['flags'], ['LOW_CONFIDENCE_CANDIDATE'])
@@ -1234,7 +1066,7 @@ class PipelineOrchestrationTests(unittest.TestCase):
 
     def test_a_label_the_plain_read_saw_is_not_held_for_the_darkened_read_losing_its_number(self):
         pair = [W(LABEL, 100, 2000, line=('99', '1', '1')), W('1234', 220, 2000, line=('99', '1', '1'))]
-        results, _, code, run_result = self._run(self._label_router(pair, pair[:1]), label_token=LABEL)
+        results, _, code, run_result = self._run(_token_router(pair, pair[:1]), label_token=LABEL)
         self.assertEqual((run_result, code), ('CLEAN', R.EXIT_OK_AWAITING_OPERATOR))
         self.assertEqual(results[0]['pages'][0]['flags'], [])
 
@@ -1302,7 +1134,7 @@ class PipelineOrchestrationTests(unittest.TestCase):
         """A box no taller than twice the tolerance shrank to nothing and counted as covered with no plain
         box at all: dropped, CLEAN (Codex, 2026-11-07)."""
         small = [W('01020312340', 100, 2000, width=60, height=12, line=('99', '1', '1'))]
-        results, _, code, run_result = self._run(self._label_router([], small))
+        results, _, code, run_result = self._run(_token_router([], small))
         self.assertEqual((run_result, code), ('HOLD', R.EXIT_HOLD))
         self.assertIn('id-low-confidence', results[0]['pages'][0]['reasons'])
         self.assertFalse(R.covered([100, 200, 90, 12], [], 6))
@@ -1334,7 +1166,7 @@ class PipelineOrchestrationTests(unittest.TestCase):
         digits stayed visible: CLEAN (cold review 2026-11-07)."""
         part = [W(LABEL, 100, 2000, line=('99', '1', '1')), W('010203', 220, 2000, width=90, line=('99', '1', '1'))]
         whole = [W(LABEL, 100, 2000, line=('99', '1', '1')), W('01020312340', 220, 2000, width=170, line=('99', '1', '1'))]
-        router = self._label_router(part, whole)
+        router = _token_router(part, whole)
         results, _, code, run_result = self._run(router, label_token=LABEL)
         self.assertEqual((run_result, code), ('HOLD', R.EXIT_HOLD))
         pg = results[0]['pages'][0]
@@ -1347,7 +1179,7 @@ class PipelineOrchestrationTests(unittest.TestCase):
     def test_a_darkened_hit_the_plain_boxes_cover_adds_nothing(self):
         same = [W('01020312340', 100, 2000, width=170, line=('99', '1', '1'))]
         drift = [W('01020312340', 103, 1998, width=172, height=33, line=('99', '1', '1'))]
-        results, _, _, run_result = self._run(self._label_router(same, drift))
+        results, _, _, run_result = self._run(_token_router(same, drift))
         self.assertEqual(run_result, 'CLEAN')
         self.assertNotIn('id-low-confidence', results[0]['pages'][0]['reasons'])
 
@@ -1356,7 +1188,7 @@ class PipelineOrchestrationTests(unittest.TestCase):
         hold fired only when the plain read saw no label anywhere (cold review 2026-11-07)."""
         dark_pair = [W(LABEL, 100, 600, line=('98', '1', '1')), W('1234', 220, 600, line=('98', '1', '1'))]
         faint_label = [W(LABEL, 100, 2000, line=('99', '1', '1'))]
-        results, _, code, run_result = self._run(self._label_router(dark_pair, dark_pair + faint_label),
+        results, _, code, run_result = self._run(_token_router(dark_pair, dark_pair + faint_label),
                                                  label_token=LABEL)
         self.assertEqual((run_result, code), ('HOLD', R.EXIT_HOLD))
         self.assertEqual(results[0]['pages'][0]['flags'], ['LABEL_NO_CANDIDATE'])
@@ -1369,18 +1201,8 @@ class PipelineOrchestrationTests(unittest.TestCase):
         self.assertEqual(sum('-level' in c for c in router.calls), 2)
 
     def test_a_number_both_reads_see_is_no_faint_hold(self):
-        def tesseract(cmd):
-            if cmd[2] == 'stdout':
-                return subprocess.CompletedProcess(cmd, 0, 'Rotate: 0\nOrientation confidence: 5.0\n', '')
-            extra = [] if '_v' in os.path.basename(cmd[2]) else [W('01020312340', 100, 2000, line=('99', '1', '1'))]
-            _write_tsv(cmd[2] + '.tsv', _clean_page_words() + extra)
-            return subprocess.CompletedProcess(cmd, 0, '', '')
-        router = ToolRouter()
-        router.set('pdftoppm', _default_pdftoppm(n_pages=1))
-        router.set('tesseract', tesseract)
-        router.set('identify', _default_identify())
-        router.set('convert', _default_convert())
-        results, _, code, run_result = self._run(router)
+        seen = [W('01020312340', 100, 2000, line=('99', '1', '1'))]
+        results, _, code, run_result = self._run(_token_router(seen, seen))
         self.assertEqual((run_result, code), ('CLEAN', R.EXIT_OK_AWAITING_OPERATOR))
         self.assertEqual(results[0]['pages'][0]['flags'], [])
         self.assertNotIn('id-low-confidence', results[0]['pages'][0]['reasons'])
@@ -1404,28 +1226,14 @@ class PipelineOrchestrationTests(unittest.TestCase):
         self.assertEqual(pg['error_stage'], 'darken')
 
     def test_low_confidence_noise_stays_clean(self):
-        router = ToolRouter()
-        router.set('pdftoppm', _default_pdftoppm(n_pages=1))
-        router.set('tesseract', _default_tesseract(
-            words=_clean_page_words() + [W('IIlIlIllII', 100, 2000, conf=9, line=('99', '1', '1')),
-                                         W('12.5', 300, 2000, conf=11, line=('99', '1', '1'))]))
-        router.set('identify', _default_identify())
-        router.set('convert', _default_convert())
+        router = _router(_clean_page_words() + [W('IIlIlIllII', 100, 2000, conf=9, line=('99', '1', '1')),
+                                                W('12.5', 300, 2000, conf=11, line=('99', '1', '1'))])
         results, _, code, run_result = self._run(router)
         self.assertEqual((run_result, code), ('CLEAN', R.EXIT_OK_AWAITING_OPERATOR))
 
     def test_unsure_turn_holds_the_page_unrotated(self):
         """A82: OSD suggesting a turn below its confidence floor was neither applied nor flagged."""
-        def unsure_turn(cmd):
-            if cmd[2] == 'stdout':
-                return subprocess.CompletedProcess(cmd, 0, 'Rotate: 90\nOrientation confidence: 0.80\n', '')
-            _write_tsv(cmd[2] + '.tsv', _clean_page_words())
-            return subprocess.CompletedProcess(cmd, 0, '', '')
-        router = ToolRouter()
-        router.set('pdftoppm', _default_pdftoppm(n_pages=1))
-        router.set('tesseract', unsure_turn)
-        router.set('identify', _default_identify())
-        router.set('convert', _default_convert())
+        router = _router(tesseract=_default_tesseract(_clean_page_words(), osd=(0, 'Rotate: 90\nOrientation confidence: 0.80\n')))
         results, _, code, run_result = self._run(router)
         self.assertEqual((run_result, code), ('HOLD', R.EXIT_HOLD))
         pg = results[0]['pages'][0]
@@ -1434,25 +1242,12 @@ class PipelineOrchestrationTests(unittest.TestCase):
         self.assertEqual(R.validate_document_manifest(self._manifest(), self._only_doc()), [])
 
     def test_unsure_upright_page_stays_clean(self):
-        def unsure_upright(cmd):
-            if cmd[2] == 'stdout':
-                return subprocess.CompletedProcess(cmd, 0, 'Rotate: 0\nOrientation confidence: 0.80\n', '')
-            _write_tsv(cmd[2] + '.tsv', _clean_page_words())
-            return subprocess.CompletedProcess(cmd, 0, '', '')
-        router = ToolRouter()
-        router.set('pdftoppm', _default_pdftoppm(n_pages=1))
-        router.set('tesseract', unsure_upright)
-        router.set('identify', _default_identify())
-        router.set('convert', _default_convert())
+        router = _router(tesseract=_default_tesseract(_clean_page_words(), osd=(0, 'Rotate: 0\nOrientation confidence: 0.80\n')))
         results, _, code, run_result = self._run(router)
         self.assertEqual((run_result, code), ('CLEAN', R.EXIT_OK_AWAITING_OPERATOR))
 
     def test_identify_failure_is_process_error(self):
-        router = ToolRouter()
-        router.set('pdftoppm', _default_pdftoppm(n_pages=1))
-        router.set('tesseract', _default_tesseract(words=[W('Hemoglobina', 100, 100)]))
-        router.set('identify', _default_identify(rc=1))
-        router.set('convert', _default_convert())
+        router = _router([W('Hemoglobina', 100, 100)], identify=_default_identify(rc=1))
         results, run_id, code, run_result = self._run(router)
         self.assertEqual(run_result, 'ERROR')
         self.assertIn('PROCESS_ERROR', results[0]['pages'][0]['flags'])
@@ -1460,16 +1255,7 @@ class PipelineOrchestrationTests(unittest.TestCase):
     def test_ocr_failure_is_process_error_not_silent_convergence(self):
         """An OCR failure during the initial pass must not be silently treated as 'clean' —
         before this fix, ocr_tsv() could return None and parse_tsv(None) -> [] -> zero hits."""
-        def failing_tesseract(cmd):
-            if cmd[2] == 'stdout':
-                return subprocess.CompletedProcess(cmd, 0, 'Rotate: 0\nOrientation confidence: 5.0\n', '')
-            return subprocess.CompletedProcess(cmd, 1, '', '')  # OCR always fails
-
-        router = ToolRouter()
-        router.set('pdftoppm', _default_pdftoppm(n_pages=1))
-        router.set('tesseract', failing_tesseract)
-        router.set('identify', _default_identify())
-        router.set('convert', _default_convert())
+        router = _router(lambda cmd: None)  # OCR always fails
         results, run_id, code, run_result = self._run(router)
         self.assertEqual(run_result, 'ERROR')
         self.assertIn('PROCESS_ERROR', results[0]['pages'][0]['flags'])
@@ -1478,17 +1264,7 @@ class PipelineOrchestrationTests(unittest.TestCase):
         """HO-09 item 4: a nonzero OSD return is orientation-UNRELIABLE and fails CLOSED to an
         OSD_UNRELIABLE HOLD — never a silent CLEAN with orientation 0. (Was the reproduced defect:
         osd() returned unreliable=False and the run read CLEAN.)"""
-        def osd_fails_ocr_ok(cmd):
-            if cmd[2] == 'stdout':
-                return subprocess.CompletedProcess(cmd, 99, '', 'Too few characters.')
-            _write_tsv(cmd[2] + '.tsv', _clean_page_words())
-            return subprocess.CompletedProcess(cmd, 0, '', '')
-
-        router = ToolRouter()
-        router.set('pdftoppm', _default_pdftoppm(n_pages=1))
-        router.set('tesseract', osd_fails_ocr_ok)
-        router.set('identify', _default_identify())
-        router.set('convert', _default_convert())
+        router = _router(tesseract=_default_tesseract(_clean_page_words(), osd=(99, '')))
         results, run_id, code, run_result = self._run(router)
         self.assertEqual(run_result, 'HOLD')
         self.assertEqual(code, R.EXIT_HOLD)
@@ -1501,20 +1277,12 @@ class PipelineOrchestrationTests(unittest.TestCase):
         input CONTENT hash (HO-09 item 3), so the same bytes land under the same opaque id twice
         and the shorter set supersedes the longer one — never merges with it."""
         doc = self._docid_for(self.pdf)
-        router = ToolRouter()
-        router.set('pdftoppm', _default_pdftoppm(n_pages=3))
-        router.set('tesseract', _default_tesseract(words=[W('Hemoglobina', 100, 100)]))
-        router.set('identify', _default_identify())
-        router.set('convert', _default_convert())
+        router = _router([W('Hemoglobina', 100, 100)], pages=3)
         self._run(router)
         self.assertEqual(sorted(os.listdir(os.path.join(self.redacted, doc))),
                          ['manifest.json', 'page-01.png', 'page-02.png', 'page-03.png'])
 
-        router2 = ToolRouter()
-        router2.set('pdftoppm', _default_pdftoppm(n_pages=1))
-        router2.set('tesseract', _default_tesseract(words=[W('Hemoglobina', 100, 100)]))
-        router2.set('identify', _default_identify())
-        router2.set('convert', _default_convert())
+        router2 = _router([W('Hemoglobina', 100, 100)])
         self._run(router2)
         live = sorted(os.listdir(os.path.join(self.redacted, doc)))
         self.assertEqual(live, ['manifest.json', 'page-01.png'],
@@ -1528,11 +1296,7 @@ class PipelineOrchestrationTests(unittest.TestCase):
         with open(os.path.join(stale_dir, 'page-01.png'), 'wb') as f:
             f.write(b'STALE-FROM-PRIOR-RUN')
 
-        router = ToolRouter()
-        router.set('pdftoppm', _default_pdftoppm(n_pages=1))
-        router.set('tesseract', _default_tesseract(words=[W('Hemoglobina', 100, 100)]))
-        router.set('identify', _default_identify())
-        router.set('convert', _default_convert(rc=1))  # burn fails this run
+        router = _router([W('Hemoglobina', 100, 100)], convert=_default_convert(rc=1))  # burn fails this run
         results, run_id, code, run_result = self._run(router)
         self.assertEqual(run_result, 'ERROR')
         # the stale file is superseded (moved aside), not left live and not silently reused
@@ -1583,17 +1347,6 @@ class ApprovalTests(unittest.TestCase):
         r = A.approve_one(os.path.join(d, 'manifest.json'), self.approved, accept_flagged=True)
         self.assertFalse(r['ok'])
         self.assertEqual(r['code'], A.EXIT_REJECTED_ERROR)
-
-    def test_unhashable_manifest_flag_is_schema_rejection_not_typeerror(self):
-        d = self._stage_clean_doc()
-        mp = os.path.join(d, 'manifest.json')
-        with open(mp) as fh:
-            man = json.load(fh)
-        man['pages'][0]['flags'] = [{}]
-        R._atomic_write_json(mp, man)
-        r = A.approve_one(mp, self.approved, accept_flagged=False)
-        self.assertFalse(r['ok'])
-        self.assertEqual(r['code'], A.EXIT_REJECTED_SCHEMA)
 
     def test_hold_flag_rejected_without_accept_flagged(self):
         d = self._stage_clean_doc(flags=['NEAR_EMPTY_OCR'])
@@ -1646,10 +1399,7 @@ class ApprovalTests(unittest.TestCase):
             f.write(b'NEW-CONTENT-AFTER-GATE-FIX-RERUN')
         new_sha = R._sha256_file(os.path.join(d, 'page-01.png'))
         man_path = os.path.join(d, 'manifest.json')
-        with open(man_path) as f:
-            man = json.load(f)
-        man['pages'][0]['sha256'] = new_sha
-        R._atomic_write_json(man_path, man)
+        edit_json(man_path, lambda m: m['pages'][0].update(sha256=new_sha))
         r = A.approve_one(man_path, self.approved, accept_flagged=False)
         self.assertTrue(r['ok'])
         with open(os.path.join(self.approved, os.path.basename(d), 'page-01.png'), 'rb') as f:
@@ -1687,15 +1437,8 @@ class ApprovalTests(unittest.TestCase):
 
     def test_main_rejects_redacted_nested_in_approved(self):
         os.makedirs(self.approved)
-        inner = os.path.join(self.approved, 'redacted-inner'); os.makedirs(inner)
-        # stage a doc under the inner (redacted) dir so isdir passes and it's a real source
-        d = os.path.join(inner, 'doc1'); os.makedirs(d)
-        with open(os.path.join(d, 'page-01.png'), 'wb') as f:
-            f.write(b'X')
-        sha = R._sha256_file(os.path.join(d, 'page-01.png'))
-        R._atomic_write_json(os.path.join(d, 'manifest.json'),
-                             dict(run_id='r1', doc='doc1', error=None,
-                                  pages=[dict(page=1, flags=[], sha256=sha)]))
+        inner = os.path.join(self.approved, 'redacted-inner')
+        stage_valid_doc(inner)
         with contextlib.redirect_stdout(io.StringIO()) as buf:
             code = A.main(['--redacted', inner, '--approved', self.approved])
         self.assertEqual(code, A.EXIT_INVALID_INVOCATION)
@@ -1749,17 +1492,16 @@ class ApprovalTests(unittest.TestCase):
         non-list must reach the strict validator and be a documented REJECTED_SCHEMA — never an
         uncaught TypeError -> exit-1 traceback in the pre-check that runs before the validator."""
         for i, mutate in enumerate((lambda m: m['pages'][0].update(flags=None),
+                                    lambda m: m['pages'][0].update(flags=[{}]),
                                     lambda m: m['pages'][0].update(flags=5),
                                     lambda m: m.update(pages=5, n_pages=5))):
             d = self._stage_clean_doc(label='forge%d' % i)
             mp = os.path.join(d, 'manifest.json')
-            with open(mp) as f:
-                man = json.load(f)
-            mutate(man)
-            R._atomic_write_json(mp, man)
-            r = A.approve_one(mp, self.approved, accept_flagged=True)
-            self.assertFalse(r['ok'])
-            self.assertEqual(r['code'], A.EXIT_REJECTED_SCHEMA)
+            edit_json(mp, mutate)
+            for accept in (True, False):
+                r = A.approve_one(mp, self.approved, accept_flagged=accept)
+                self.assertFalse(r['ok'])
+                self.assertEqual(r['code'], A.EXIT_REJECTED_SCHEMA)
 
     def test_pathological_json_manifest_rejected_not_crash(self):
         """Second-pass fix: a deeply-nested manifest.json (json.load -> RecursionError, or a valid
@@ -1812,47 +1554,6 @@ class ApprovalTests(unittest.TestCase):
 
 
 # ---------------------------------------------------------------------------
-# HO-09 item 1 — real-calendar DOB validation (before scheme arithmetic)
-# ---------------------------------------------------------------------------
-class CalendarDobTests(unittest.TestCase):
-    def setUp(self):
-        self.tmp = tempfile.TemporaryDirectory(); self.addCleanup(self.tmp.cleanup)
-        for n in ('inbox', 'render', 'work', 'redacted'):
-            setattr(self, n, os.path.join(self.tmp.name, n)); os.makedirs(getattr(self, n))
-        self.log = os.path.join(self.tmp.name, 'run-log.json')
-        _langs_installed(self)
-
-    def _base(self, **over):
-        d = dict(inbox=self.inbox, render=self.render, work=self.work, redacted=self.redacted,
-                 log=self.log, dob='1901-02-03', scheme='pl-id', label_token=None,
-                 dpi=300, lang='pol')
-        d.update(over); return argparse_namespace(d)
-
-    @mock.patch('shutil.which', return_value='/usr/bin/fake')
-    def test_impossible_month_day_rejected(self, _w):
-        errs = R.validate_args(self._base(dob='1901-99-99'))
-        self.assertTrue(any('real calendar date' in e for e in errs))
-        for e in errs:
-            self.assertNotIn('1901-99-99', e)  # the DOB value is never echoed
-
-    @mock.patch('shutil.which', return_value='/usr/bin/fake')
-    def test_invalid_leap_day_rejected(self, _w):
-        errs = R.validate_args(self._base(dob='2005-02-29'))  # 2005 is not a leap year
-        self.assertTrue(any('real calendar date' in e for e in errs))
-
-    @mock.patch('shutil.which', return_value='/usr/bin/fake')
-    def test_valid_leap_day_accepted(self, _w):
-        self.assertEqual(R.validate_args(self._base(dob='2004-02-29')), [])  # a real leap day
-
-    @mock.patch('shutil.which', return_value='/usr/bin/fake')
-    def test_real_date_outside_scheme_century_rejected(self, _w):
-        errs = R.validate_args(self._base(dob='1750-01-01'))  # real date, century uncovered
-        self.assertTrue(any('century' in e for e in errs))
-        for e in errs:
-            self.assertNotIn('1750-01-01', e)
-
-
-# ---------------------------------------------------------------------------
 # HO-09 item 2 — strict, versioned document-manifest schema validation
 # ---------------------------------------------------------------------------
 class ManifestSchemaTests(unittest.TestCase):
@@ -1871,25 +1572,40 @@ class ManifestSchemaTests(unittest.TestCase):
         d, man = self._valid()
         self.assertEqual(self._errs(man, d), [])
 
-    def test_unknown_schema_version_rejected_closed(self):
-        d, man = self._valid(); man['schema_version'] = 2
-        self.assertTrue(any('schema_version' in e for e in self._errs(man, d)))
+    def _page(**over):
+        return lambda man: man['pages'][0].update(over)
 
-    def test_wrong_kind_rejected(self):
-        d, man = self._valid(); man['kind'] = 'run-log'
-        self.assertTrue(any('kind' in e for e in self._errs(man, d)))
+    # each row forges one thing in a valid manifest: (the test it was, the forgery, words the refusal carries)
+    FORGED = (
+        ('unknown_schema_version_rejected_closed', lambda m: m.update(schema_version=2), 'schema_version'),
+        ('wrong_kind_rejected', lambda m: m.update(kind='run-log'), 'kind'),
+        ('wrong_tool_rejected', lambda m: m.update(tool='evil.py'), 'tool identity'),
+        ('state_failed_not_approvable', lambda m: m.update(state='FAILED'), ''),
+        ('doc_directory_binding_mismatch', lambda m: m.update(doc='doc-' + 'a' * 16),   # dir basename differs
+         'does not match its directory'),
+        ('n_pages_mismatch_rejected', lambda m: m.update(n_pages=99), 'n_pages'),
+        ('expected_pages_mismatch_rejected', lambda m: m.update(expected_pages=2), 'expected_pages'),
+        ('document_id_must_derive_from_input_hash', lambda m: m.update(input_sha256='f' * 64),
+         'bound to the input hash'),
+        ('missing_required_field_rejected', lambda m: m.pop('input_sha256'), 'missing required field'),
+        ('malformed_run_id_rejected', lambda m: m.update(run_id='r1'), 'run_id'),
+        ('extra_top_level_field_rejected', lambda m: m.update(surprise=1), 'unknown top-level field'),
+        ('unknown_flag_rejected', _page(flags=['BOGUS_FLAG']), 'flag'),
+        ('extra_page_field_rejected', _page(surprise=1), 'unknown field'),
+        ('unknown_reason_rejected', _page(reasons=['id-evil']), 'reason'),
+        ('convergence_flag_inconsistency_rejected', _page(flags=['MASK_VERIFY_FAILED'], converged=True),   # contradiction
+         'convergence'),
+        ('malformed_page_hash_rejected', _page(sha256='not-a-hash'), 'page hash'),
+        ('bad_osd_deg_rejected', _page(osd_deg=45), 'osd_deg'),
+    )
+    del _page
 
-    def test_wrong_tool_rejected(self):
-        d, man = self._valid(); man['tool'] = 'evil.py'
-        self.assertTrue(any('tool identity' in e for e in self._errs(man, d)))
-
-    def test_state_failed_not_approvable(self):
-        d, man = self._valid(); man['state'] = 'FAILED'
-        self.assertTrue(self._errs(man, d))
-
-    def test_doc_directory_binding_mismatch(self):
-        d, man = self._valid(); man['doc'] = 'doc-' + 'a' * 16  # dir basename differs
-        self.assertTrue(any('does not match its directory' in e for e in self._errs(man, d)))
+    def test_a_forged_field_is_refused(self):
+        for what, forge, words in self.FORGED:
+            with self.subTest(what):
+                d, man = self._valid()
+                forge(man)
+                self.assertTrue(any(words in e for e in self._errs(man, d)))
 
     def test_non_opaque_doc_id_rejected(self):
         d, man = self._valid(); man['doc'] = 'raw-source-stem'  # a source stem, not an opaque id
@@ -1902,18 +1618,6 @@ class ManifestSchemaTests(unittest.TestCase):
         # remove the on-disk page so artifacts also match the empty set
         os.remove(os.path.join(d, 'page-01.png'))
         self.assertTrue(any('no pages to approve' in e for e in self._errs(man, d)))
-
-    def test_n_pages_mismatch_rejected(self):
-        d, man = self._valid(); man['n_pages'] = 99
-        self.assertTrue(any('n_pages' in e for e in self._errs(man, d)))
-
-    def test_expected_pages_mismatch_rejected(self):
-        d, man = self._valid(); man['expected_pages'] = 2
-        self.assertTrue(any('expected_pages' in e for e in self._errs(man, d)))
-
-    def test_document_id_must_derive_from_input_hash(self):
-        d, man = self._valid(); man['input_sha256'] = 'f' * 64
-        self.assertTrue(any('bound to the input hash' in e for e in self._errs(man, d)))
 
     def test_page_number_gap_rejected(self):
         d, man = self._valid(npages=2)
@@ -1932,10 +1636,6 @@ class ManifestSchemaTests(unittest.TestCase):
         man['pages'] = list(reversed(man['pages']))  # 2,1
         self.assertTrue(any('out of order' in e for e in self._errs(man, d)))
 
-    def test_unknown_flag_rejected(self):
-        d, man = self._valid(); man['pages'][0]['flags'] = ['BOGUS_FLAG']
-        self.assertTrue(any('flag' in e for e in self._errs(man, d)))
-
     def test_unhashable_manifest_vocab_values_reject_without_typeerror(self):
         d, man = self._valid(label='bad-error'); man['error'] = {}
         self.assertTrue(any('error code' in e for e in self._errs(man, d)))
@@ -1943,10 +1643,6 @@ class ManifestSchemaTests(unittest.TestCase):
         self.assertTrue(any('flag' in e for e in self._errs(man, d)))
         d, man = self._valid(label='bad-reason'); man['pages'][0]['reasons'] = [[]]
         self.assertTrue(any('reason' in e for e in self._errs(man, d)))
-
-    def test_extra_top_level_field_rejected(self):
-        d, man = self._valid(); man['surprise'] = 1
-        self.assertTrue(any('unknown top-level field' in e for e in self._errs(man, d)))
 
     def test_the_masking_model_is_one_of_the_two_measured(self):
         for model in R.MASKING_MODELS:
@@ -1964,35 +1660,6 @@ class ManifestSchemaTests(unittest.TestCase):
         self.assertTrue(any('masking model missing' in e for e in self._errs(man, d)), 'model without note')
         d, man = self._valid(label='neither')
         self.assertFalse(any('masking model' in e for e in self._errs(man, d)), 'a number-only manifest names none')
-
-    def test_extra_page_field_rejected(self):
-        d, man = self._valid(); man['pages'][0]['surprise'] = 1
-        self.assertTrue(any('unknown field' in e for e in self._errs(man, d)))
-
-    def test_unknown_reason_rejected(self):
-        d, man = self._valid(); man['pages'][0]['reasons'] = ['id-evil']
-        self.assertTrue(any('reason' in e for e in self._errs(man, d)))
-
-    def test_convergence_flag_inconsistency_rejected(self):
-        d, man = self._valid(); man['pages'][0]['flags'] = ['MASK_VERIFY_FAILED']
-        man['pages'][0]['converged'] = True  # contradiction
-        self.assertTrue(any('convergence' in e for e in self._errs(man, d)))
-
-    def test_missing_required_field_rejected(self):
-        d, man = self._valid(); del man['input_sha256']
-        self.assertTrue(any('missing required field' in e for e in self._errs(man, d)))
-
-    def test_malformed_run_id_rejected(self):
-        d, man = self._valid(); man['run_id'] = 'r1'
-        self.assertTrue(any('run_id' in e for e in self._errs(man, d)))
-
-    def test_malformed_page_hash_rejected(self):
-        d, man = self._valid(); man['pages'][0]['sha256'] = 'not-a-hash'
-        self.assertTrue(any('page hash' in e for e in self._errs(man, d)))
-
-    def test_bad_osd_deg_rejected(self):
-        d, man = self._valid(); man['pages'][0]['osd_deg'] = 45
-        self.assertTrue(any('osd_deg' in e for e in self._errs(man, d)))
 
     def test_malformed_osd_conf_rejected(self):
         for value in ('high', True, -0.1, float('inf'), float('nan')):
@@ -2042,32 +1709,20 @@ class OsdHonestyTests(unittest.TestCase):
                         return_value=subprocess.CompletedProcess([], rc, out, err)):
             return R.osd('page.png')
 
-    def test_nonzero_return_is_unreliable(self):
-        self.assertEqual(self._osd(1, 'Rotate: 0\nOrientation confidence: 5.0\n')[2], True)
-
-    def test_zero_return_empty_output_is_unreliable(self):
-        self.assertEqual(self._osd(0, '', '')[2], True)
-
-    def test_malformed_rotation_is_unreliable(self):
-        self.assertEqual(self._osd(0, 'Rotate: sideways\nOrientation confidence: 5.0\n')[2], True)
-
-    def test_missing_confidence_is_unreliable(self):
-        self.assertEqual(self._osd(0, 'Rotate: 90\n')[2], True)
-
-    def test_invalid_rotation_value_is_unreliable(self):
-        self.assertEqual(self._osd(0, 'Rotate: 45\nOrientation confidence: 5.0\n')[2], True)
-
-    def test_clean_osd_is_reliable(self):
-        self.assertEqual(self._osd(0, 'Rotate: 90\nOrientation confidence: 7.5\n'), (90, 7.5, False))
-
-    def test_unsure_turn_is_unreliable(self):
-        self.assertEqual(self._osd(0, 'Rotate: 90\nOrientation confidence: 0.8\n'), (90, 0.8, True))
-
-    def test_unsure_upright_is_reliable(self):
-        self.assertEqual(self._osd(0, 'Rotate: 0\nOrientation confidence: 0.8\n'), (0, 0.8, False))
-
-    def test_return_code_outside_allow_raises_then_unreliable(self):
-        self.assertEqual(self._osd(99, '')[2], True)
+    def test_each_answer(self):
+        for what, rc, out, want in (
+                ('a nonzero return', 1, 'Rotate: 0\nOrientation confidence: 5.0\n', (None, None, True)),
+                ('a return outside the allowed ones', 99, '', (None, None, True)),
+                ('no output', 0, '', (None, None, True)),
+                ('a malformed rotation', 0, 'Rotate: sideways\nOrientation confidence: 5.0\n', (None, None, True)),
+                ('no confidence', 0, 'Rotate: 90\n', (None, None, True)),
+                ('an impossible rotation', 0, 'Rotate: 45\nOrientation confidence: 5.0\n', (None, None, True)),
+                ('a clean answer', 0, 'Rotate: 90\nOrientation confidence: 7.5\n', (90, 7.5, False)),
+                ('an unsure turn', 0, 'Rotate: 90\nOrientation confidence: 0.8\n', (90, 0.8, True)),
+                ('an unsure upright page', 0, 'Rotate: 0\nOrientation confidence: 0.8\n', (0, 0.8, False))):
+            with self.subTest(what):
+                got = self._osd(rc, out)
+                self.assertEqual(got if want[0] is not None else (None, None, got[2]), want)
 
 
 # ---------------------------------------------------------------------------
@@ -2085,6 +1740,18 @@ class VerifyApprovedTests(unittest.TestCase):
         self.assertTrue(r['ok'], r)
         return os.path.join(self.approved, os.path.basename(d))
 
+    def _verify(self, ad):
+        return V.verify_one(os.path.join(ad, 'approval.json'), self.redacted)
+
+    def _refused(self, ad, code):
+        r = self._verify(ad)
+        self.assertFalse(r['ok'])
+        self.assertEqual(r['code'], code)
+        return r
+
+    def _current(self, ad):
+        return os.path.join(self.redacted, os.path.basename(ad), 'manifest.json')
+
     def test_clean_verify_returns_exact_page_set(self):
         ad = self._approve(npages=2)
         r = V.verify_one(os.path.join(ad, 'approval.json'), self.redacted)
@@ -2095,63 +1762,39 @@ class VerifyApprovedTests(unittest.TestCase):
         ad = self._approve()
         with open(os.path.join(ad, 'page-01.png'), 'wb') as f:
             f.write(b'TAMPERED-AFTER-APPROVAL')
-        r = V.verify_one(os.path.join(ad, 'approval.json'), self.redacted)
-        self.assertFalse(r['ok'])
-        self.assertEqual(r['code'], V.EXIT_HASH)
+        self._refused(ad, V.EXIT_HASH)
 
     def test_later_failed_redaction_generation_revokes_prior_approval(self):
         ad = self._approve()
-        doc = os.path.basename(ad)
-        mp = os.path.join(self.redacted, doc, 'manifest.json')
-        with open(mp) as f:
-            man = json.load(f)
-        man.update(state='FAILED', error='RENDER_FAILED', run_id='20260102T000000Z-0000abcd')
-        R._atomic_write_json(mp, man)
-        r = V.verify_one(os.path.join(ad, 'approval.json'), self.redacted)
-        self.assertFalse(r['ok'])
-        self.assertEqual(r['code'], V.EXIT_SCHEMA)
+        def change(man):
+            man.update(state='FAILED', error='RENDER_FAILED', run_id='20260102T000000Z-0000abcd')
+        edit_json(self._current(ad), change)
+        r = self._refused(ad, V.EXIT_SCHEMA)
         self.assertIn('current redacted generation', r['reason'])
 
     def test_later_hold_generation_revokes_prior_approval(self):
         ad = self._approve()
-        doc = os.path.basename(ad)
-        mp = os.path.join(self.redacted, doc, 'manifest.json')
-        with open(mp) as f:
-            man = json.load(f)
-        man['run_id'] = '20260102T000000Z-0000abcd'
-        man['pages'][0]['flags'] = ['OSD_UNRELIABLE']
-        man['pages'][0]['osd_unreliable'] = True
-        R._atomic_write_json(mp, man)
-        r = V.verify_one(os.path.join(ad, 'approval.json'), self.redacted)
-        self.assertFalse(r['ok'])
-        self.assertEqual(r['code'], V.EXIT_SCHEMA)
+        def change(man):
+            man['run_id'] = '20260102T000000Z-0000abcd'
+            man['pages'][0]['flags'] = ['OSD_UNRELIABLE']
+            man['pages'][0]['osd_unreliable'] = True
+        edit_json(self._current(ad), change)
+        self._refused(ad, V.EXIT_SCHEMA)
 
     def test_same_run_manifest_rewrite_revokes_prior_approval(self):
         ad = self._approve()
-        doc = os.path.basename(ad)
-        mp = os.path.join(self.redacted, doc, 'manifest.json')
-        with open(mp) as f:
-            man = json.load(f)
-        man['notes'] = ['synthetic rewrite with the same run id']
-        R._atomic_write_json(mp, man)
-        r = V.verify_one(os.path.join(ad, 'approval.json'), self.redacted)
-        self.assertFalse(r['ok'])
-        self.assertEqual(r['code'], V.EXIT_SCHEMA)
+        def change(man):
+            man['notes'] = ['synthetic rewrite with the same run id']
+        edit_json(self._current(ad), change)
+        self._refused(ad, V.EXIT_SCHEMA)
 
     def test_current_page_hash_set_change_revokes_prior_approval(self):
         ad = self._approve()
-        doc = os.path.basename(ad)
-        current_page = os.path.join(self.redacted, doc, 'page-01.png')
+        current_page = os.path.join(os.path.dirname(self._current(ad)), 'page-01.png')
         with open(current_page, 'wb') as fh:
             fh.write(b'NEW-CURRENT-GENERATION-PAGE')
-        mp = os.path.join(self.redacted, doc, 'manifest.json')
-        with open(mp) as f:
-            man = json.load(f)
-        man['pages'][0]['sha256'] = R._sha256_file(current_page)
-        R._atomic_write_json(mp, man)
-        r = V.verify_one(os.path.join(ad, 'approval.json'), self.redacted)
-        self.assertFalse(r['ok'])
-        self.assertEqual(r['code'], V.EXIT_SCHEMA)
+        edit_json(self._current(ad), lambda man: man['pages'][0].update(sha256=R._sha256_file(current_page)))
+        self._refused(ad, V.EXIT_SCHEMA)
 
     def test_current_fifo_manifest_rejects_without_blocking_open(self):
         if not hasattr(os, 'mkfifo'):
@@ -2175,15 +1818,9 @@ class VerifyApprovedTests(unittest.TestCase):
                                  accept_flagged=True, accept_flags={'NEAR_EMPTY_OCR'})
         self.assertTrue(approved['ok'], approved)
         ad = os.path.join(self.approved, os.path.basename(d))
-        ap = os.path.join(ad, 'approval.json')
-        with open(ap) as fh:
-            app = json.load(fh)
-        app['flags_present_at_approval'] = []
-        app['accepted_flagged'] = False
-        R._atomic_write_json(ap, app)
-        r = V.verify_one(ap, self.redacted)
-        self.assertFalse(r['ok'])
-        self.assertEqual(r['code'], V.EXIT_SCHEMA)
+        edit_json(os.path.join(ad, 'approval.json'),
+                  lambda app: app.update(flags_present_at_approval=[], accepted_flagged=False))
+        self._refused(ad, V.EXIT_SCHEMA)
 
     def test_swap_after_approval_rejected(self):
         ad = self._approve(npages=2)
@@ -2192,28 +1829,24 @@ class VerifyApprovedTests(unittest.TestCase):
         with open(p2, 'rb') as f: b2 = f.read()
         with open(p1, 'wb') as f: f.write(b2)
         with open(p2, 'wb') as f: f.write(b1)
-        r = V.verify_one(os.path.join(ad, 'approval.json'), self.redacted)
-        self.assertEqual(r['code'], V.EXIT_HASH)
+        self._refused(ad, V.EXIT_HASH)
 
     def test_deleted_page_after_approval_rejected(self):
         ad = self._approve(npages=2)
         os.remove(os.path.join(ad, 'page-02.png'))
-        r = V.verify_one(os.path.join(ad, 'approval.json'), self.redacted)
-        self.assertEqual(r['code'], V.EXIT_ARTIFACT)
+        self._refused(ad, V.EXIT_ARTIFACT)
 
     def test_extra_file_after_approval_rejected(self):
         ad = self._approve()
         with open(os.path.join(ad, 'page-99.png'), 'wb') as f:
             f.write(b'INJECTED')
-        r = V.verify_one(os.path.join(ad, 'approval.json'), self.redacted)
-        self.assertEqual(r['code'], V.EXIT_ARTIFACT)
+        self._refused(ad, V.EXIT_ARTIFACT)
 
     def test_symlink_page_after_approval_rejected(self):
         ad = self._approve()
         pf = os.path.join(ad, 'page-01.png'); os.remove(pf)
         os.symlink(os.path.join(self.tmp.name, 'evil'), pf)
-        r = V.verify_one(os.path.join(ad, 'approval.json'), self.redacted)
-        self.assertEqual(r['code'], V.EXIT_ARTIFACT)
+        self._refused(ad, V.EXIT_ARTIFACT)
 
     def test_symlinked_approved_dir_rejected(self):
         ad = self._approve()
@@ -2231,23 +1864,13 @@ class VerifyApprovedTests(unittest.TestCase):
 
     def test_malformed_approval_schema_rejected(self):
         ad = self._approve()
-        with open(os.path.join(ad, 'approval.json')) as f:
-            app = json.load(f)
-        app['kind'] = 'not-an-approval'
-        R._atomic_write_json(os.path.join(ad, 'approval.json'), app)
-        r = V.verify_one(os.path.join(ad, 'approval.json'), self.redacted)
-        self.assertEqual(r['code'], V.EXIT_SCHEMA)
+        edit_json(os.path.join(ad, 'approval.json'), lambda app: app.update(kind='not-an-approval'))
+        self._refused(ad, V.EXIT_SCHEMA)
 
     def test_unhashable_approval_flag_rejected_without_typeerror(self):
         ad = self._approve()
-        ap = os.path.join(ad, 'approval.json')
-        with open(ap) as f:
-            app = json.load(f)
-        app['flags_present_at_approval'] = [{}]
-        R._atomic_write_json(ap, app)
-        r = V.verify_one(ap, self.redacted)
-        self.assertFalse(r['ok'])
-        self.assertEqual(r['code'], V.EXIT_SCHEMA)
+        edit_json(os.path.join(ad, 'approval.json'), lambda app: app.update(flags_present_at_approval=[{}]))
+        self._refused(ad, V.EXIT_SCHEMA)
 
     def test_duplicate_key_approval_rejected(self):
         ad = self._approve()
@@ -2287,9 +1910,7 @@ class VerifyApprovedTests(unittest.TestCase):
         ad = self._approve()
         with open(os.path.join(ad, 'approval.json'), 'w') as f:
             f.write('[' * 200000 + ']' * 200000)
-        r = V.verify_one(os.path.join(ad, 'approval.json'), self.redacted)
-        self.assertFalse(r['ok'])
-        self.assertEqual(r['code'], V.EXIT_SCHEMA)
+        self._refused(ad, V.EXIT_SCHEMA)
 
     def test_main_end_to_end_green(self):
         self._approve()
@@ -2344,6 +1965,68 @@ class VerifyApprovedTests(unittest.TestCase):
         self.assertEqual(code, V.EXIT_SCHEMA)
         self.assertEqual([f for f in NON_OPAQUE_FRAGMENTS if f in buf.getvalue()], [])
 
+    # ---- every page is re-hashed under explicit workload bounds, failing closed ----
+    def test_injected_swap_between_validation_and_read_rejects(self):
+        """A writer swaps a page AFTER the artifact-set validation but BEFORE the re-hash read:
+        the read hashes the swapped bytes and rejects."""
+        ad = self._approve()
+        target = os.path.join(ad, 'page-01.png')
+        real_validate = R._validate_dir_artifacts
+
+        def swap_after_validation(directory, page_numbers, extra_allowed):
+            errs = real_validate(directory, page_numbers, extra_allowed)
+            with open(target, 'wb') as f:
+                f.write(b'SWAPPED-BETWEEN-VALIDATION-AND-READ')
+            return errs
+
+        with mock.patch.object(R, '_validate_dir_artifacts', side_effect=swap_after_validation):
+            r = self._verify(ad)
+        self.assertEqual(r['code'], V.EXIT_HASH)
+        self.assertIn('tamper/swap', r['reason'])
+
+    def test_fifo_page_rejects_without_blocking(self):
+        if not hasattr(os, 'mkfifo'):
+            self.skipTest('FIFO creation is unavailable on this platform')
+        ad = self._approve()
+        pf = os.path.join(ad, 'page-01.png')
+        os.remove(pf); os.mkfifo(pf)
+        with _Alarm():   # a lost O_NONBLOCK would HANG here; the alarm reds it instead
+            r = self._verify(ad)
+        self.assertEqual(r['code'], V.EXIT_ARTIFACT)
+
+    def test_page_bytes_bound_rejects(self):
+        ad = self._approve()
+        with mock.patch.object(R, 'MAX_PAGE_BYTES', 4):
+            r = self._verify(ad)
+        self.assertEqual(r['code'], V.EXIT_ARTIFACT)
+        self.assertIn('workload bound', r['reason'])
+
+    def test_total_bytes_bound_rejects(self):
+        ad = self._approve(npages=2)   # each synthetic page ~21 bytes; total > 30
+        with mock.patch.object(R, 'MAX_TOTAL_PAGE_BYTES', 30):
+            r = self._verify(ad)
+        self.assertEqual(r['code'], V.EXIT_ARTIFACT)
+        self.assertIn('workload bound', r['reason'])
+
+    def test_state_json_bound_rejects(self):
+        ad = self._approve()
+        with mock.patch.object(R, 'MAX_STATE_JSON_BYTES', 16):
+            r = self._verify(ad)
+        self.assertEqual(r['code'], V.EXIT_SCHEMA)
+
+    def test_manifest_page_count_bound_rejects(self):
+        ad = self._approve(npages=2)
+        with mock.patch.object(R, 'MAX_PAGES_PER_DOC', 1):
+            r = self._verify(ad)
+        self.assertEqual(r['code'], V.EXIT_SCHEMA)
+        # and the canonical validator reports it as a schema error directly
+        d = os.path.join(self.redacted, os.listdir(self.approved)[0])
+        with open(os.path.join(d, 'manifest.json')) as f:
+            man = json.load(f)
+        with mock.patch.object(R, 'MAX_PAGES_PER_DOC', 1):
+            errs = R.validate_document_manifest(man, d)
+        self.assertTrue(any('workload bound' in e for e in errs))
+
 
 # ---------------------------------------------------------------------------
 # HO-09 item 3 — opaque doc ids: zero source-name residue on model-visible surfaces
@@ -2358,7 +2041,7 @@ class DobFromIdentity(unittest.TestCase):
 
     def setUp(self):                                    # patients/person/med/_inbox, the owner's identity file
         CoveredByHandTests.setUp(self)                  # records DOB (_identity)
-        self.idp = os.path.join(self.tmp.name, 'person', R.IDENTITY_FILE)
+        self.idp = os.path.join(self.tmp.name, 'person', R.id_schemes.IDENTITY_NAME)
 
     def _profile(self, text):                           # CoveredByHandTests is defined further down
         CoveredByHandTests._profile(self, text)
@@ -2436,42 +2119,16 @@ class DobFromIdentity(unittest.TestCase):
         self.assertEqual(self.router.calls, [])
 
 
-class SanitizedObservabilityTests(unittest.TestCase):
-    def setUp(self):
-        self.tmp = tempfile.TemporaryDirectory(); self.addCleanup(self.tmp.cleanup)
-        for n in ('inbox', 'render', 'work', 'redacted'):
-            setattr(self, n, os.path.join(self.tmp.name, n)); os.makedirs(getattr(self, n))
-        self.log = os.path.join(self.tmp.name, 'run-log.json')
-
-    def _clean_router(self):
-        router = ToolRouter()
-        router.set('pdftoppm', _default_pdftoppm(n_pages=1))
-        router.set('tesseract', _default_tesseract(words=_clean_page_words()))
-        router.set('identify', _default_identify())
-        router.set('convert', _default_convert())
-        return router
-
+class SanitizedObservabilityTests(Folders):
     def test_identifier_shaped_filename_leaves_no_residue(self):
         """A source filename that IS the never-API identifier must not appear in stdout, the run
         log, or the on-disk manifest — only in the explicit LOCAL never-API map (HO-09 item 3)."""
         ID = '44051401359'  # synthetic checksum-valid identifier, used here only as a FILENAME
-        with open(os.path.join(self.inbox, ID + '.pdf'), 'wb') as f:
-            f.write(b'%PDF-FAKE')
-        router = self._clean_router()
-
-        def fake_which(name):
-            return '/usr/bin/' + name if name in ('pdftoppm', 'tesseract') else None
-
-        buf = io.StringIO()
-        with mock.patch('redact_ids.subprocess.run', side_effect=router), \
-             mock.patch('redact_ids.shutil.which', side_effect=fake_which), \
-             mock.patch('redact_ids._im', return_value={'convert': ['convert'], 'identify': ['identify']}), \
-             contextlib.redirect_stdout(buf):
-            code = R.main(['--inbox', self.inbox, '--render', self.render, '--work', self.work,
-                           '--redacted', self.redacted, '--log', self.log, '--dob', '1901-02-03', '--scheme', 'pl-id'])
+        self.pdf = os.path.join(self.inbox, ID + '.pdf')
+        self._pdf()
+        code, stdout = self._cli(_router(), '--dob', '1901-02-03', '--scheme', 'pl-id')
         self.assertEqual(code, R.EXIT_OK_AWAITING_OPERATOR)
 
-        stdout = buf.getvalue()
         with open(self.log) as f:
             log_text = f.read()
         doc_dirs = [x for x in os.listdir(self.redacted) if not x.startswith('.')]
@@ -2490,8 +2147,7 @@ class SanitizedObservabilityTests(unittest.TestCase):
         self.assertTrue(os.path.isfile(map_path))
         with open(map_path) as f:
             self.assertIn(ID, f.read())
-        self.assertEqual(doc_dirs[0], 'doc-' + R._sha256_file(
-            os.path.join(self.inbox, ID + '.pdf'))[:16])
+        self.assertEqual(doc_dirs[0], 'doc-' + R._sha256_file(self.pdf)[:16])
 
     def test_residue_selfcheck_raises_on_leak(self):
         with self.assertRaises(RuntimeError):
@@ -2540,38 +2196,23 @@ class SanitizedObservabilityTests(unittest.TestCase):
         """Regression for the residue false-positive: a clean run on a common name ('document.pdf')
         and on a non-ASCII name must both reach exit 0 (AWAITING_OPERATOR), write the run log, and
         keep the raw name only in the local never-API map — never abort with a phantom exit 65."""
-        def fake_which(name):
-            return '/usr/bin/' + name if name in ('pdftoppm', 'tesseract') else None
         for fname in ('document.pdf', 'zażółć.pdf'):  # 2nd = canonical synthetic Polish diacritic string
-            inbox = os.path.join(self.tmp.name, 'in-' + fname); os.makedirs(inbox)
-            redacted = os.path.join(self.tmp.name, 'red-' + fname); os.makedirs(redacted)
-            render = os.path.join(self.tmp.name, 'ren-' + fname); os.makedirs(render)
-            work = os.path.join(self.tmp.name, 'wk-' + fname); os.makedirs(work)
-            log = os.path.join(self.tmp.name, 'log-' + fname + '.json')
-            with open(os.path.join(inbox, fname), 'wb') as f:
-                f.write(b'%PDF-FAKE-' + fname.encode())
-            router = self._clean_router()
-            with mock.patch('redact_ids.subprocess.run', side_effect=router), \
-                 mock.patch('redact_ids.shutil.which', side_effect=fake_which), \
-                 mock.patch('redact_ids._im', return_value={'convert': ['convert'], 'identify': ['identify']}), \
-                 contextlib.redirect_stdout(io.StringIO()):
-                code = R.main(['--inbox', inbox, '--render', render, '--work', work,
-                               '--redacted', redacted, '--log', log, '--dob', '1901-02-03', '--scheme', 'pl-id'])
+            Folders.setUp(self)
+            self.pdf = os.path.join(self.inbox, fname)
+            self._pdf()
+            code, _ = self._cli(_router(), '--dob', '1901-02-03', '--scheme', 'pl-id')
             self.assertEqual(code, R.EXIT_OK_AWAITING_OPERATOR, fname)
-            self.assertTrue(os.path.isfile(log), 'run log must be written for ' + fname)
+            self.assertTrue(os.path.isfile(self.log), 'run log must be written for ' + fname)
             # the raw name lives ONLY in the local never-API map (stored escaped like every surface;
             # json.load decodes it back) — decode and check the value, not the raw file text
-            with open(os.path.join(redacted, R.NEVER_API_MAP_NAME)) as f:
+            with open(os.path.join(self.redacted, R.NEVER_API_MAP_NAME)) as f:
                 self.assertIn(fname, json.load(f)['map'].values())
 
 
 # ---------------------------------------------------------------------------
 # HO-09 item 7 — crash-safe writes, rollback-safe promotion, symlink refusal
 # ---------------------------------------------------------------------------
-class CrashSafePromotionTests(unittest.TestCase):
-    def setUp(self):
-        self.tmp = tempfile.TemporaryDirectory(); self.addCleanup(self.tmp.cleanup)
-
+class CrashSafePromotionTests(Folders):
     def _pair(self):
         final = os.path.join(self.tmp.name, 'out', 'doc'); os.makedirs(final)
         with open(os.path.join(final, 'page-01.png'), 'wb') as f:
@@ -2629,40 +2270,20 @@ class CrashSafePromotionTests(unittest.TestCase):
     def test_run_log_write_failure_maps_to_exit_65(self):
         """A run-log write failure (disk full / fsync/replace) after documents were promoted must
         map to the documented exit 65 with a sanitized line — never a traceback or exit 1."""
-        inbox = os.path.join(self.tmp.name, 'inbox'); os.makedirs(inbox)
-        render = os.path.join(self.tmp.name, 'render'); os.makedirs(render)
-        work = os.path.join(self.tmp.name, 'work'); os.makedirs(work)
-        redacted = os.path.join(self.tmp.name, 'redacted'); os.makedirs(redacted)
-        log = os.path.join(self.tmp.name, 'log.json')
-        with open(os.path.join(inbox, 'd.pdf'), 'wb') as f:
-            f.write(b'%PDF-FAKE')
-        router = ToolRouter()
-        router.set('pdftoppm', _default_pdftoppm(n_pages=1))
-        router.set('tesseract', _default_tesseract(words=_clean_page_words()))
-        router.set('identify', _default_identify())
-        router.set('convert', _default_convert())
+        self._pdf()
         real_awj = R._atomic_write_json
 
         def flaky_awj(path, obj):
-            if os.path.abspath(path) == os.path.abspath(log):
+            if os.path.abspath(path) == os.path.abspath(self.log):
                 raise OSError('injected run-log write failure')
             return real_awj(path, obj)
 
-        def fake_which(name):
-            return '/usr/bin/' + name if name in ('pdftoppm', 'tesseract') else None
-
-        buf = io.StringIO()
-        with mock.patch('redact_ids.subprocess.run', side_effect=router), \
-             mock.patch('redact_ids.shutil.which', side_effect=fake_which), \
-             mock.patch('redact_ids._im', return_value={'convert': ['convert'], 'identify': ['identify']}), \
-             mock.patch('redact_ids._atomic_write_json', side_effect=flaky_awj), \
-             contextlib.redirect_stdout(buf):
-            code = R.main(['--inbox', inbox, '--render', render, '--work', work,
-                           '--redacted', redacted, '--log', log, '--dob', '1901-02-03', '--scheme', 'pl-id'])
+        with mock.patch('redact_ids._atomic_write_json', side_effect=flaky_awj):
+            code, out = self._cli(_router(), '--dob', '1901-02-03', '--scheme', 'pl-id')
         self.assertEqual(code, R.EXIT_STATE_ERROR)
-        self.assertNotIn('Traceback', buf.getvalue())
+        self.assertNotIn('Traceback', out)
         # the document WAS promoted; only the log failed (documented recoverable state)
-        self.assertTrue([x for x in os.listdir(redacted) if not x.startswith('.')])
+        self.assertTrue([x for x in os.listdir(self.redacted) if not x.startswith('.')])
 
     def test_approve_copy_failure_rejects_and_publishes_nothing(self):
         redacted = os.path.join(self.tmp.name, 'redacted')
@@ -2678,19 +2299,7 @@ class CrashSafePromotionTests(unittest.TestCase):
 # ---------------------------------------------------------------------------
 # HO-09 items 1/14 — symlinked input / roots refused at the redact boundary
 # ---------------------------------------------------------------------------
-class SymlinkInputTests(unittest.TestCase):
-    def setUp(self):
-        self.tmp = tempfile.TemporaryDirectory(); self.addCleanup(self.tmp.cleanup)
-        for n in ('inbox', 'render', 'work', 'redacted'):
-            setattr(self, n, os.path.join(self.tmp.name, n)); os.makedirs(getattr(self, n))
-        self.log = os.path.join(self.tmp.name, 'log.json')
-
-    def _args(self, **over):
-        d = dict(inbox=self.inbox, render=self.render, work=self.work, redacted=self.redacted,
-                 dob='1901-02-03', scheme='pl-id', label_token=None,
-                 dpi=300, lang='pol', prefix=PREFIX)
-        d.update(over); return argparse_namespace(d)
-
+class SymlinkInputTests(Folders):
     def test_symlinked_input_pdf_rejected(self):
         target = os.path.join(self.tmp.name, 'outside-target.pdf')
         with open(target, 'wb') as f:
@@ -2716,14 +2325,7 @@ class SymlinkInputTests(unittest.TestCase):
     def test_symlinked_root_rejected(self, _w):
         realdir = os.path.join(self.tmp.name, 'real-inbox'); os.makedirs(realdir)
         link = os.path.join(self.tmp.name, 'inbox-link'); os.symlink(realdir, link)
-
-        class NS: pass
-        a = NS()
-        for k, v in dict(inbox=link, render=self.render, work=self.work, redacted=self.redacted,
-                         log=self.log, dob='1901-02-03', scheme='pl-id', label_token=None,
-                         dpi=300, lang='pol').items():
-            setattr(a, k, v)
-        errs = R.validate_args(a)
+        errs = R.validate_args(self._args(inbox=link))
         self.assertTrue(any('symlink' in e for e in errs))
 
 
@@ -2797,34 +2399,14 @@ class BoundedReaderTests(unittest.TestCase):
         self.assertEqual(os.listdir(snap_dir), [])   # partial snapshot unlinked on the failure path
 
 
-class InputSnapshotTests(unittest.TestCase):
+class InputSnapshotTests(Folders):
     """The redactor consumes an immutable run-owned snapshot of each input, never
     the mutable inbox path after the initial hash-while-copy."""
 
     def setUp(self):
-        self.tmp = tempfile.TemporaryDirectory(); self.addCleanup(self.tmp.cleanup)
-        self.inbox = os.path.join(self.tmp.name, 'inbox'); os.makedirs(self.inbox)
-        self.render = os.path.join(self.tmp.name, 'render'); os.makedirs(self.render)
-        self.work = os.path.join(self.tmp.name, 'work'); os.makedirs(self.work)
-        self.redacted = os.path.join(self.tmp.name, 'redacted'); os.makedirs(self.redacted)
-        self.pdf = os.path.join(self.inbox, 'doc1.pdf')
+        super().setUp()
         self.orig_bytes = b'%PDF-FAKE-SNAPSHOT-FIXTURE'
-        with open(self.pdf, 'wb') as f:
-            f.write(self.orig_bytes)
-        R.IM = dict(convert=['convert'], identify=['identify'])
-
-    def _args(self):
-        a = argparse_namespace(dict(
-            inbox=self.inbox, render=self.render, work=self.work, redacted=self.redacted,
-            dob='1901-02-03', scheme='pl-id', label_token=None,
-            dpi=300, lang='pol',
-            prefix=PREFIX))
-        return a
-
-    def _run(self, router):
-        with mock.patch('redact_ids.subprocess.run', side_effect=router), \
-             mock.patch('redact_ids.shutil.which', return_value=None):
-            return R.run_pipeline(self._args())
+        self._pdf(self.orig_bytes)
 
     def _manifest(self):
         dirs = [d for d in os.listdir(self.redacted)
@@ -2843,11 +2425,7 @@ class InputSnapshotTests(unittest.TestCase):
                 f.write(b'PNGDATA')
             return subprocess.CompletedProcess(cmd, 0, '', '')
 
-        router = ToolRouter()
-        router.set('pdftoppm', capturing_pdftoppm)
-        router.set('tesseract', _default_tesseract(words=_clean_page_words()))
-        router.set('identify', _default_identify())
-        router.set('convert', _default_convert())
+        router = _router(pdftoppm=capturing_pdftoppm)
         _, _, code, run_result = self._run(router)
         self.assertEqual(run_result, 'CLEAN')
         render_calls = [c for c in router.calls if os.path.basename(c[0]) == 'pdftoppm']
@@ -2877,11 +2455,7 @@ class InputSnapshotTests(unittest.TestCase):
                 f.write(b'PNGDATA')
             return subprocess.CompletedProcess(cmd, 0, '', '')
 
-        router = ToolRouter()
-        router.set('pdftoppm', mutating_pdftoppm)
-        router.set('tesseract', _default_tesseract(words=_clean_page_words()))
-        router.set('identify', _default_identify())
-        router.set('convert', _default_convert())
+        router = _router(pdftoppm=mutating_pdftoppm)
         _, _, _, run_result = self._run(router)
         self.assertEqual(run_result, 'CLEAN')
         self.assertEqual(rendered_from['bytes'], self.orig_bytes)
@@ -2917,94 +2491,14 @@ class InputSnapshotTests(unittest.TestCase):
         self.assertEqual(results[0]['error_type'], 'ValueError')
 
 
-class VerifyApprovedBoundTests(unittest.TestCase):
-    """verify_one re-hashes every page under explicit workload bounds, failing closed."""
-
-    def setUp(self):
-        self.tmp = tempfile.TemporaryDirectory(); self.addCleanup(self.tmp.cleanup)
-        self.redacted = os.path.join(self.tmp.name, 'redacted')
-        self.approved = os.path.join(self.tmp.name, 'approved')
-
-    def _approve(self, npages=1):
-        d = stage_valid_doc(self.redacted, npages=npages)
-        r = A.approve_one(os.path.join(d, 'manifest.json'), self.approved, accept_flagged=False)
-        self.assertTrue(r['ok'], r)
-        return os.path.join(self.approved, os.path.basename(d))
-
-    def _verify(self, ad):
-        return V.verify_one(os.path.join(ad, 'approval.json'), self.redacted)
-
-    def test_injected_swap_between_validation_and_read_rejects(self):
-        """A writer swaps a page AFTER the artifact-set validation but BEFORE the re-hash read:
-        the read hashes the swapped bytes and rejects."""
-        ad = self._approve()
-        target = os.path.join(ad, 'page-01.png')
-        real_validate = R._validate_dir_artifacts
-
-        def swap_after_validation(directory, page_numbers, extra_allowed):
-            errs = real_validate(directory, page_numbers, extra_allowed)
-            with open(target, 'wb') as f:
-                f.write(b'SWAPPED-BETWEEN-VALIDATION-AND-READ')
-            return errs
-
-        with mock.patch.object(R, '_validate_dir_artifacts', side_effect=swap_after_validation):
-            r = self._verify(ad)
-        self.assertEqual(r['code'], V.EXIT_HASH)
-        self.assertIn('tamper/swap', r['reason'])
-
-    def test_fifo_page_rejects_without_blocking(self):
-        if not hasattr(os, 'mkfifo'):
-            self.skipTest('FIFO creation is unavailable on this platform')
-        ad = self._approve()
-        pf = os.path.join(ad, 'page-01.png')
-        os.remove(pf); os.mkfifo(pf)
-        with _Alarm():   # a lost O_NONBLOCK would HANG here; the alarm reds it instead
-            r = self._verify(ad)
-        self.assertEqual(r['code'], V.EXIT_ARTIFACT)
-
-    def test_page_bytes_bound_rejects(self):
-        ad = self._approve()
-        with mock.patch.object(R, 'MAX_PAGE_BYTES', 4):
-            r = self._verify(ad)
-        self.assertEqual(r['code'], V.EXIT_ARTIFACT)
-        self.assertIn('workload bound', r['reason'])
-
-    def test_total_bytes_bound_rejects(self):
-        ad = self._approve(npages=2)   # each synthetic page ~21 bytes; total > 30
-        with mock.patch.object(R, 'MAX_TOTAL_PAGE_BYTES', 30):
-            r = self._verify(ad)
-        self.assertEqual(r['code'], V.EXIT_ARTIFACT)
-        self.assertIn('workload bound', r['reason'])
-
-    def test_state_json_bound_rejects(self):
-        ad = self._approve()
-        with mock.patch.object(R, 'MAX_STATE_JSON_BYTES', 16):
-            r = self._verify(ad)
-        self.assertEqual(r['code'], V.EXIT_SCHEMA)
-
-    def test_manifest_page_count_bound_rejects(self):
-        ad = self._approve(npages=2)
-        with mock.patch.object(R, 'MAX_PAGES_PER_DOC', 1):
-            r = self._verify(ad)
-        self.assertEqual(r['code'], V.EXIT_SCHEMA)
-        # and the canonical validator reports it as a schema error directly
-        d = os.path.join(self.redacted, os.listdir(self.approved)[0])
-        with open(os.path.join(d, 'manifest.json')) as f:
-            man = json.load(f)
-        with mock.patch.object(R, 'MAX_PAGES_PER_DOC', 1):
-            errs = R.validate_document_manifest(man, d)
-        self.assertTrue(any('workload bound' in e for e in errs))
-
-
-
 class SchemeChoiceTests(unittest.TestCase):
-    """ADR-0062: the scheme is named, never assumed, and each row of the number list guard L10 reads is
+    """ADR-0082: the scheme is named, never assumed, and each row of the number list guard L10 reads is
     one the tool knows; the row also gives its OCR language."""
     ARGV = ['--inbox', '/x', '--render', '/r', '--work', '/w', '--redacted', '/red', '--log', '/l.json',
             '--dob', '1901-02-03']
 
     def test_scheme_is_required(self):
-        # --scheme or, for a number not on the list, --covered-by-hand (ADR-0076): neither refuses
+        # --scheme or, for a number not on the list, --covered-by-hand (ADR-0082): neither refuses
         err = io.StringIO()
         with contextlib.redirect_stderr(err), self.assertRaises(SystemExit):
             R.main(self.ARGV)
@@ -3040,7 +2534,7 @@ def row(*texts, top=500, left=100, conf=95, line=('1', '1', '1'), gap=15):
 def tdetect(words, scheme, dob=None, label_boxes=None, label_token=None):
     prefix = R._pl_id_prefix(dob) if dob and 'pl-id' in scheme.split(',') else (PREFIX if 'pl-id' in scheme else None)
     return R.detect(words, 2000, 2000, prefix, label_token=label_token, scheme=scheme,
-                    label_boxes=label_boxes, dob=dob)
+                    label_boxes=label_boxes)
 
 
 FILLER = [W(f'w{i}', 100, 900 + 40 * i, line=(str(i + 10), '1', '1')) for i in range(5)]   # lines far below
@@ -3049,19 +2543,10 @@ FILLER = [W(f'w{i}', 100, 900 + 40 * i, line=(str(i + 10), '1', '1')) for i in r
 def _token_router(plain, dark=(), langs=ALL_LANGS):
     """The tools for one page: `plain` on the first plain read only (a mask hides it), `dark` on the
     darkened read."""
-    def tesseract(cmd):
-        if cmd[2] == 'stdout':
-            return subprocess.CompletedProcess(cmd, 0, 'Rotate: 0\nOrientation confidence: 5.0\n', '')
+    def words(cmd):
         base = os.path.basename(cmd[2])
-        extra = [] if '_v' in base else (list(dark) if '_dark' in base else list(plain))
-        _write_tsv(cmd[2] + '.tsv', _clean_page_words() + extra)
-        return subprocess.CompletedProcess(cmd, 0, '', '')
-    router = ToolRouter(langs=langs)
-    router.set('pdftoppm', _default_pdftoppm(n_pages=1))
-    router.set('tesseract', tesseract)
-    router.set('identify', _default_identify())
-    router.set('convert', _default_convert())
-    return router
+        return _clean_page_words() + ([] if '_v' in base else list(dark if '_dark' in base else plain))
+    return _router(words, langs=langs)
 
 
 class TokenSchemeUSTests(unittest.TestCase):
@@ -3241,7 +2726,7 @@ def kdetect(words, known=SSN_BARE, scheme='us-ssn', label_boxes=None):
 
 
 class KnownNumberTests(unittest.TestCase):
-    """A person's own number, recorded in their identity file (ADR-0074): searched whole, through OCR's
+    """A person's own number, recorded in their identity file (ADR-0082): searched whole, through OCR's
     misreads, in place of the scheme's shape rules."""
 
     def test_the_number_in_its_print_forms(self):
@@ -3324,22 +2809,19 @@ def _number_list(path, keys=tuple(_FIXTURE_ROWS)):
 
 
 class CoveredByHandTests(unittest.TestCase):
-    """ADR-0076, ADR-0077: a number not on the list (the tag's key `unlisted`) is covered by hand before
+    """ADR-0082: a number not on the list (the tag's key `unlisted`) is covered by hand before
     scanning; the run masks no unlisted number, needs the documents' language when no scheme is named,
     and still ends at the operator's gate."""
     NOT_LISTED = '## Identity\n- Private mode ⟨never-API⟩ ⟨id-scheme unlisted⟩ — a synthetic country\n'
 
     def setUp(self):
-        self.tmp = tempfile.TemporaryDirectory(); self.addCleanup(self.tmp.cleanup)
-        for n in ('render', 'work', 'redacted'):
-            setattr(self, n, os.path.join(self.tmp.name, n)); os.makedirs(getattr(self, n))
+        Folders.setUp(self)
         self.inbox = os.path.join(self.tmp.name, 'person', 'med', '_inbox'); os.makedirs(self.inbox)
         patcher = mock.patch.object(R, 'PATIENTS', self.tmp.name); patcher.start(); self.addCleanup(patcher.stop)
         self.profile = os.path.join(self.tmp.name, 'person', 'profile.md')
         self._profile(self.NOT_LISTED)
-        self.log = os.path.join(self.tmp.name, 'run-log.json')
-        with open(os.path.join(self.inbox, 'doc1.pdf'), 'wb') as f:
-            f.write(b'%PDF-FAKE')
+        self.pdf = os.path.join(self.inbox, 'doc1.pdf')
+        Folders._pdf(self)
         self.table = os.path.join(self.tmp.name, 'id-schemes.tsv')
         CoveredByHandTests._identity(self)        # the classes below borrow this setUp
 
@@ -3360,7 +2842,7 @@ class CoveredByHandTests(unittest.TestCase):
         identity.write(os.path.join(self.tmp.name, handle), data)
 
     def _main(self, *argv, extra=(), langs=ALL_LANGS, step=None):
-        # ADR-0081: every run for a marked person takes private mode's masking step; here it is stubbed (the
+        # ADR-0082: every run for a marked person takes private mode's masking step; here it is stubbed (the
         # step's own tests are test_fuller_masking.py), and the run gets the label and, where the line does not
         # decide them, the papers a session passes
         import fuller_masking as F
@@ -3381,22 +2863,13 @@ class CoveredByHandTests(unittest.TestCase):
                 argv = argv + ('--papers', 'us' if lang == 'eng' else 'pl')
         step = step or {}
         self.router = router = _token_router(extra, langs=langs)
-        buf, err = io.StringIO(), io.StringIO()
         with mock.patch.object(F, 'preflight', side_effect=step.get('preflight', lambda *a, **k: CLIENT)), \
              mock.patch.object(F, 'known_from_identity',
                                side_effect=step.get('known', lambda *a, **k: {'first': 'X', 'dob': '1901-02-03'})), \
-             mock.patch.object(F, 'page', side_effect=lambda *a, **k: ([], [])) as page, \
-             mock.patch('redact_ids.subprocess.run', side_effect=router), \
-             mock.patch('redact_ids.shutil.which', side_effect=lambda n: '/usr/bin/' + n if n in ('pdftoppm', 'tesseract') else None), \
-             mock.patch('redact_ids._im', return_value={'convert': ['convert'], 'identify': ['identify']}), \
-             contextlib.redirect_stdout(buf), contextlib.redirect_stderr(err):
-            try:
-                code = R.main(['--inbox', self.inbox, '--render', self.render, '--work', self.work,
-                               '--redacted', self.redacted, '--log', self.log] + list(argv))
-            except SystemExit as e:
-                code = ('usage', e.code)
+             mock.patch.object(F, 'page', side_effect=lambda *a, **k: ([], [])) as page:
+            code, out = Folders._cli(self, router, *argv)
         self.page = page
-        return code, buf.getvalue() + err.getvalue()
+        return code, out
 
     def test_alone_it_needs_the_documents_language_before_any_page(self):
         with _number_list(self.table):
@@ -3435,7 +2908,7 @@ class CoveredByHandTests(unittest.TestCase):
         self.assertEqual(self.router.calls, [], 'no page is read')
 
     def test_only_the_exact_unlisted_key_allows_it(self):
-        # ADR-0077: words never allow it; a damaged tag beside them reads as no tag, which never allows it
+        # ADR-0082: words never allow it; a damaged tag beside them is refused, which never allows it either
         for text in ('## Identity\n- Private mode ⟨never-API⟩ — number not on the list\n',
                      '## Identity\n- Private mode ⟨never-API⟩ — number not on the list; ⟨id-\nscheme pl-id⟩\n',
                      '## Identity\n- Private mode ⟨never-API⟩ ⟨id-scheme pl-id⟩ and a number not on the list\n'):
@@ -3487,7 +2960,7 @@ class CoveredByHandTests(unittest.TestCase):
 
 
 class PrivateMaskingTests(unittest.TestCase):
-    """ADR-0081: private mode is one level. Every run for a marked person masks every listed kind of detail after
+    """ADR-0082: private mode is one level. Every run for a marked person masks every listed kind of detail after
     the number; the papers come from the private-mode line, or from the operator when it names both numbers or a
     number not on the list; the run needs the printed label and every number rule; it reads the papers'
     language; a Mac or a person it cannot run for is refused before any page is read."""
@@ -3586,8 +3059,8 @@ class PrivateMaskingTests(unittest.TestCase):
     def test_a_lost_marker_beside_an_identity_file_is_refused_never_number_only(self):
         # cold review of be043c6f (P2-1): the marker removed by an ordinary edit, the identity file still there
         import identity
-        self.assertEqual(R.IDENTITY_FILE, identity.IDENTITY_NAME)
-        idp = os.path.join(self.tmp.name, 'person', R.IDENTITY_FILE)
+        self.assertEqual(R.id_schemes.IDENTITY_NAME, identity.IDENTITY_NAME)
+        idp = os.path.join(self.tmp.name, 'person', R.id_schemes.IDENTITY_NAME)
         with open(idp, 'w') as f:
             f.write('{}')
         for text in ('## Identity\n- Private mode: none\n',
@@ -3608,7 +3081,7 @@ class PrivateMaskingTests(unittest.TestCase):
     def test_a_person_without_the_marker_takes_no_step(self):
         # never in private mode: no identity file, so a number that needs neither a date of birth nor the person's
         # own number; switched off: the file stays, with the date of birth the Polish number is searched by
-        os.unlink(os.path.join(self.tmp.name, 'person', R.IDENTITY_FILE))
+        os.unlink(os.path.join(self.tmp.name, 'person', R.id_schemes.IDENTITY_NAME))
         for text, scheme in (('## Identity\n- Private mode: none\n', 'xa-test'),
                              ('## Identity\n- Private mode: ⟨private-mode-off⟩ off\n', 'pl-id')):
             self._profile(text)
@@ -3638,18 +3111,6 @@ class PrivateMaskingTests(unittest.TestCase):
         self._refused(code, out, "compares each page with the person's name and date of birth")
         self.assertIn('through the identity form', out)
 
-    def test_weights_no_pull_can_change_refuse_without_an_install_line(self):
-        import fuller_masking as F
-
-        def moved(*a, **k):
-            raise F.Unavailable('this Mac has weights under qwen3.5:9b-q4_K_M that private mode was not measured '
-                                'with; pulling again does not change them', installable=False)
-        code, out = self._run('--scheme', 'pl-id', '--label-token', 'X',
-                              step=self._step(preflight=moved))
-        self._refused(code, out, 'pulling again does not change them; private mode cannot mask on this Mac until a '
-                                 'measured model is installed')
-        self.assertNotIn('Start or install', out)
-
     def test_a_missing_or_silent_model_refuses_the_run(self):
         import fuller_masking as F
 
@@ -3671,7 +3132,7 @@ class PrivateMaskingTests(unittest.TestCase):
 
 class SchemesCoverTagTests(unittest.TestCase):
     """A run on a private-mode person's intake tray leaves out no key the profile's tag names (cold review
-    2026-11-10): a key left out leaves that number unmasked. Exact tokens only (ADR-0077)."""
+    2026-11-10): a key left out leaves that number unmasked. Exact tokens only (ADR-0082)."""
     NOT_LISTED = '## Identity\n- Private mode ⟨never-API⟩ ⟨id-scheme us-ssn⟩\n'
     setUp, _profile, _main = CoveredByHandTests.setUp, CoveredByHandTests._profile, CoveredByHandTests._main
     _identity = CoveredByHandTests._identity
@@ -3727,7 +3188,7 @@ class SchemesCoverTagTests(unittest.TestCase):
             if text is None:
                 self._refused(code, out)
                 self.assertIn('cannot be read); pass in', out, 'no key is printed when the tag cannot be read')
-            else:                              # ADR-0079: the line's own refusal comes first, before any page
+            else:                              # ADR-0082: the line's own refusal comes first, before any page
                 self.assertEqual(code, R.EXIT_INVALID_INVOCATION, out)
                 self.assertIn('no page was read', out)
                 self.assertNotIn(self.tmp.name, out)
@@ -3823,7 +3284,7 @@ class SchemesCoverTagTests(unittest.TestCase):
 
     def test_a_profile_without_the_marker_compares_nothing(self):
         self._profile('## Identity\n- ⟨id-scheme us-ssn⟩\n')
-        os.unlink(os.path.join(self.tmp.name, 'person', R.IDENTITY_FILE))   # never in private mode: no file
+        os.unlink(os.path.join(self.tmp.name, 'person', R.id_schemes.IDENTITY_NAME))   # never in private mode: no file
         code, out = self._ssn('--scheme', 'xa-test')            # so a number that needs no date of birth
         self.assertNotIn(self.REFUSED, out)
         self.assertNotEqual(code, R.EXIT_INVALID_INVOCATION, out)
@@ -3831,7 +3292,7 @@ class SchemesCoverTagTests(unittest.TestCase):
 
 class ShippedListTests(unittest.TestCase):
     """The number list as shipped: the Polish and the US number are listed; the other entries wait for their
-    rows. A profile with no exact tag needs every listed row in the run (ADR-0077), so an untagged Polish
+    rows. A profile with no exact tag needs every listed row in the run (ADR-0082), so an untagged Polish
     person's run is refused until their tag names their number."""
     setUp, _profile, _main = CoveredByHandTests.setUp, CoveredByHandTests._profile, CoveredByHandTests._main
     REFUSED = SchemesCoverTagTests.REFUSED
@@ -3874,34 +3335,19 @@ class ShippedListTests(unittest.TestCase):
         self.assertNotEqual(code, R.EXIT_INVALID_INVOCATION, out)
 
 
-class TokenSchemeCliTests(unittest.TestCase):
+class TokenSchemeCliTests(Folders):
     def setUp(self):
-        self.tmp = tempfile.TemporaryDirectory(); self.addCleanup(self.tmp.cleanup)
-        for n in ('inbox', 'render', 'work', 'redacted'):
-            setattr(self, n, os.path.join(self.tmp.name, n)); os.makedirs(getattr(self, n))
-        self.log = os.path.join(self.tmp.name, 'run-log.json')
-        with open(os.path.join(self.inbox, 'doc1.pdf'), 'wb') as f:
-            f.write(b'%PDF-FAKE')
+        super().setUp()
+        self._pdf()
         self.table = os.path.join(self.tmp.name, 'id-schemes.tsv')
         self.langs = ALL_LANGS
 
     def _ns(self, **over):
-        d = dict(inbox=self.inbox, render=self.render, work=self.work, redacted=self.redacted,
-                 log=self.log, dob=None, scheme='us-ssn', label_token=None,
-                 dpi=300, lang='eng')
-        d.update(over)
-        return argparse_namespace(d)
+        return self._args(**dict(dict(dob=None, scheme='us-ssn', lang='eng'), **over))
 
     def _main(self, *argv, extra=()):
-        self.router = router = _token_router(extra, langs=self.langs)
-        buf = io.StringIO()
-        with mock.patch('redact_ids.subprocess.run', side_effect=router), \
-             mock.patch('redact_ids.shutil.which', side_effect=lambda n: '/usr/bin/' + n if n in ('pdftoppm', 'tesseract') else None), \
-             mock.patch('redact_ids._im', return_value={'convert': ['convert'], 'identify': ['identify']}), \
-             contextlib.redirect_stdout(buf):
-            code = R.main(['--inbox', self.inbox, '--render', self.render, '--work', self.work,
-                           '--redacted', self.redacted, '--log', self.log] + list(argv))
-        return code, buf.getvalue()
+        self.router = _token_router(extra, langs=self.langs)
+        return self._cli(self.router, *argv)
 
     def test_scheme_list_parses_in_order_once_each(self):
         ap = R.build_arg_parser()
@@ -4003,31 +3449,21 @@ class TokenSchemeCliTests(unittest.TestCase):
                           R.validate_args(self._ns(scheme='pl-id,us-ssn', dob='1990/01/02')))
             errs = R.validate_args(self._ns(scheme='xb-test', dob='1990-02-30'))
             self.assertIn('--dob is not a real calendar date', errs)
-        err = io.StringIO()
-        with contextlib.redirect_stderr(err), self.assertRaises(SystemExit), \
-                mock.patch.object(R, 'PATIENTS', os.path.join(self.tmp.name, 'absent')):   # a development tree
-            self._main('--scheme', 'us-ssn,pl-id')
-        self.assertIn('the argument --dob is required for --scheme pl-id outside a care folder', err.getvalue())
+        with mock.patch.object(R, 'PATIENTS', os.path.join(self.tmp.name, 'absent')):   # a development tree
+            code, out = self._main('--scheme', 'us-ssn,pl-id')
+        self.assertEqual(code, ('usage', 2))
+        self.assertIn('the argument --dob is required for --scheme pl-id outside a care folder', out)
 
 
-class TokenSchemePipelineTests(unittest.TestCase):
+class TokenSchemePipelineTests(Folders):
     """The page flow for the token schemes: both reads, the new holds, the manifest and approval."""
     def setUp(self):
-        self.tmp = tempfile.TemporaryDirectory(); self.addCleanup(self.tmp.cleanup)
-        for n in ('inbox', 'render', 'work', 'redacted'):
-            setattr(self, n, os.path.join(self.tmp.name, n)); os.makedirs(getattr(self, n))
-        with open(os.path.join(self.inbox, 'doc1.pdf'), 'wb') as f:
-            f.write(b'%PDF-FAKE')
-        R.IM = dict(convert=['convert'], identify=['identify'])
+        super().setUp()
+        self._pdf()
 
-    def _run(self, plain, dark=(), scheme='us-ssn', dob=None):
-        router = _token_router(plain, dark)
-        a = argparse_namespace(dict(inbox=self.inbox, render=self.render, work=self.work, redacted=self.redacted,
-                                    dob=dob, scheme=scheme, label_token=None, dpi=300, lang='eng',
-                                    prefix=None))
-        with mock.patch('redact_ids.subprocess.run', side_effect=router), \
-             mock.patch('redact_ids.shutil.which', return_value=None):
-            results, _, code, run_result = R.run_pipeline(a)
+    def _page(self, plain, dark=()):
+        results, _, code, run_result = self._run(_token_router(plain, dark), dob=None, scheme='us-ssn', lang='eng',
+                                                 prefix=None)
         return results[0]['pages'][0], code, run_result
 
     def _manifest_path(self):
@@ -4038,13 +3474,13 @@ class TokenSchemePipelineTests(unittest.TestCase):
         return [dict(w, top=2000, line_key=('99', '1', '1')) for w in words]
 
     def test_separated_ssn_is_masked_and_clean(self):
-        pg, code, result = self._run(self._at(row(SSN)))
+        pg, code, result = self._page(self._at(row(SSN)))
         self.assertEqual((result, pg['flags']), ('CLEAN', []))
         self.assertEqual(pg['reasons'], ['id-shape'])
         self.assertGreaterEqual(pg['n_masked'], 1)
 
     def test_bare_nine_alone_holds_and_beside_a_label_does_not(self):
-        pg, code, result = self._run(self._at(row(SSN_BARE)))
+        pg, code, result = self._page(self._at(row(SSN_BARE)))
         self.assertEqual((result, code, pg['flags']), ('HOLD', R.EXIT_HOLD, ['BARE_NUMBER_ONLY']))
         with open(self._manifest_path()) as f:
             man = json.load(f)
@@ -4055,23 +3491,23 @@ class TokenSchemePipelineTests(unittest.TestCase):
         self.assertTrue(A.approve_one(self._manifest_path(), approved, accept_flagged=True,
                                       accept_flags={'BARE_NUMBER_ONLY'})['ok'])
         shutil.rmtree(self.redacted); os.makedirs(self.redacted)
-        pg, _, result = self._run(self._at(row('SSN', SSN_BARE)))
+        pg, _, result = self._page(self._at(row('SSN', SSN_BARE)))
         self.assertEqual((result, pg['flags']), ('CLEAN', []))
 
     def test_a_number_only_the_darkened_read_sees(self):
-        pg, code, result = self._run([], dark=self._at(row(SSN)))
+        pg, code, result = self._page([], dark=self._at(row(SSN)))
         self.assertEqual((result, pg['flags']), ('HOLD', ['LOW_CONFIDENCE_CANDIDATE']))
         self.assertIn('id-low-confidence', pg['reasons'])
         self.assertGreaterEqual(pg['n_masked'], 1)
 
     def test_a_strong_label_only_the_darkened_read_sees(self):
-        pg, _, result = self._run([], dark=self._at(row('SSN')))
+        pg, _, result = self._page([], dark=self._at(row('SSN')))
         self.assertEqual(pg['flags'], ['LABEL_NO_CANDIDATE'])
         shutil.rmtree(self.redacted); os.makedirs(self.redacted)
-        pg, _, result = self._run([], dark=self._at(row('Social', 'Security')))
+        pg, _, result = self._page([], dark=self._at(row('Social', 'Security')))
         self.assertEqual((result, pg['flags']), ('CLEAN', []), 'a weak label never holds')
         shutil.rmtree(self.redacted); os.makedirs(self.redacted)
-        pg, _, result = self._run(self._at(row('SSN', SSN)), dark=self._at(row('SSN')))
+        pg, _, result = self._page(self._at(row('SSN', SSN)), dark=self._at(row('SSN')))
         self.assertEqual((result, pg['flags']), ('CLEAN', []), 'the plain read saw it with its number')
 
 

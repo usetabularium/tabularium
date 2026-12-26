@@ -19,7 +19,7 @@ identity.
 What holds now: `_templates/handout-assets/README.md`, the header, tokens and change log of
 `handout.css`, the footer and build-QA of `render_handout.py`, `preview.css` for the screen preview
 (ADR-0058), `_templates/HANDOUT-RULES.md` (*Header, identity and footer*; *Rendering and visual
-style*) and the identity-scan comments in `checks/publish-skeleton.sh`.
+style*) and the identity-scan comments in `release/publish-skeleton.sh`.
 
 1. **One shared style and one render path for both audiences** (2026-07-05), in
    `_templates/handout-assets/`: `handout.css` is the single source of truth for the PDF's look,

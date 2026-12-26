@@ -23,22 +23,26 @@ The first run on a new Mac follows `SETUP.md` at the repository root, which come
 2. Add them to the roster in `patients/README.md` (local-only), never to `CLAUDE.md` (ADR-0007),
    each with any blood relative also on it: handle and role ("parent", "half-sibling, same parent"),
    as the operator states it, never inferred.
-3. Private mode (ADR-0029, ADR-0081) is an early experiment. Mention it once, in one neutral line:
+3. Private mode (ADR-0029, ADR-0082) is an early experiment. Mention it once, in one neutral line:
    "An experimental private mode can mask the person's national number and other personal details on
    their documents and in their record, on this Mac, from when it is turned on; ask if you want it."
    Never set it on your own: set it only when the operator asks for it for this person, in their own
    words. With no request, the profile's private-mode line reads `— none`: skip the rest of this step.
    On a request, read `tools/private-mode/README.md` before any page of theirs is opened and say once
    that it is experimental and what it does not protect (*What it does not protect*). Then get this Mac
-   its tools: ask in plain words what language the person's documents are in. Papers that are neither
+   its tools: ask once, in plain words, which number the person's papers print, naming each number on
+   the list (*Which number*); that answer gives both the setup's language and the line's tag, so ask
+   neither again. Papers that are neither
    Polish nor US: ask the operator one plain question: private mode cannot mask these papers yet, and
    without it their documents reach the AI service unmasked; go ahead without it, or keep their
    documents out for now? Either way the line reads `— none`: skip the rest of this step. Otherwise
    first get one yes for what it installs (a language pack of about 650 MB, a local model of about
    6.6 GB, the barcode reader and Pillow), then run
-   `bash checks/setup-mac.sh private-mode <tesseract code>`, which installs only what is missing; its
+   `bash setup/setup-mac.sh private-mode <tesseract code>`, the code from that number's row in
+   `tools/private-mode/id-schemes.tsv` (a number off the list has no row: then ask the papers'
+   language), which installs only what is missing; its
    lines are handled as in `SETUP.md`, step 2. Only when the setup check passes, record their decision
-   in `profile.md` → Identity, with the tag naming which number their papers print (*Which number*); then the identity form. Then the operator records
+   in `profile.md` → Identity, with the tag naming that number; then the identity form. Then the operator records
    the person's details through the identity form (handle and name as in step 1), by
    `tools/private-mode/topics/kept-details.md` → *Recording the details*: name and date of birth
    always, and every other detail they know: relatives' and contacts' names, other ID and document

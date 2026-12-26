@@ -7,7 +7,7 @@ Four small skills for Claude Code. Each lives here as one `SKILL.md`.
 - **`/private`** declares a private-mode care session early, for one person whose identifier must
   never reach the AI; a session also takes that posture by itself from the profile marker.
   Experimental; read `tools/private-mode/README.md` first.
-- **`/update`** moves a care folder to a newer release with `checks/adopt-release.sh` and reports the
+- **`/update`** moves a care folder to a newer release with `setup/adopt-release.sh` and reports the
   outcome in plain words; the release notice at session start points to it. Only the operator types it;
   care checkouts only.
 - **`guard-admission`** is the admission test before adding or tightening any check, hook or gate.

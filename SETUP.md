@@ -9,7 +9,7 @@ built. They did not read this file and need not.
    the public copy for newer releases; if it fails: go on with what is here, and say so at step 5. Then
    check out the newest: `git checkout "$(git tag --list 'v*' --sort=-v:refname | head -n 1)"`;
    `git describe --tags --exact-match` names it.
-2. **The Mac.** `bash checks/setup-mac.sh` changes nothing and reports the Mac. Its `note:` lines go
+2. **The Mac.** `bash setup/setup-mac.sh` changes nothing and reports the Mac. Its `note:` lines go
    into the reply at step 5, without pausing for an answer. Something `MISSING`: say what and why,
    and ask once before installing it. An `in Terminal:` line needs a password or Apple's dialog: run
    it in the app's Terminal panel, say what they will see, wait, then run the check again.
@@ -17,7 +17,7 @@ built. They did not read this file and need not.
      the step again. Back again: hand over to a new session in the folder, as in step 5. Back in that
      one too: stop, and say the tools are installed but the app cannot find them yet, so this step
      waits for someone who knows the Mac.
-3. **Routine steps.** `bash checks/setup-mac.sh pre-approve`. The checks, snapshots and filing tools
+3. **Routine steps.** `bash setup/setup-mac.sh pre-approve`. The checks, snapshots and filing tools
    then run without asking; everything else still asks.
 4. Open the folder in Finder.
 5. **Move into the folder, before asking about anyone.** Records change only in a session in that

@@ -1,20 +1,20 @@
 #!/usr/bin/env bash
-# checks/setup-mac.sh — what a caregiver's Mac needs for Tabularium, and getting it there.
+# setup/setup-mac.sh — what a caregiver's Mac needs for Tabularium, and getting it there.
 #
 # Run by a session on a person's behalf (SETUP.md, _templates/INTAKE.md), which puts the lines below into plain
 # words. Base setup is git and Python; private mode's tools and the handout renderer come when first
 # needed. Nothing here touches a record, and nothing installs without the person's yes, which the
 # session asks for first.
 #
-# Usage:  checks/setup-mac.sh                       what this Mac has and what is missing. Changes nothing.
-#         checks/setup-mac.sh pre-approve           pre-approve the routine safe steps for this folder
-#         checks/setup-mac.sh private-mode <lang>   install private mode's tools, with the text-recognition
+# Usage:  setup/setup-mac.sh                        what this Mac has and what is missing. Changes nothing.
+#         setup/setup-mac.sh pre-approve            pre-approve the routine safe steps for this folder
+#         setup/setup-mac.sh private-mode <lang>    install private mode's tools, with the text-recognition
 #                                                   language of the person's documents (a tesseract code:
 #                                                   pol, deu, eng) plus English, and masking's local model
-#                                                   (about 6.6 GB), barcode reader and Pillow (ADR-0081)
-#         checks/setup-mac.sh private-mode-remove   remove masking's model, barcode reader and Pillow, once no
+#                                                   (about 6.6 GB), barcode reader and Pillow (ADR-0082)
+#         setup/setup-mac.sh private-mode-remove    remove masking's model, barcode reader and Pillow, once no
 #                                                   person here has private mode on
-#         checks/setup-mac.sh handouts              install what rendering a handout needs
+#         setup/setup-mac.sh handouts               install what rendering a handout needs
 # Exit:   0 = complete · 1 = something is missing or failed · 2 = stopped for the person: an
 #         `in Terminal:` line names a step needing a password or Apple's dialog, or a `restart:` line
 #         asks for the Claude app to be quit and reopened · 64 = bad usage.
@@ -28,7 +28,7 @@
 set -uo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)" || { echo "setup: cannot find the Tabularium folder" >&2; exit 1; }
-usage(){ echo "usage: checks/setup-mac.sh [pre-approve | private-mode <language code> | private-mode-remove | handouts]" >&2; exit 64; }
+usage(){ echo "usage: setup/setup-mac.sh [pre-approve | private-mode <language code> | private-mode-remove | handouts]" >&2; exit 64; }
 
 # Where Apple's placeholders sit, and Homebrew's two standard homes; replaced in the bites, whose stub
 # machines have neither.
@@ -37,7 +37,7 @@ BREW_DIRS="${SETUP_BREW_DIRS:-/opt/homebrew/bin /usr/local/bin}"
 BREW_INSTALL='/bin/bash -c "$(curl -fsSL https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh)"'
 # The Python the handout renderer's pinned packages install on (_templates/handout-assets/requirements-render.txt
 # is a freeze on it). Apple's Python 3.9 cannot install them. A change of pin changes this line.
-RENDER_PYTHON="python@3.14"
+RENDER_PYTHON="python@3.15"
 
 is_mac(){ [ "$(uname -s 2>/dev/null)" = "Darwin" ]; }
 not_mac(){ echo "setup: this is not a Mac — macOS is the only system Tabularium supports"; exit 1; }
@@ -173,7 +173,7 @@ private_mode(){
   command -v pdftoppm >/dev/null 2>&1 || want="$want poppler"
   command -v tesseract >/dev/null 2>&1 || want="$want tesseract"
   { command -v magick >/dev/null 2>&1 || { command -v convert >/dev/null 2>&1 && command -v identify >/dev/null 2>&1; }; } || want="$want imagemagick"
-  command -v zbarimg >/dev/null 2>&1 || want="$want zbar"         # masking's barcode reader (ADR-0081)
+  command -v zbarimg >/dev/null 2>&1 || want="$want zbar"         # masking's barcode reader (ADR-0082)
   command -v ollama >/dev/null 2>&1 || want="$want ollama"        # masking's local model runs in it
   # shellcheck disable=SC2086
   brew_install $want
@@ -196,40 +196,31 @@ private_mode(){
   return 1
 }
 
-# masking's model: one of the two it was measured with (fuller_masking.MODELS). When this Mac has neither with its
-# measured weights, the second is pulled by its exact tag, never the plain one: on a Mac the plain tag can serve an
-# MLX build that fails the reply schema. Each manifest is read by name, never by listing the models.
+# masking's model: the measured qwen3.5:9b, installed piece by piece by digest (tools/private-mode/fetch_model.py),
+# since the registry's tag now serves other weights. It prints its own `ok` or `note:` line and needs no running
+# Ollama. The q4_K_M build earlier setups pulled stays accepted (fuller_masking.MODELS) but is never installed.
+# Any accepted model already here: nothing is fetched. A reading that names none, or cannot run, fetches.
 QWEN_TAGS="qwen3.5:9b qwen3.5:9b-q4_K_M"
-QWEN_PULL="qwen3.5:9b-q4_K_M"
 QWEN_STORE="${OLLAMA_MODELS:-$HOME/.ollama/models}/manifests/registry.ollama.ai/library/qwen3.5"
-measured_model(){   # prints "HAVE <tag>" when this Mac has one of the measured models with its weights
+measured_tags(){   # prints the tags whose manifests have their measured sha256, or NONE; nothing when it cannot run
   python3 - "$ROOT/tools/private-mode" 2>/dev/null <<'PY'
 import sys
 sys.path.insert(0, sys.argv[1])
 import fuller_masking as F
 c = F.OllamaClient()
-print(next(("HAVE " + m for m, d in F.MODELS if c.digest(m) == d), "NONE"))
+print(" ".join(m for m, d in F.MODELS if c.digest(m) == d) or "NONE")
 PY
 }
 ollama_up(){ command -v curl >/dev/null 2>&1 && curl --noproxy '*' -fsS -m 3 http://127.0.0.1:11434/api/version >/dev/null 2>&1; }
 masking_model(){
-  local have; have="$(measured_model)"
-  case "$have" in
-    "HAVE "*) return 0 ;;
-    NONE) ;;
-    *) echo "note: masking's own model check could not run, so no model was fetched — bash tools/private-mode/check-setup.sh says what is missing"; return 0 ;;
-  esac
-  if [ -f "$QWEN_STORE/${QWEN_PULL#*:}" ]; then   # pulling the same tag again fetches the same weights
-    echo "note: this Mac has weights under $QWEN_PULL that private mode was not measured with; pulling again does not change them; private mode cannot mask on this Mac until a measured model is installed"
-    return 0
-  fi
-  command -v ollama >/dev/null 2>&1 || return 0
-  if command -v curl >/dev/null 2>&1 && ! ollama_up; then
-    brew services start ollama >/dev/null 2>&1 || true
-    local i=0; while [ "$i" -lt 10 ] && ! ollama_up; do sleep 1; i=$((i+1)); done
-  fi
-  ollama_up || { echo "note: Ollama is not running, so its model was not fetched — open the Ollama app, then run this step again"; return 0; }
-  ollama pull "$QWEN_PULL" || echo "note: Ollama could not fetch $QWEN_PULL — its message is above"
+  local t ours have=""
+  ours=" $(measured_tags) "
+  for t in $QWEN_TAGS; do case "$ours" in *" $t "*) have="$t"; break ;; esac; done
+  if [ -n "$have" ]; then echo "ok      masking's model $have, the weights masking was measured with"
+  else python3 "$ROOT/tools/private-mode/fetch_model.py"; fi
+  # masking reaches the model through a running Ollama; the read-only check reports one that is not
+  command -v ollama >/dev/null 2>&1 && ! ollama_up && brew services start ollama >/dev/null 2>&1
+  return 0
 }
 # Pillow at the measured version, for the Python masking runs with; the install line comes from masking itself
 masking_pillow(){
@@ -257,11 +248,11 @@ PY
   esac
 }
 
-# ---- removing masking's tools, once no person here has private mode on (ADR-0081) ------------------
+# ---- removing masking's tools, once no person here has private mode on (ADR-0082) ------------------
 private_mode_remove(){
   local d st
   is_mac || not_mac
-  # every person folder, profile or not, asks the one rule (id_schemes.py --state, ADR-0081): only `off` or
+  # every person folder, profile or not, asks the one rule (id_schemes.py --state): only `off` or
   # `none` lets the tools go; `on`, or an answer that cannot be had, keeps them
   for d in "$ROOT"/patients/*/ "$ROOT"/patients/.[!.]*/ "$ROOT"/patients/..?*/; do
     [ -d "$d" ] || continue
@@ -277,13 +268,19 @@ private_mode_remove(){
   local removed="" kept="text recognition (the intake uses it)" failed=0
   rm_ok(){ removed="${removed:+$removed, }$1"; }
   rm_kept(){ kept="$kept; $1"; }
-  local t models=0
-  if [ -f "$QWEN_STORE/9b" ]; then
-    echo "note: the measured qwen3.5:9b cannot be downloaded again in this form; setup would then install the q4_K_M build, whose US figures are weaker"
-  fi
+  # only weights setup installed go, matched by their manifest's sha256, never by the tag alone: other weights
+  # under the same tag are the person's own
+  local t models=0 ours
+  ours="$(measured_tags)"
   for t in $QWEN_TAGS; do
     [ -f "$QWEN_STORE/${t#*:}" ] || continue
     models=1
+    case " $ours " in
+      *" $t "*) ;;
+      *) if [ -z "$ours" ]; then rm_kept "the local model $t (its weights could not be checked)"; failed=1
+         else rm_kept "the local model $t (not the weights private mode installs)"; fi
+         continue ;;
+    esac
     if command -v ollama >/dev/null 2>&1 && ollama rm "$t" >/dev/null 2>&1; then rm_ok "the local model $t"
     else rm_kept "the local model $t (Ollama could not remove it: open the Ollama app, then run this again)"; failed=1; fi
   done

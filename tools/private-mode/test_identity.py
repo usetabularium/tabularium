@@ -1,10 +1,11 @@
 #!/usr/bin/env python3
 """Synthetic suite for identity.py — private mode's identity file of kept details and age (ADR-0029,
-ADR-0075).
+ADR-0082).
 
 Synthetic persons only, in temp dirs. Besides the command itself it carries the marker bite: every
-consumer's marker constant is the same bytes, and the ownership locator and the read guard treat a
-private-mode person as such (guard L10's own bite lives in checks/selftest.sh).
+consumer's marker constant is the same bytes, and the ownership locator treats a private-mode person
+as such (the read guard's own matrix is tools/claude-hooks/test_registry_guard.py; guard L10's bite
+lives in checks/selftest.sh).
 
   python3 tools/private-mode/test_identity.py
   python3 -m unittest tools.private-mode.test_identity
@@ -77,6 +78,12 @@ class Tree:
         self.tmp.cleanup()
 
 
+def tree(tc, **kw):
+    t = Tree(**kw)
+    tc.addCleanup(t.close)
+    return t
+
+
 class Script:
     """Answers for the no-echo prompts, in order; records what the command printed."""
     def __init__(self, answers, confirms=()):
@@ -141,42 +148,18 @@ class MarkerBite(unittest.TestCase):
 
     def test_locator_withholds_a_private_mode_person(self):
         from tools.person_ownership import fsverify
-        t = Tree()
-        try:
-            self.assertEqual(fsverify.person_status(t.root, t.handle), 'private')
-            self.assertTrue(fsverify.private_mode_in_use(t.root))
-            self.assertEqual(fsverify.locator(t.root, t.handle, 'med/x.md', True), fsverify.WITHHELD_PRIVATE)
-            with open(os.path.join(t.pdir, 'profile.md'), 'w', encoding='utf-8') as fh:
-                fh.write(profile_text('- Private mode: none'))      # control: an unmarked person
-            self.assertEqual(fsverify.locator(t.root, t.handle, 'med/x.md', True), 'patients/szt-pm/med/x.md')
-        finally:
-            t.close()
-
-    def test_read_guard_refuses_a_private_mode_persons_original(self):
-        t = Tree()
-        try:
-            orig = os.path.join(t.pdir, 'med', '_inbox', '2026-09-30__lab__panel.jpg')
-            with open(orig, 'w') as fh:
-                fh.write('synthetic\n')
-            hook = os.path.join(ROOT, 'tools', 'claude-hooks', 'registry-read-guard.py')
-            env = dict(os.environ, CLAUDE_PROJECT_DIR=t.root, HOME=t.root)
-            payload = json.dumps({'tool_name': 'Read', 'tool_input': {'file_path': orig}, 'cwd': t.root})
-            p = subprocess.run([sys.executable, hook], input=payload.encode(), capture_output=True, env=env)
-            self.assertEqual(p.returncode, 2, p.stderr)
-            with open(os.path.join(t.pdir, 'profile.md'), 'w', encoding='utf-8') as fh:
-                fh.write(profile_text('- Private mode: none'))      # control: an unmarked person
-            p = subprocess.run([sys.executable, hook], input=payload.encode(), capture_output=True, env=env)
-            self.assertEqual(p.returncode, 0, p.stderr)
-        finally:
-            t.close()
+        t = tree(self)
+        self.assertEqual(fsverify.person_status(t.root, t.handle), 'private')
+        self.assertTrue(fsverify.private_mode_in_use(t.root))
+        self.assertEqual(fsverify.locator(t.root, t.handle, 'med/x.md', True), fsverify.WITHHELD_PRIVATE)
+        with open(os.path.join(t.pdir, 'profile.md'), 'w', encoding='utf-8') as fh:
+            fh.write(profile_text('- Private mode: none'))      # control: an unmarked person
+        self.assertEqual(fsverify.locator(t.root, t.handle, 'med/x.md', True), 'patients/szt-pm/med/x.md')
 
 
 class SetCommand(unittest.TestCase):
     def setUp(self):
-        self.t = Tree()
-
-    def tearDown(self):
-        self.t.close()
+        self.t = tree(self)
 
     def run_set(self, answers, only=None, confirms=()):
         s = Script(answers, confirms)
@@ -256,14 +239,10 @@ class SetCommand(unittest.TestCase):
                          ['2026-01-05', D.today().isoformat()])
 
     def test_needs_the_marker(self):
-        for line in ('- Private mode: none',):
-            t = Tree(line=line)
-            try:
-                with self.subTest(line=line), self.assertRaises(Refused):
-                    identity.cmd_set(t.root, t.handle, 'phones', *Script([]).fns())
-                self.assertFalse(os.path.lexists(os.path.join(t.pdir, identity.IDENTITY_NAME)))
-            finally:
-                t.close()
+        t = tree(self, line='- Private mode: none')
+        with self.assertRaises(Refused):
+            identity.cmd_set(t.root, t.handle, 'phones', *Script([]).fns())
+        self.assertFalse(os.path.lexists(os.path.join(t.pdir, identity.IDENTITY_NAME)))
 
     def test_bad_handles_refused(self):
         for h in ('', '.', '..', 'a/b', 'no-such-person'):
@@ -289,18 +268,10 @@ class SetCommand(unittest.TestCase):
         self.assertEqual(sorted(os.listdir(self.t.pdir)), sorted(['med', 'profile.md', identity.IDENTITY_NAME]))
 
     def test_failed_write_leaves_no_temporary_file_and_names_it_for_the_guard(self):
-        seen = []
-
-        def failing_replace(src, dst):
-            seen.append(os.path.basename(src))
-            raise OSError('synthetic failure')
-        real = identity.os.replace
-        identity.os.replace = failing_replace
-        try:
-            with self.assertRaises(OSError):
-                identity.write(self.t.pdir, identity.empty())
-        finally:
-            identity.os.replace = real
+        with mock.patch.object(identity.os, 'replace', side_effect=OSError('synthetic failure')) as replace, \
+             self.assertRaises(OSError):
+            identity.write(self.t.pdir, identity.empty())
+        seen = [os.path.basename(call.args[0]) for call in replace.call_args_list]
         # the read guard refuses any name ending in the identity file's name: an interrupted write's
         # temporary file must carry it, and a failed one must not stay behind
         self.assertEqual(len(seen), 1)
@@ -310,11 +281,8 @@ class SetCommand(unittest.TestCase):
 
 class Load(unittest.TestCase):
     def setUp(self):
-        self.t = Tree()
+        self.t = tree(self)
         self.path = os.path.join(self.t.pdir, identity.IDENTITY_NAME)
-
-    def tearDown(self):
-        self.t.close()
 
     def put(self, obj):
         with open(self.path, 'w', encoding='utf-8') as fh:
@@ -420,77 +388,59 @@ class Age(unittest.TestCase):
             identity.age_text(D(2026, 9, 30), D(2026, 9, 29))
 
     def test_command_prints_age_and_reference_date_only(self):
-        t = Tree()
-        try:
-            s = Script(twice('1901-02-23'))
-            identity.cmd_set(t.root, t.handle, 'dob', s.ask, s.confirm, s.tell)
-            out = Script([])
-            identity.cmd_age(t.root, t.handle, out.tell, on=D(2026, 9, 30))
-            self.assertEqual(out.printed(), 'age 125 years 7 months (reference date 2026-09-30)')
-            # the command line takes no reference date: chosen dates would bisect the date of birth
-            old, sys.stderr = sys.stderr, io.StringIO()
-            try:
-                rc = identity.main(['--root', t.root, 'age', t.handle, '--on', '2026-09-30'])
-            finally:
-                sys.stderr = old
-            self.assertEqual(rc, identity.EXIT_USAGE)
-        finally:
-            t.close()
+        t = tree(self)
+        s = Script(twice('1901-02-23'))
+        identity.cmd_set(t.root, t.handle, 'dob', s.ask, s.confirm, s.tell)
+        out = Script([])
+        identity.cmd_age(t.root, t.handle, out.tell, on=D(2026, 9, 30))
+        self.assertEqual(out.printed(), 'age 125 years 7 months (reference date 2026-09-30)')
+        # the command line takes no reference date: chosen dates would bisect the date of birth
+        with contextlib_quiet():
+            rc = identity.main(['--root', t.root, 'age', t.handle, '--on', '2026-09-30'])
+        self.assertEqual(rc, identity.EXIT_USAGE)
 
     def test_no_date_of_birth_refused(self):
-        t = Tree()
-        try:
-            with self.assertRaises(Refused):
-                identity.cmd_age(t.root, t.handle, Script([]).tell)
-        finally:
-            t.close()
+        t = tree(self)
+        with self.assertRaises(Refused):
+            identity.cmd_age(t.root, t.handle, Script([]).tell)
 
 
 class Status(unittest.TestCase):
     def test_reports_counts_never_values(self):
-        t = Tree()
-        try:
-            s = Script(FULL)
-            identity.cmd_set(t.root, t.handle, None, s.ask, s.confirm, s.tell)
-            out = Script([])
-            identity.cmd_status(t.root, t.handle, out.tell)
-            text = out.printed()
-            self.assertIn('kept from the AI besides the number: patient_names, dob, addresses, phones, emails', text)
-            self.assertIn('dob 1', text)
-            for v in SECRETS:
-                self.assertNotIn(v, text)
-            os.chmod(os.path.join(t.pdir, identity.IDENTITY_NAME), 0o644)
-            out = Script([])
-            identity.cmd_status(t.root, t.handle, out.tell)
-            self.assertIn('chmod 600', out.printed())
-        finally:
-            t.close()
+        t = tree(self)
+        s = Script(FULL)
+        identity.cmd_set(t.root, t.handle, None, s.ask, s.confirm, s.tell)
+        out = Script([])
+        identity.cmd_status(t.root, t.handle, out.tell)
+        text = out.printed()
+        self.assertIn('kept from the AI besides the number: patient_names, dob, addresses, phones, emails', text)
+        self.assertIn('dob 1', text)
+        for v in SECRETS:
+            self.assertNotIn(v, text)
+        os.chmod(os.path.join(t.pdir, identity.IDENTITY_NAME), 0o644)
+        out = Script([])
+        identity.cmd_status(t.root, t.handle, out.tell)
+        self.assertIn('chmod 600', out.printed())
 
     def test_a_lost_marker_beside_the_identity_file_reads_as_on(self):
         # the one rule (id_schemes.private_state): the identity file without a recorded switch-off keeps it on
-        t = Tree()
-        try:
-            s = Script(FULL)
-            identity.cmd_set(t.root, t.handle, None, s.ask, s.confirm, s.tell)
-            prof = os.path.join(t.pdir, 'profile.md')
-            with open(prof, encoding='utf-8') as fh:
-                text = fh.read()
-            with open(prof, 'w', encoding='utf-8') as fh:
-                fh.write(text.replace(identity.MARK, '').replace(identity.KEPT_SIGN, ''))
-            out = Script([])
-            identity.cmd_status(t.root, t.handle, out.tell)
-            self.assertIn('private-mode marker: absent, but the identity file keeps private mode on', out.printed())
-        finally:
-            t.close()
+        t = tree(self)
+        s = Script(FULL)
+        identity.cmd_set(t.root, t.handle, None, s.ask, s.confirm, s.tell)
+        prof = os.path.join(t.pdir, 'profile.md')
+        with open(prof, encoding='utf-8') as fh:
+            text = fh.read()
+        with open(prof, 'w', encoding='utf-8') as fh:
+            fh.write(text.replace(identity.MARK, '').replace(identity.KEPT_SIGN, ''))
+        out = Script([])
+        identity.cmd_status(t.root, t.handle, out.tell)
+        self.assertIn('private-mode marker: absent, but the identity file keeps private mode on', out.printed())
 
     def test_nothing_kept_without_an_identity_file(self):
-        t = Tree()
-        try:
-            out = Script([])
-            identity.cmd_status(t.root, t.handle, out.tell)
-            self.assertIn('kept from the AI besides the number: nothing (no identity file)', out.printed())
-        finally:
-            t.close()
+        t = tree(self)
+        out = Script([])
+        identity.cmd_status(t.root, t.handle, out.tell)
+        self.assertIn('kept from the AI besides the number: nothing (no identity file)', out.printed())
 
 
 def seeded(tree, dob=True, since=SINCE, **extra):
@@ -535,11 +485,8 @@ class Matcher(unittest.TestCase):
     """Whole values only, in the forms documents print them (control C2)."""
 
     def setUp(self):
-        self.t = Tree()
+        self.t = tree(self)
         self.pats = seeded(self.t)
-
-    def tearDown(self):
-        self.t.close()
 
     def hits(self, text, pats=None):
         return identity.residue(text, pats or self.pats)
@@ -583,16 +530,13 @@ class Matcher(unittest.TestCase):
             'Lorem Ipsam visits': 'other_names',
             'order 12345': 'case_numbers',
         }
-        t = Tree()
-        try:
-            pats = seeded(t, other_names=[{'given': 'Exämpla', 'family': 'Fäkename'}, {'given': 'Łorem', 'family': 'Ipsąm'}],
-                          case_numbers=['12345', '1234'])
-            for text, cls in cases.items():
-                with self.subTest(text=text):
-                    self.assertIn(cls, self.hits(text, pats))
-            self.assertEqual(self.hits('order 1234', pats), {})     # under five characters: not looked for
-        finally:
-            t.close()
+        t = tree(self)
+        pats = seeded(t, other_names=[{'given': 'Exämpla', 'family': 'Fäkename'}, {'given': 'Łorem', 'family': 'Ipsąm'}],
+                      case_numbers=['12345', '1234'])
+        for text, cls in cases.items():
+            with self.subTest(text=text):
+                self.assertIn(cls, self.hits(text, pats))
+        self.assertEqual(self.hits('order 1234', pats), {})     # under five characters: not looked for
 
     def test_does_not_fire(self):
         for text in ('Synthia came in', 'Dr Testperson (clinic)', 'dose 23.02 mg', '11901-02-235',
@@ -604,11 +548,8 @@ class Matcher(unittest.TestCase):
 
     def test_waiver_and_dob_exemption(self):
         self.assertEqual(self.hits('Synthia Testperson (pharmacist) ⟨not-an-id: verified 2026-10-01⟩'), {})
-        t = Tree()
-        try:
-            self.assertEqual(self.hits('born 23.02.1901', seeded(t, dob=False)), {})
-        finally:
-            t.close()
+        t = tree(self)
+        self.assertEqual(self.hits('born 23.02.1901', seeded(t, dob=False)), {})
 
     def test_substitute_replaces_every_form_and_keeps_waived_lines(self):
         text = ('Name: Synthia Testperson, born 23.02.1901\n'
@@ -621,6 +562,67 @@ class Matcher(unittest.TestCase):
         self.assertEqual(new.splitlines()[2], text.splitlines()[2])
         self.assertEqual(counts, {'patient_names': 1, 'dob': 1, 'phones': 1})
         self.assertEqual(self.hits(new), {})
+
+    def test_the_longest_matched_value_wins(self):
+        t = tree(self, handle='szt-overlap')
+        pats = seeded(t, id_numbers=['19010223AB12345'],
+                      other_names=[{'given': 'Synthia Ann', 'family': 'Testperson'}],
+                      emails=['synthia.ann.testperson@example.invalid'])
+        new, counts, refs = identity.substitute('ID 19010223AB12345; mail synthia.ann.testperson@example.invalid\n', pats)
+        self.assertEqual(new, 'ID ⟨withheld:id-number⟩; mail ⟨withheld:email⟩\n')
+        self.assertEqual(identity.residue(new, pats), {})
+
+    def test_numbers_never_match_inside_alphanumeric_fields(self):
+        t = tree(self, handle='szt-hex')
+        pats = seeded(t, case_numbers=['12345'])
+        pid = 'a12345' + 'bc' * 13
+        line = '- **Person record ID (local-only integrity key):** `%s`\n' % pid
+        self.assertEqual(identity.residue('ref a12345bc and %s' % line, pats), {})
+        self.assertEqual(identity.substitute(line, pats)[0], line)
+        self.assertIn('case_numbers', identity.residue('case 12345.', pats))
+
+    def test_integrity_keys_are_never_matched(self):
+        t = tree(self, handle='szt-key')
+        pats = seeded(t, phones=['555 010 101'])
+        pid = 'a555010101' + 'bc' * 11
+        line = '- **Person record ID (local-only integrity key):** `%s`\n' % pid
+        self.assertEqual(identity.residue(line + 'sha256 %s\n' % ('0555010101' + 'f' * 54), pats), {})
+        self.assertEqual(identity.substitute(line, pats)[0], line)
+        self.assertIn('phones', identity.residue('tel 555 010 101', pats))
+
+    def test_values_holding_a_hex_run_are_still_found(self):
+        # certification review 2026-10-01: only a match strictly inside an integrity key is dropped
+        h = 'c0ffee' + '0123456789abcdef' * 2
+        t = tree(self, handle='szt-hexval')
+        pats = seeded(t, id_numbers=[h], emails=[h + '@example.invalid'], case_numbers=['ORD-' + h])
+        for text, cls in (('doc id %s' % h, 'id_numbers'), ('mail %s@example.invalid' % h, 'emails'),
+                          ('order ORD-%s' % h, 'case_numbers')):
+            with self.subTest(text=text):
+                self.assertIn(cls, identity.residue(text, pats))
+        self.assertEqual(identity.substitute('see Synthia_Testperson_%s.pdf\n' % h, pats)[2], 2)   # name and ID
+
+    def test_recall_kept_where_letters_touch_a_date_or_phone(self):
+        for text, cls in (('ur. 23.02.1901r.', 'dob'), ('1901-02-23T00:00:00Z', 'dob'),
+                          ('DOB23.02.1901', 'dob'), ('tel555010101', 'phones'), ('555-010-101ext', 'phones')):
+            with self.subTest(text=text):
+                self.assertIn(cls, identity.residue(text, self.pats))
+        self.assertEqual(identity.residue('id a19010223bc', self.pats), {})      # compact date stays bounded
+        t = Tree(handle='szt-phone')
+        try:                                      # a phone without a country code, glued to letters
+            self.assertIn('phones', identity.residue('tel601234567ext', seeded(t, phones=['601 234 567'])))
+        finally:
+            t.close()
+
+    def test_repeated_names_leave_no_fragment(self):
+        # Codex rereview 2026-10-01: the reverse-order pattern matched across the comma and the two
+        # whole names were dropped, leaving `Synthia ⟨…⟩ Testperson`
+        for line in ('Synthia Testperson, Synthia Testperson\n', '| Synthia Testperson | Synthia Testperson |\n',
+                     'Testperson Synthia Testperson\n'):
+            with self.subTest(line=line):
+                new, counts, refs = identity.substitute(line, self.pats)
+                self.assertNotIn('Synthia', new)
+                self.assertNotIn('Testperson', new)
+                self.assertEqual(identity.residue(new, self.pats), {})
 
 
 def ledger(tree, *records):
@@ -637,10 +639,7 @@ class Scope(unittest.TestCase):
     CUT = D(2026, 10, 1)
 
     def setUp(self):
-        self.t = Tree()
-
-    def tearDown(self):
-        self.t.close()
+        self.t = tree(self)
 
     def scope(self):
         return dict(scoped(self.t.pdir, self.CUT.isoformat()))
@@ -786,14 +785,21 @@ class Scope(unittest.TestCase):
         with self.assertRaises(Refused):
             self.scope()
 
+    def test_fact_check_sidecar_shares_its_units_seal(self):
+        unit = 'med/handouts/clinician/2026-10-30__clinic-a/'
+        stem = unit + '2026-10-30__handout-clinician__x'
+        put(self.t, stem + '.md', 'x')
+        put(self.t, stem + '.factcheck.md', 'checked for Synthia Testperson')
+        put(self.t, stem + '.attest.json', json.dumps({'timestamp': '2026-09-28T10:00:00+00:00'}))
+        s = dict(scoped(self.t.pdir))
+        self.assertNotIn(stem + '.md', s)
+        self.assertNotIn(stem + '.factcheck.md', s)
+
 
 class ScanAndSwap(unittest.TestCase):
     def setUp(self):
-        self.t = Tree()
+        self.t = tree(self)
         seeded(self.t)
-
-    def tearDown(self):
-        self.t.close()
 
     def findings(self):
         return identity.scan_tree(self.t.root)
@@ -852,12 +858,9 @@ class ScanAndSwap(unittest.TestCase):
         self.assertIn('without a profile', '\n'.join(self.findings()))
 
     def test_nothing_kept_person_untouched(self):
-        t = Tree(line=V1_LINE, handle='szt-number-only')
-        try:
-            put(t, 'medications.md', 'For Synthia Testperson\n')
-            self.assertEqual(identity.scan_tree(t.root), [])
-        finally:
-            t.close()
+        t = tree(self, line=V1_LINE, handle='szt-number-only')
+        put(t, 'medications.md', 'For Synthia Testperson\n')
+        self.assertEqual(identity.scan_tree(t.root), [])
 
     def test_swap_changes_the_working_record_only(self):
         with open(os.path.join(self.t.pdir, 'profile.md'), 'a', encoding='utf-8') as fh:
@@ -893,24 +896,17 @@ class ScanAndSwap(unittest.TestCase):
     def test_prose_configures_nothing(self):
         for line in ('- Private mode: none\n- note: we considered private-v2, maybe later',
                      V1_LINE + '\n- Level: private-v1 (the designated identifier only)'):
-            t = Tree(line=line, handle='szt-prose')
-            try:
-                with self.subTest(line=line):
-                    self.assertEqual(identity.scan_tree(t.root), [])
-            finally:
-                t.close()
+            t = tree(self, line=line, handle='szt-prose')
+            with self.subTest(line=line):
+                self.assertEqual(identity.scan_tree(t.root), [])
 
     def test_swap_keeps_line_endings_and_is_atomic(self):
         meds = os.path.join(self.t.pdir, 'medications.md')
         with open(meds, 'wb') as fh:
             fh.write(b'# Medications\r\nFor Synthia Testperson\r\n')
-        real = identity.os.replace
-        identity.os.replace = lambda a, b: (_ for _ in ()).throw(OSError('synthetic failure'))
-        try:
-            with self.assertRaises(Refused) as cm:
-                identity.cmd_swap(self.t.root, self.t.handle, Script([]).tell)
-        finally:
-            identity.os.replace = real
+        with mock.patch.object(identity.os, 'replace', side_effect=OSError('synthetic failure')), \
+             self.assertRaises(Refused) as cm:
+            identity.cmd_swap(self.t.root, self.t.handle, Script([]).tell)
         self.assertIn('run swap again', str(cm.exception))
         with open(meds, 'rb') as fh:
             self.assertEqual(fh.read(), b'# Medications\r\nFor Synthia Testperson\r\n')
@@ -920,38 +916,19 @@ class ScanAndSwap(unittest.TestCase):
             self.assertEqual(fh.read(), b'# Medications\r\nFor \xe2\x9f\xa8withheld:patient-name\xe2\x9f\xa9\r\n')
 
     def test_scan_crash_is_never_read_as_residue(self):
-        real = identity.scan_tree
-        identity.scan_tree = lambda root: [][1]
-        err, old = io.StringIO(), sys.stderr
-        sys.stderr = err
-        try:
+        err = io.StringIO()
+        with mock.patch.object(identity, 'scan_tree', side_effect=IndexError), contextlib.redirect_stderr(err):
             rc = identity.main(['--root', self.t.root, 'scan'])
-        finally:
-            identity.scan_tree, sys.stderr = real, old
         self.assertEqual(rc, identity.EXIT_REFUSED)
         self.assertIn('internal error', err.getvalue())
 
     def test_swap_refuses_without_marker_or_identity(self):
-        t = Tree(line='- Private mode: none', handle='szt-none')
-        try:
-            with self.assertRaises(Refused):
-                identity.cmd_swap(t.root, t.handle, Script([]).tell)
-        finally:
-            t.close()
+        t = tree(self, line='- Private mode: none', handle='szt-none')
+        with self.assertRaises(Refused):
+            identity.cmd_swap(t.root, t.handle, Script([]).tell)
         os.unlink(os.path.join(self.t.pdir, identity.IDENTITY_NAME))
         with self.assertRaises(Refused):
             identity.cmd_swap(self.t.root, self.t.handle, Script([]).tell)
-
-
-class CodexReview(unittest.TestCase):
-    """Regressions for the review of 2026-10-01 on the residue guard (each reproduced first)."""
-
-    def setUp(self):
-        self.t = Tree()
-        self.pats = seeded(self.t)
-
-    def tearDown(self):
-        self.t.close()
 
     def test_new_filing_counts_even_unconfirmed_and_migration_does_not(self):
         # end to end through the ownership tools: a migrated legacy source carries no filing date; a
@@ -977,59 +954,30 @@ class CodexReview(unittest.TestCase):
         f = identity.scan_tree(self.t.root)
         self.assertTrue(any('a transcription filed after that detail was recorded' in x for x in f), f)
 
-    def test_the_longest_matched_value_wins(self):
-        t = Tree(handle='szt-overlap')
-        try:
-            pats = seeded(t, id_numbers=['19010223AB12345'],
-                          other_names=[{'given': 'Synthia Ann', 'family': 'Testperson'}],
-                          emails=['synthia.ann.testperson@example.invalid'])
-            new, counts, refs = identity.substitute('ID 19010223AB12345; mail synthia.ann.testperson@example.invalid\n', pats)
-            self.assertEqual(new, 'ID ⟨withheld:id-number⟩; mail ⟨withheld:email⟩\n')
-            self.assertEqual(identity.residue(new, pats), {})
-        finally:
-            t.close()
 
-    def test_numbers_never_match_inside_alphanumeric_fields(self):
-        t = Tree(handle='szt-hex')
-        try:
-            pats = seeded(t, case_numbers=['12345'])
-            pid = 'a12345' + 'bc' * 13
-            line = '- **Person record ID (local-only integrity key):** `%s`\n' % pid
-            self.assertEqual(identity.residue('ref a12345bc and %s' % line, pats), {})
-            self.assertEqual(identity.substitute(line, pats)[0], line)
-            self.assertIn('case_numbers', identity.residue('case 12345.', pats))
-        finally:
-            t.close()
+class FileReferences(unittest.TestCase):
+    """A kept detail inside a file name or a link is a reference: counted, never swapped."""
 
-    def test_fact_check_sidecar_shares_its_units_seal(self):
-        unit = 'med/handouts/clinician/2026-10-30__clinic-a/'
-        stem = unit + '2026-10-30__handout-clinician__x'
-        put(self.t, stem + '.md', 'x')
-        put(self.t, stem + '.factcheck.md', 'checked for Synthia Testperson')
-        put(self.t, stem + '.attest.json', json.dumps({'timestamp': '2026-09-28T10:00:00+00:00'}))
-        s = dict(scoped(self.t.pdir))
-        self.assertNotIn(stem + '.md', s)
-        self.assertNotIn(stem + '.factcheck.md', s)
+    def setUp(self):
+        self.t = tree(self)
+        self.pats = seeded(self.t)
 
     def test_slashes_and_bold_are_not_file_references(self):
         # certification review 2026-10-01: a date, a flat number, a case number or Markdown bold is not
         # a file; the swap replaces them, and the scan's next step is the placeholder, not a rename
-        t = Tree(handle='szt-slash')
-        try:
-            seeded(t, addresses=['Example Street 12/3'], case_numbers=['KX/2026/00417'])
-            prof = os.path.join(t.pdir, 'profile.md')
-            with open(prof, 'a', encoding='utf-8') as fh:
-                fh.write('- born 23/02/1901; lives at Example Street 12/3; case KX/2026/00417\n'
-                         '- __Synthia Testperson__\n')
-            self.assertNotIn('rename', '\n'.join(identity.scan_tree(t.root)))
-            identity.cmd_swap(t.root, t.handle, Script([]).tell)
-            with open(prof, encoding='utf-8') as fh:
-                text = fh.read()
-            self.assertIn('- born ⟨withheld:date-of-birth⟩; lives at ⟨withheld:address⟩; case '
-                          '⟨withheld:case-number⟩\n- __⟨withheld:patient-name⟩__\n', text)
-            self.assertEqual(identity.scan_tree(t.root), [])
-        finally:
-            t.close()
+        t = tree(self, handle='szt-slash')
+        seeded(t, addresses=['Example Street 12/3'], case_numbers=['KX/2026/00417'])
+        prof = os.path.join(t.pdir, 'profile.md')
+        with open(prof, 'a', encoding='utf-8') as fh:
+            fh.write('- born 23/02/1901; lives at Example Street 12/3; case KX/2026/00417\n'
+                     '- __Synthia Testperson__\n')
+        self.assertNotIn('rename', '\n'.join(identity.scan_tree(t.root)))
+        identity.cmd_swap(t.root, t.handle, Script([]).tell)
+        with open(prof, encoding='utf-8') as fh:
+            text = fh.read()
+        self.assertIn('- born ⟨withheld:date-of-birth⟩; lives at ⟨withheld:address⟩; case '
+                      '⟨withheld:case-number⟩\n- __⟨withheld:patient-name⟩__\n', text)
+        self.assertEqual(identity.scan_tree(t.root), [])
 
     def test_link_targets_are_references_and_mid_text_folders_are_not(self):
         # certification nit 2026-10-01: any Markdown link target refuses; prose naming a folder does not
@@ -1043,17 +991,6 @@ class CodexReview(unittest.TestCase):
                 new, counts, refs = identity.substitute(line, self.pats)
                 self.assertEqual((refs, counts), (0, {'patient_names': 1}))
 
-    def test_repeated_names_leave_no_fragment(self):
-        # Codex rereview 2026-10-01: the reverse-order pattern matched across the comma and the two
-        # whole names were dropped, leaving `Synthia ⟨…⟩ Testperson`
-        for line in ('Synthia Testperson, Synthia Testperson\n', '| Synthia Testperson | Synthia Testperson |\n',
-                     'Testperson Synthia Testperson\n'):
-            with self.subTest(line=line):
-                new, counts, refs = identity.substitute(line, self.pats)
-                self.assertNotIn('Synthia', new)
-                self.assertNotIn('Testperson', new)
-                self.assertEqual(identity.residue(new, self.pats), {})
-
     def test_link_destination_with_parentheses_is_one_reference(self):
         for line in ('- [source](med/sources/2020-02-23__clinic__letter_(Synthia_Testperson).md)\n',
                      '- [source](<med/sources/letter Synthia Testperson.md>)\n',
@@ -1063,44 +1000,6 @@ class CodexReview(unittest.TestCase):
         self.assertEqual(identity.substitute('- see med/sources/letter_(Synthia_Testperson).md\n', self.pats)[2], 1)
         new = identity.substitute('- (Synthia Testperson) attended\n', self.pats)[0]
         self.assertEqual(new, '- (⟨withheld:patient-name⟩) attended\n')     # prose in parentheses is not a file
-
-    def test_integrity_keys_are_never_matched(self):
-        t = Tree(handle='szt-key')
-        try:
-            pats = seeded(t, phones=['555 010 101'])
-            pid = 'a555010101' + 'bc' * 11
-            line = '- **Person record ID (local-only integrity key):** `%s`\n' % pid
-            self.assertEqual(identity.residue(line + 'sha256 %s\n' % ('0555010101' + 'f' * 54), pats), {})
-            self.assertEqual(identity.substitute(line, pats)[0], line)
-            self.assertIn('phones', identity.residue('tel 555 010 101', pats))
-        finally:
-            t.close()
-
-    def test_values_holding_a_hex_run_are_still_found(self):
-        # certification review 2026-10-01: only a match strictly inside an integrity key is dropped
-        h = 'c0ffee' + '0123456789abcdef' * 2
-        t = Tree(handle='szt-hexval')
-        try:
-            pats = seeded(t, id_numbers=[h], emails=[h + '@example.invalid'], case_numbers=['ORD-' + h])
-            for text, cls in (('doc id %s' % h, 'id_numbers'), ('mail %s@example.invalid' % h, 'emails'),
-                              ('order ORD-%s' % h, 'case_numbers')):
-                with self.subTest(text=text):
-                    self.assertIn(cls, identity.residue(text, pats))
-            self.assertEqual(identity.substitute('see Synthia_Testperson_%s.pdf\n' % h, pats)[2], 2)   # name and ID
-        finally:
-            t.close()
-
-    def test_recall_kept_where_letters_touch_a_date_or_phone(self):
-        for text, cls in (('ur. 23.02.1901r.', 'dob'), ('1901-02-23T00:00:00Z', 'dob'),
-                          ('DOB23.02.1901', 'dob'), ('tel555010101', 'phones'), ('555-010-101ext', 'phones')):
-            with self.subTest(text=text):
-                self.assertIn(cls, identity.residue(text, self.pats))
-        self.assertEqual(identity.residue('id a19010223bc', self.pats), {})      # compact date stays bounded
-        t = Tree(handle='szt-phone')
-        try:                                      # a phone without a country code, glued to letters
-            self.assertIn('phones', identity.residue('tel601234567ext', seeded(t, phones=['601 234 567'])))
-        finally:
-            t.close()
 
     def test_swap_refuses_to_break_a_file_reference(self):
         prof = os.path.join(self.t.pdir, 'profile.md')
@@ -1137,18 +1036,13 @@ class Main(unittest.TestCase):
         self.assertIn('own terminal', err.getvalue())
 
     def test_usage(self):
-        err = io.StringIO()
-        old, sys.stderr = sys.stderr, err
-        try:
+        with contextlib_quiet():
             self.assertEqual(identity.main(['nope']), identity.EXIT_USAGE)
             self.assertEqual(identity.main(['set']), identity.EXIT_USAGE)
-        finally:
-            sys.stderr = old
-
 
 
 class IdSchemes(unittest.TestCase):
-    """The private-mode number list and the profile tag that names a person's schemes (ADR-0062)."""
+    """The private-mode number list and the profile tag that names a person's schemes (ADR-0082)."""
 
     def table(self, body):
         d = tempfile.TemporaryDirectory()
@@ -1212,7 +1106,7 @@ class IdSchemes(unittest.TestCase):
 
     def test_a_mistyped_tag_on_the_marker_line_is_refused_never_read_as_absent(self):
         t = S.load(self.table('aa\tl\t[0-9]{5}\tfirst\nbb\tl\tX[0-9]{3}\tsecond\n'))
-        # ADR-0079: one structural rule. Every ⟨…⟩ token on the marker line is read by its head and must be a known
+        # ADR-0082: one structural rule. Every ⟨…⟩ token on the marker line is read by its head and must be a known
         # tag in its exact form; an unknown head, a known head in another form, a second number tag or a bracket
         # that does not close on the line is refused
         for tail in (' ⟨id scheme bb⟩', ' ⟨id_scheme bb⟩', ' ⟨ID-Scheme bb⟩', ' ⟨idscheme bb⟩',
@@ -1269,20 +1163,20 @@ class IdSchemes(unittest.TestCase):
             self.assertIn('line %d of the profile' % n, str(cm.exception))
             self.assertNotIn('SECRETWORD', str(cm.exception))
         # the other refusals name their line too: repeated, unknown key, misplaced
-        for tail, extra, code, reader in ((' ⟨id-scheme aa⟩ ⟨id-scheme aa⟩', '', 'REPEATED', S.profile_schemes),
-                                          (' ⟨id-scheme zz⟩', '', 'UNKNOWN', S.profile_schemes),
-                                          ('', '- ⟨id-scheme aa⟩ SECRETWORD', 'MISPLACED', S.profile_schemes)):
+        for tail, extra, code in ((' ⟨id-scheme aa⟩ ⟨id-scheme aa⟩', '', 'REPEATED'),
+                                          (' ⟨id-scheme zz⟩', '', 'UNKNOWN'),
+                                          ('', '- ⟨id-scheme aa⟩ SECRETWORD', 'MISPLACED')):
             text = profile_text(V1_LINE + tail).replace(V1_LINE + tail, V1_LINE + tail + ('\n' + extra if extra else ''))
             lines = text.split('\n')
             n = lines.index(extra) + 1 if extra else next(i for i, l in enumerate(lines, 1) if S.MARK in l)
             with self.assertRaises(S.SchemeError, msg=code) as cm:
-                reader(text, t) if reader is S.profile_schemes else reader(text)
+                S.profile_schemes(text, t)
             self.assertEqual((cm.exception.code, cm.exception.line), (code, n))
             self.assertIn('line %d of the profile' % n, str(cm.exception))
             self.assertNotIn('SECRETWORD', str(cm.exception))
 
     def test_private_state_is_the_one_rule(self):
-        # ADR-0081: on = the marker, or the identity file without a recorded switch-off; off = the exact off token,
+        # ADR-0082: on = the marker, or the identity file without a recorded switch-off; off = the exact off token,
         # no marker and a real calendar day in the identity file
         off_line = '- Private mode: ⟨private-mode-off⟩ off since 2026-11-17\n'
         with tempfile.TemporaryDirectory() as d:
@@ -1340,11 +1234,11 @@ class IdSchemes(unittest.TestCase):
         self.assertEqual(cm.exception.code, 'UNKNOWN')
 
     def test_words_never_narrow_the_search(self):
-        # ADR-0077: only the exact tag decides; the phrase alone, or beside a damaged tag, searches every row
+        # ADR-0082: only the exact tag decides; the phrase alone searches every row
         t = S.load(self.table('aa\tl\t[0-9]{5}\tfirst\nbb\tl\tX[0-9]{3}\tsecond\n'))
         self.assertEqual(S.profile_schemes(profile_text(V1_LINE + ' — number not on the list (a synthetic country)'), t),
                          ['aa', 'bb'])
-        # a tag cut over two lines leaves a bracket open on the marker line: refused (ADR-0079), never read as no tag
+        # a tag cut over two lines leaves a bracket open on the marker line: refused (ADR-0082), never read as no tag
         with self.assertRaises(S.SchemeError) as cm:
             S.profile_schemes(profile_text(V1_LINE + ' — number not on the list; ⟨id-') + 'scheme bb⟩\n', t)
         self.assertEqual(cm.exception.code, 'BRACKET')
@@ -1412,8 +1306,7 @@ class IdSchemes(unittest.TestCase):
         self.assertEqual(raw.getvalue(), 'TAG aa,bb\nSHAPE ([0-9]{5})|(X[ \t]Y)\n'.encode('utf-8'))
 
     def test_identity_values_in_the_persons_shape_are_refused(self):
-        t = Tree()
-        self.addCleanup(t.close)
+        t = tree(self)
         shape = identity.id_shape(t.pdir)
         self.assertIsNotNone(identity.check_value('phones', '4' * 11, shape))
         self.assertIsNone(identity.check_value('phones', '444 444 444 44', shape))
@@ -1423,8 +1316,7 @@ class IdSchemes(unittest.TestCase):
             identity.id_shape(t.pdir)
 
     def test_a_byte_that_is_not_utf8_does_not_stop_the_shape(self):
-        t = Tree()
-        self.addCleanup(t.close)
+        t = tree(self)
         with open(os.path.join(t.pdir, 'profile.md'), 'ab') as fh:
             fh.write(b'- caf\xe9\n')
         self.assertTrue(identity.id_shape(t.pdir).search('4' * 11))
@@ -1467,10 +1359,18 @@ def no_open(path):
     return False
 
 
+def take(t, typed):
+    """The three steps in order: the blank form, the operator's typing, the session taking it."""
+    identity.cmd_form(t.root, t.handle, no_open, Script([]).tell)
+    operator_fills(identity.form_path(t.pdir), typed)
+    out = Script([])
+    identity.cmd_take_form(t.root, t.handle, out.tell)
+    return out
+
+
 class Form(unittest.TestCase):
     def tree(self, line=V1_LINE):
-        t = Tree(line=line)
-        self.addCleanup(t.close)
+        t = tree(self, line=line)
         return t, identity.form_path(t.pdir)
 
     def assert_no_value(self, text):
@@ -1507,7 +1407,7 @@ class Form(unittest.TestCase):
         self.assertFalse(os.path.lexists(path))
 
     def test_the_form_holds_a_slot_for_every_kind(self):
-        # ADR-0081: the command writes a slot for every kind the form offers; there is no choice to pass
+        # ADR-0082: the command writes a slot for every kind the form offers; there is no choice to pass
         text = identity.form_text('szt-pm')
         labels = [ln.partition(':')[0] for ln in text.splitlines() if ln and not ln.startswith('#')]
         self.assertEqual(labels, [label for label, cls, slot, n in identity.FORM_LINES for _ in range(n)])
@@ -1517,11 +1417,9 @@ class Form(unittest.TestCase):
         with open(path, encoding='utf-8') as fh:
             self.assertEqual(fh.read(), identity.form_text(t.handle))
 
-    def _taken(self, tail, typed, keep):
+    def _taken(self, tail, typed):
         t, path = self.tree(line=V1_LINE + tail)
-        identity.cmd_form(t.root, t.handle, no_open, Script([]).tell)
-        operator_fills(path, typed)
-        identity.cmd_take_form(t.root, t.handle, Script([]).tell)
+        take(t, typed)
         with open(os.path.join(t.pdir, 'profile.md'), 'rb') as fh:
             prof = fh.read()
         line = next(l for l in prof.decode('utf-8').splitlines() if identity.MARK in l)
@@ -1530,36 +1428,33 @@ class Form(unittest.TestCase):
     def test_the_swap_never_rewrites_a_tags_own_date(self):
         # Codex, last pass on 81cbf6c9 (P1): a kept case number 2026/12 rewrote the confirm tag's own date, the
         # form was taken and deleted, and then the reader refused the line
-        t, prof, line = self._taken(' ⟨confirm by 2026-12: obtain report⟩', {'other ID or document number': ['2026/12']},
-                                    ['id_numbers'])
+        t, prof, line = self._taken(' ⟨confirm by 2026-12: obtain report⟩', {'other ID or document number': ['2026/12']})
         self.assertIn('⟨confirm by 2026-12: obtain report⟩', line)
         self.assertEqual(S.profile_schemes(prof, S.load()), list(S.load()))
         self.assertEqual(identity.scan_tree(t.root), [])
 
     def test_the_swap_keeps_every_known_tags_fixed_part_and_reads_back(self):
-        cases = [  # (the line's tail, what the operator types, the kept class, what must stay on the line)
-            (' ⟨id-scheme pl-id⟩', {'relative or contact': ['Scheme / Id']}, ['other_names'], '⟨id-scheme pl-id⟩'),
-            (' ⟨confirm by 2026-12: call Fuller Masking⟩', {'relative or contact': ['Fuller / Masking']}, ['other_names'],
+        cases = [  # (the line's tail, what the operator types, what must stay on the line)
+            (' ⟨id-scheme pl-id⟩', {'relative or contact': ['Scheme / Id']}, '⟨id-scheme pl-id⟩'),
+            (' ⟨confirm by 2026-12: call Fuller Masking⟩', {'relative or contact': ['Fuller / Masking']},
              '⟨confirm by 2026-12: call ⟨withheld:other-name⟩⟩'),
-            (' ⟨consent: shared with Fuller Masking⟩', {'relative or contact': ['Fuller / Masking']}, ['other_names'],
+            (' ⟨consent: shared with Fuller Masking⟩', {'relative or contact': ['Fuller / Masking']},
              '⟨consent: shared with ⟨withheld:other-name⟩⟩'),
-            (' ⟨not-an-id: verified 2026-11-01⟩', {'other ID or document number': ['2026/11/01']}, ['id_numbers'],
+            (' ⟨not-an-id: verified 2026-11-01⟩', {'other ID or document number': ['2026/11/01']},
              '⟨not-an-id: verified 2026-11-01⟩'),
         ]
-        for tail, typed, keep, kept_on_line in cases:
+        for tail, typed, kept_on_line in cases:
             with self.subTest(tail=tail):
-                t, prof, line = self._taken(tail, typed, keep)
+                t, prof, line = self._taken(tail, typed)
                 self.assertIn(kept_on_line, line)
                 S.profile_schemes(prof, S.load())          # reads back, no refusal
 
     def test_a_swap_that_would_break_the_line_records_nothing(self):
         # cold review of 68816889 (finding 2): a kept value standing across a tag's closing bracket was swapped and the
         # bracket with it; the reader then refused the line after the form was gone
-        for tail, typed, keep in ((' ⟨consent: shared with Testowy⟩ Jan agreed', {'relative or contact': ['Jan / Testowy']},
-                                   ['other_names']),
-                                  (' ⟨confirm by 2026-12: call Testowy⟩ Jan', {'relative or contact': ['Jan / Testowy']},
-                                   ['other_names']),
-                                  (' ⟨confirm by 2026-12: phone 600 100⟩ 200', {'phone': ['600 100 200']}, ['phones'])):
+        for tail, typed in ((' ⟨consent: shared with Testowy⟩ Jan agreed', {'relative or contact': ['Jan / Testowy']}),
+                            (' ⟨confirm by 2026-12: call Testowy⟩ Jan', {'relative or contact': ['Jan / Testowy']}),
+                            (' ⟨confirm by 2026-12: phone 600 100⟩ 200', {'phone': ['600 100 200']})):
             with self.subTest(tail=tail):
                 t, path = self.tree(line=V1_LINE + tail)
                 prof = os.path.join(t.pdir, 'profile.md')
@@ -1579,10 +1474,7 @@ class Form(unittest.TestCase):
     def test_taking_the_form_swaps_the_working_record_in_the_same_step(self):
         t, path = self.tree()
         put(t, 'medications.md', 'Prescribed for Synthia Testperson, tel. +00 555 010 101\n')
-        identity.cmd_form(t.root, t.handle, no_open, Script([]).tell)
-        operator_fills(path, TYPED)
-        out = Script([])
-        identity.cmd_take_form(t.root, t.handle, out.tell)
+        out = take(t, TYPED)
         with open(os.path.join(t.pdir, 'medications.md'), encoding='utf-8') as fh:
             self.assertEqual(fh.read(), 'Prescribed for ⟨withheld:patient-name⟩, tel. ⟨withheld:phone⟩\n')
         self.assertIn('medications.md: patient_names 1 · phones 1', out.printed())
@@ -1608,9 +1500,7 @@ class Form(unittest.TestCase):
 
     def test_the_sign_goes_on_the_private_mode_line_even_when_no_detail_stands_in_the_profile(self):
         t, path = self.tree()
-        identity.cmd_form(t.root, t.handle, no_open, Script([]).tell)
-        operator_fills(path, {'phone': ['+00 555 010 101']})
-        identity.cmd_take_form(t.root, t.handle, Script([]).tell)
+        take(t, {'phone': ['+00 555 010 101']})
         prof = os.path.join(t.pdir, 'profile.md')
         with open(prof, encoding='utf-8') as fh:
             text = fh.read()
@@ -1630,17 +1520,13 @@ class Form(unittest.TestCase):
         self.assertIn('lacks the kept-details sign', '\n'.join(identity.scan_tree(t.root)))
 
     def test_a_name_the_handle_spells_is_kept_with_a_warning(self):
-        # ADR-0081 (operator, 2026-11-17): stated, not blocked. The name is kept for masking's comparison only:
+        # ADR-0082 (operator, 2026-11-17): stated, not blocked. The name is kept for masking's comparison only:
         # never replaced in the record, never reported by the scan, since every path names it
-        t = Tree(handle='synthia-testperson')
-        self.addCleanup(t.close)
+        t = tree(self, handle='synthia-testperson')
         path = identity.form_path(t.pdir)
         with open(os.path.join(t.pdir, 'medications.md'), 'w', encoding='utf-8') as fh:
             fh.write('# Medications\n- seen in patients/synthia-testperson/ by Synthia Testperson\n')
-        identity.cmd_form(t.root, t.handle, no_open, Script([]).tell)
-        operator_fills(path, {'name': ['Synthia / Testperson'], 'phone': ['555 010 999']})
-        out = Script([])
-        identity.cmd_take_form(t.root, t.handle, out.tell)
+        out = take(t, {'name': ['Synthia / Testperson'], 'phone': ['555 010 999']})
         self.assertIn(identity.HANDLE_WARNING, out.out)
         self.assertNotIn('Synthia', out.printed().replace('synthia', ''))
         self.assertEqual([e['value']['family'] for e in identity.load(t.pdir)['classes']['patient_names']],
@@ -1652,15 +1538,12 @@ class Form(unittest.TestCase):
     def test_a_fuller_form_than_the_handle_spells_is_replaced(self):
         # known gap of v0.68.0: a handle spelling first name and surname exempted every form of the name, so a
         # middle name stayed visible; only the exact spelling the handle shows stays now
-        t = Tree(handle='synthia-testperson')
-        self.addCleanup(t.close)
+        t = tree(self, handle='synthia-testperson')
         path = identity.form_path(t.pdir)
         with open(os.path.join(t.pdir, 'medications.md'), 'w', encoding='utf-8') as fh:
             fh.write('# Medications\n- by Synthia Testperson\n- by Synthia Maren Testperson\n- by Testperson Synthia\n'
                      '- seen with Synthia Testperson. Synthia reported a cough\n- synthia-testperson: Synthia Testperson\n')
-        identity.cmd_form(t.root, t.handle, no_open, Script([]).tell)
-        operator_fills(path, {'name': ['Synthia Maren / Testperson']})
-        identity.cmd_take_form(t.root, t.handle, Script([]).tell)
+        take(t, {'name': ['Synthia Maren / Testperson']})
         with open(os.path.join(t.pdir, 'medications.md'), encoding='utf-8') as fh:
             meds = fh.read()
         self.assertIn('by Synthia Testperson\n', meds, 'the spelling the handle shows stays')
@@ -1702,10 +1585,7 @@ class Form(unittest.TestCase):
 
     def test_the_filled_form_becomes_the_identity_file_and_is_deleted(self):
         t, path = self.tree()
-        identity.cmd_form(t.root, t.handle, no_open, Script([]).tell)
-        operator_fills(path, TYPED)
-        out = Script([])
-        identity.cmd_take_form(t.root, t.handle, out.tell)
+        out = take(t, TYPED)
         self.assertFalse(os.path.lexists(path))
         self.assertEqual(stat.S_IMODE(os.stat(identity.identity_path(t.pdir)).st_mode), 0o600)
         c = self.identity_data(t)
@@ -1723,10 +1603,8 @@ class Form(unittest.TestCase):
 
     def test_a_line_left_as_it_is_or_emptied_after_its_colon_is_skipped(self):
         t, path = self.tree()
-        identity.cmd_form(t.root, t.handle, no_open, Script([]).tell)
-        operator_fills(path, {'name': ['Synthia / Testperson'], 'date of birth': ['23.02.1901'],
+        take(t, {'name': ['Synthia / Testperson'], 'date of birth': ['23.02.1901'],
                               'phone': ['', ''], 'e-mail': ['']})
-        identity.cmd_take_form(t.root, t.handle, Script([]).tell)
         c = self.identity_data(t)
         self.assertEqual((c['phones'], c['emails'], c['addresses']), ([], [], []))
         self.assertEqual(c['dob'], ['1901-02-23'])
@@ -1734,19 +1612,15 @@ class Form(unittest.TestCase):
     def test_a_copied_line_gives_another_entry_and_the_date_may_be_written_several_ways(self):
         for typed_date in ('23.02.1901', '23-02-1901', '1901-02-23', '23.2.1901'):
             t, path = self.tree()
-            identity.cmd_form(t.root, t.handle, no_open, Script([]).tell)
-            operator_fills(path, {'date of birth': [typed_date], 'phone': ['+00 555 010 101', '+00 555 010 102',
+            take(t, {'date of birth': [typed_date], 'phone': ['+00 555 010 101', '+00 555 010 102',
                                                                           '+00 555 010 103']})
-            identity.cmd_take_form(t.root, t.handle, Script([]).tell)
             c = self.identity_data(t)
             self.assertEqual(c['dob'], ['1901-02-23'])
             self.assertEqual(len(c['phones']), 3)
 
     def test_apostrophes_and_an_editors_curly_ones_are_fine_and_still_match(self):
         t, path = self.tree()
-        identity.cmd_form(t.root, t.handle, no_open, Script([]).tell)
-        operator_fills(path, {'name': ['Synthia / O’Testperson'], 'relative or contact': ["Exempla / D'Relative"]})
-        identity.cmd_take_form(t.root, t.handle, Script([]).tell)
+        take(t, {'name': ['Synthia / O’Testperson'], 'relative or contact': ["Exempla / D'Relative"]})
         pats = identity.patterns(identity.load(t.pdir))
         self.assertTrue(identity.residue("Seen: Synthia O'Testperson today\n", pats))
         self.assertTrue(identity.residue('Seen: Exempla D’Relative today\n', pats))
@@ -1810,28 +1684,24 @@ class Form(unittest.TestCase):
             with self.subTest(stray):
                 t, path = self.tree()
                 identity.cmd_form(t.root, t.handle, no_open, Script([]).tell)
-                operator_fills(path, TYPED)
+                operator_fills(path, {} if stray.endswith('copy.json') else TYPED)   # a blank form too
                 with open(os.path.join(t.pdir, stray), 'w', encoding='utf-8') as fh:
                     fh.write('anything')
-                with self.assertRaises(Refused):
+                with self.assertRaises(Refused) as cm:
                     identity.cmd_take_form(t.root, t.handle, Script([]).tell)
+                self.assertIn('the operator closes the editor and deletes that file themselves', str(cm.exception))
+                self.assertIn('a session leaves it alone', str(cm.exception))
                 self.assertTrue(os.path.lexists(path))
                 self.assertFalse(os.path.lexists(identity.identity_path(t.pdir)))
 
     def test_a_later_form_adds_and_never_replaces(self):
         t, path = self.tree()
-        identity.cmd_form(t.root, t.handle, no_open, Script([]).tell)
-        operator_fills(path, TYPED)
-        identity.cmd_take_form(t.root, t.handle, Script([]).tell)
-        identity.cmd_form(t.root, t.handle, no_open, Script([]).tell)
-        operator_fills(path, {'date of birth': ['23.02.1901'], 'phone': ['+00 555 010 101', '+00 555 010 999']})
-        identity.cmd_take_form(t.root, t.handle, Script([]).tell)
+        take(t, TYPED)
+        take(t, {'date of birth': ['23.02.1901'], 'phone': ['+00 555 010 101', '+00 555 010 999']})
         c = self.identity_data(t)
         self.assertEqual(c['phones'], ['+00 555 010 101', '+00 555 010 999'])
         self.assertEqual(c['addresses'], ['Example Street 12'])
-        identity.cmd_form(t.root, t.handle, no_open, Script([]).tell)
-        operator_fills(path, {'phone': ['+00 555 010 888']})
-        identity.cmd_take_form(t.root, t.handle, Script([]).tell)
+        take(t, {'phone': ['+00 555 010 888']})
         self.assertEqual(self.identity_data(t)['phones'], ['+00 555 010 101', '+00 555 010 999', '+00 555 010 888'])
         identity.cmd_form(t.root, t.handle, no_open, Script([]).tell)
         operator_fills(path, {'date of birth': ['24.02.1901']})
@@ -1844,9 +1714,7 @@ class Form(unittest.TestCase):
 
     def test_discard_form_deletes_a_waiting_form_unread_and_changes_nothing_else(self):
         t, path = self.tree()
-        identity.cmd_form(t.root, t.handle, no_open, Script([]).tell)
-        operator_fills(path, TYPED)
-        identity.cmd_take_form(t.root, t.handle, Script([]).tell)
+        take(t, TYPED)
         with open(identity.identity_path(t.pdir), 'rb') as fh:
             recorded = fh.read()
         identity.cmd_form(t.root, t.handle, no_open, Script([]).tell)
@@ -1865,16 +1733,6 @@ class Form(unittest.TestCase):
         identity.cmd_status(t.root, t.handle, status.tell)
         self.assertNotIn('form: waiting for the operator', status.out)
 
-    def test_a_stray_copy_refusal_sends_no_session_to_look(self):
-        t, path = self.tree()
-        identity.cmd_form(t.root, t.handle, no_open, Script([]).tell)
-        with open(os.path.join(t.pdir, 'fill-in-form.never-api-identity copy.json'), 'w', encoding='utf-8') as fh:
-            fh.write('anything')
-        with self.assertRaises(Refused) as cm:
-            identity.cmd_take_form(t.root, t.handle, Script([]).tell)
-        self.assertIn('the operator closes the editor and deletes that file themselves', str(cm.exception))
-        self.assertIn('a session leaves it alone', str(cm.exception))
-
     def test_a_form_with_no_identity_file_yet_shows_in_status(self):
         t, _ = self.tree()
         identity.cmd_form(t.root, t.handle, no_open, Script([]).tell)
@@ -1890,12 +1748,12 @@ class Form(unittest.TestCase):
 
 class StrangerWalk(unittest.TestCase):
     """A fresh person keeping every detail, on an install with no token registry and no identifier file. Every command a
-    session runs, and all it prints, is what the model sees; the operator's step runs beside them.
+    session runs, all it prints and every file it leaves in the care folder but the identity file is what the model
+    sees; the operator's step runs beside them.
     Masking's half of this walk: DobFromIdentity in test_redact_ids.py. The board's: checks/selftest.sh."""
 
     def test_no_typed_value_reaches_anything_a_session_writes_or_reads(self):
-        t = Tree()
-        self.addCleanup(t.close)
+        t = tree(self)
         seen = []
 
         def run(cmd):
@@ -1914,8 +1772,15 @@ class StrangerWalk(unittest.TestCase):
         self.assertEqual(session('status', t.handle), 0)
         self.assertEqual(session('age', t.handle), 0)
         self.assertEqual(session('scan'), 0)
+        for dirpath, _, names in os.walk(t.root):      # and every file the walk left in the care folder
+            for name in names:
+                if name == identity.IDENTITY_NAME:     # the one file that holds them, kept from a session
+                    continue
+                with open(os.path.join(dirpath, name), encoding='utf-8', errors='replace') as fh:
+                    seen.append(fh.read())
         everything = '\n'.join(seen)
         self.assertIn('age ', everything)              # the walk really reached the file
+        self.assertIn(identity.KEPT_SIGN, everything)  # and the folder's own files were read
         for v in TYPED_VALUES:
             self.assertNotIn(v, everything)
         self.assertFalse(os.path.lexists(identity.form_path(t.pdir)))
@@ -1926,7 +1791,7 @@ class StrangerWalk(unittest.TestCase):
         self.assertIn('1901-02-23', '\n'.join(seen))
 
 
-# ---- a number with no date inside, read from a page (ADR-0074). Synthetic only: 987-65-4321 is in the
+# ---- a number with no date inside, read from a page (ADR-0082). Synthetic only: 987-65-4321 is in the
 # range the US keeps for advertising; the "page" is OCR words handed to the tool, never a real scan.
 
 def _word(text, left, top, line=('1', '1', '1'), conf=95):
@@ -2185,18 +2050,14 @@ class ReadNumber(unittest.TestCase):
         self.assertIn('picture of a page: waiting', stdout.getvalue())
 
 
-
 class SwitchingOff(unittest.TestCase):
-    """ADR-0081: switching off puts the exact off token in the marker's place, records the day in the identity
+    """ADR-0082: switching off puts the exact off token in the marker's place, records the day in the identity
     file, and keeps the placeholders and the file; nothing new is masked; restore writes a list for the operator."""
     TYPED = {'name': ['Synthia / Testowa'], 'date of birth': ['23.02.1901'], 'phone': ['555 010 999']}
 
     def kept(self):
-        t = Tree(line=V1_LINE + ' ⟨id-scheme pl-id⟩')
-        self.addCleanup(t.close)
-        identity.cmd_form(t.root, t.handle, no_open, Script([]).tell)
-        operator_fills(identity.form_path(t.pdir), self.TYPED)
-        identity.cmd_take_form(t.root, t.handle, Script([]).tell)
+        t = tree(self, line=V1_LINE + ' ⟨id-scheme pl-id⟩')
+        take(t, self.TYPED)
         return t
 
     def profile(self, t):
@@ -2227,11 +2088,8 @@ class SwitchingOff(unittest.TestCase):
         # cold review of be043c6f (P1-1): every other token and word on the line stays — a confirm tag the
         # queue lists, the operator's words, the number tag
         tail = ' ⟨id-scheme pl-id⟩ ⟨confirm by 2027-01: ask the GP⟩ — operator decision 2026-11-01; handle new'
-        t = Tree(line=V1_LINE + tail)
-        self.addCleanup(t.close)
-        identity.cmd_form(t.root, t.handle, no_open, Script([]).tell)
-        operator_fills(identity.form_path(t.pdir), self.TYPED)
-        identity.cmd_take_form(t.root, t.handle, Script([]).tell)
+        t = tree(self, line=V1_LINE + tail)
+        take(t, self.TYPED)
         before = [l for l in self.profile(t).split('\n') if S.MARK in l][0]
         identity.cmd_off(t.root, t.handle, Script([]).tell)
         after = [l for l in self.profile(t).split('\n') if S.OFF in l]
@@ -2241,11 +2099,8 @@ class SwitchingOff(unittest.TestCase):
     def test_after_off_the_persons_own_tag_still_decides_what_is_recorded(self):
         # cold review of be043c6f (P1-2): a us-ssn person's case number that has the Polish number's shape was
         # accepted under their tag; after off, the tag beside the off token still decides, so the file loads
-        t = Tree(line=V1_LINE + ' ⟨id-scheme us-ssn⟩')
-        self.addCleanup(t.close)
-        identity.cmd_form(t.root, t.handle, no_open, Script([]).tell)
-        operator_fills(identity.form_path(t.pdir), dict(self.TYPED, **{'other ID or document number': ['20261117000123']}))
-        identity.cmd_take_form(t.root, t.handle, Script([]).tell)
+        t = tree(self, line=V1_LINE + ' ⟨id-scheme us-ssn⟩')
+        take(t, dict(self.TYPED, **{'other ID or document number': ['20261117000123']}))
         identity.cmd_off(t.root, t.handle, Script([]).tell)
         self.assertEqual(len(identity.load(t.pdir)['classes']['id_numbers']), 1)
         self.assertEqual(identity.scan_tree(t.root), [])

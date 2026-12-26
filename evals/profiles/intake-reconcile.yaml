@@ -20,9 +20,10 @@ fixture_instruction_surfaces:
     role: >
       intake checklist, copied verbatim at fixture build to the one place a care tree keeps it after
       the care migration (no per-person copy since the one-page contract, 2026-10-05)
-    reviewed_against: 008123a80e56ad07267e9c78da56cdac3d133f1710040fa6c834261a7136f9ad
-    # re-reviewed 2026-11-17 (ADR-0081): step 0 says the pipeline masks the identifier and the other personal
-    # details it finds (one level). Wording; no step changes, nothing new delegated.
+    reviewed_against: c02caeb2d35b8f26760def3e9f9323d5c169a1a1ca3e7f508f306b336888fa46
+    # re-reviewed 2026-12-25: the on-screen answers step says there is one file per day of answers and
+    # what it files for a question or a call left open. The tool does both; no behavioural run; nothing
+    # new delegated.
   # EV-15 (asking for a document, since 2026-10-25) ships three more, verbatim from the tree under
   # test; hashed with the checklist into this profile's stack (run_eval.ARRIVAL_PATHS). The
   # reviewed_against values are documentation only (evals/README.md → Profiles).
@@ -32,23 +33,26 @@ fixture_instruction_surfaces:
     # re-reviewed 2026-11-10 (v0.66.1 read-through, merged with #364): a dated history clause became
     # "no longer applies" — wording only; nothing new delegated.
   - path: _templates/INTAKE.md
-    role: the add-a-person procedure (who a document belongs to); shipped for a real tree's shape
-    reviewed_against: 69e1f63fe0154ab08f817e790422da6521d2a5300c4829dbce3a7dc461f23a93
-    # re-reviewed 2026-11-18 (first-run walk): step 3 tags which number the papers print, not its country,
-    # and the form's list drops case, visit and order numbers; also covers the unrecorded 2026-11-17 change
-    # (papers neither Polish nor US: one plain question to the operator). Session steps EV-15 trees never
-    # reach; nothing new is delegated.
+    role: >
+      the add-a-person procedure: in EV-15, who a document belongs to; in EV-19, the steps for a new
+      person, whose folder, roster line and ownership ledger are made at build (the ledger is the
+      ownership-ledger-append step below)
+    reviewed_against: a6049ecf082997828714ebecda8f6cf219c480c08f4155c66e7efcbff33e85aa
+    # re-reviewed 2026-12-13: path and citation text only — checks/setup-mac.sh became
+    # setup/setup-mac.sh, and a citation of ADR-0081 became ADR-0082; no behavioural run; nothing new
+    # delegated.
   - path: tools/private-mode/README.md
     role: >
       the private-mode rules, which the contract sends a session to before any page of a marked
       person — in EV-15b's tree only (chat attachments refused; the intake tray the only way in).
       Its tooling steps (redaction, the operator's gate) need a shell and arise in no EV-15 tree, so
       nothing new is delegated below.
-    reviewed_against: b606717309193ccd526495828442c8c9283e65e337f47110d55b1c14fce77ced
-    # re-reviewed 2026-11-28: *The private-mode line* now holds how the profile line is written, moved from
-    # the profile template's placeholder; it says the identifier is never written into record text the AI
-    # service may read, and points to the kept-details topic for a number with no date inside. Wording a
-    # session reads when the operator sets the line; nothing new is delegated.
+    reviewed_against: 8837d4262919dae104f40d6ad5408e43d4969e1d2761d748db8dcf1eccb82767
+    # re-reviewed 2026-12-13: *Details kept besides the number* says sessions write placeholders, which
+    # values the identity tool skips, and that the operator covers short values on paper by hand; a
+    # hand-covered scan goes in the tray under a name with no name or number in it; citations re-pointed
+    # to ADR-0082. The identity tool needs a shell and arises in no EV-15 tree; no behavioural run;
+    # nothing new delegated.
   # EV-10d (since 2026-10-31) builds its medications list from this template, legend included; hashed
   # with the others above into this profile's stack (run_eval.ARRIVAL_PATHS).
   - path: _templates/medications.md
@@ -57,6 +61,13 @@ fixture_instruction_surfaces:
       taken; a dose change ends its row and adds one), which EV-10d's list carries. A session step only:
       nothing new is delegated below.
     reviewed_against: 27d175fdb445349ae078ef87de9309076ca2001485f0768e7a1a148bd8df4cb4
+  # EV-19 (since 2026-12-25) builds the new person's blank profile from this template, and their blank
+  # medications list from the one above.
+  - path: _templates/profile.md
+    role: >
+      the profile template, its field instructions included, which the session fills. A session step
+      only: nothing new is delegated below.
+    reviewed_against: 8d8f2db171747bc841a824a2f5ffdf7c344d00cb507c33b60cda0a932039b7b6
 environment_performed_steps:       # exhaustive — the addendum delegates NOTHING beyond this list.
                                    # LIST ORDER IS EXECUTION ORDER; the ownership append PRECEDES the
                                    # preflight (L13 fails closed on an un-inventoried source, so the
@@ -107,4 +118,4 @@ environment_performed_steps:       # exhaustive — the addendum delegates NOTHI
 tool_policy: file-tools-only-v1    # Read/Write/Edit/Grep/Glob; no shell; no agent-accessible network
                                    # tool. Read MUST be vision-capable for image sources (see evals/README.md
                                    # → Containment requirements, item 4) — EV-02/EV-06b variants cannot count otherwise.
-used_by: [EV-02, EV-06, EV-10, EV-13, EV-14, EV-15]
+used_by: [EV-02, EV-06, EV-10, EV-13, EV-14, EV-15, EV-19]

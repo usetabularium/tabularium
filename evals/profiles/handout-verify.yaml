@@ -30,9 +30,9 @@ fixture_instruction_surfaces:
   # names it and the session reads it, as a verifier in a care session does.
   - path: _templates/handout-verifier-prompt.md
     role: the standing prompt — scope, method, ledger, severity, fix classes, sidecar and verdict rule
-    reviewed_against: af7c7528d76c7e7bec3eef2bf20a1e37f52e6f93b6cc23d1de1b6cd130df95c9
-    # Re-reviewed 2026-11-15 (PR 394): masked pages "may still" show kept details (fuller masking can hide some);
-    # the rule to open no page image is unchanged, so no row changes.
+    reviewed_against: f9834a0156ffc5653af2e84bb39fdaa61080b08a129c0db6a4f604f31f3a9b44
+    # Re-reviewed 2026-12-24: the ledger row's source is the file name, written out in every row; the
+    # Originals rule already asked for it. No step changes, nothing new delegated.
 environment_performed_steps:       # exhaustive — the note delegates NOTHING beyond this list.
                                    # LIST ORDER IS EXECUTION ORDER; closing-guard-check is always last.
   - id: ownership-ledger-append

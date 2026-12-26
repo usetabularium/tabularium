@@ -2,7 +2,7 @@
 name: update
 description: Update this care folder to a newer Tabularium release, with the one adoption command.
 disable-model-invocation: true
-allowed-tools: Bash(bash checks/adopt-release.sh:*), Bash(git tag -l:*)
+allowed-tools: Bash(bash setup/adopt-release.sh:*), Bash(git tag -l:*)
 ---
 
 # Update to a newer release
@@ -15,7 +15,7 @@ and runs the board. It is not a hand edit of a tracked file, which the care cont
    in one sentence and ask whether to update now or after the work is finished.
 2. **Run it**, from the top folder of this checkout, exactly as written and on its own (nothing
    chained to it; its exit status comes back with its output), and nothing else first:
-   `bash checks/adopt-release.sh` — or, when the operator named a release, `bash checks/adopt-release.sh vX.Y.Z`.
+   `bash setup/adopt-release.sh` — or, when the operator named a release, `bash setup/adopt-release.sh vX.Y.Z`.
    It refuses by itself outside the main care folder and over any changed tracked file. Never work
    around a refusal, never edit a file to turn a red green, and run no other git command than the
    release-note reads below and, on the operator's word, a line this command printed.

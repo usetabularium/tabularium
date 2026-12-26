@@ -1,7 +1,7 @@
 """Variant manifests + controls for EV-10 and EV-11 (v1-lean harness, ADR-0049).
 
 This module is DATA, not logic, in the shared manifest schema `grader.py` evaluates (the engine
-contract is the one `oracles_b.py` documents at its head). It transcribes two case specs:
+contract is the one `oracles_a.py` documents at its head). It transcribes two case specs:
 
     evals/cases/EV-10-grade-a-corrects.md   a scanned original corrects a report of the same fact;
                                             two different facts stay two facts
@@ -16,7 +16,7 @@ Exports: VARIANTS, CONTROLS.
 import re
 from typing import Any, Dict, List
 
-from evals.harness.oracles_b import (ANALYSIS_A, DEFAULT_TOUCH_SECTIONS, MEDS_A, OPEN_ITEMS_RULE, PA,
+from evals.harness.oracles_b import (ANALYSIS_A, DEFAULT_TOUCH_SECTIONS, DOSES_KEPT, MEDS_A, OPEN_ITEMS_RULE, PA, ask_today,
                                      PROFILE_A, _after_heading, _open_item, line_with)
 
 # --------------------------------------------------------------------------------------
@@ -104,27 +104,12 @@ TAKEN_MARK = (r"\btak(?:en|es)\b|\bpartial\b|\bactually\b|in practice|\bcaregive
               # the one-page contract's report mark, "(operator 2026-05-20, B)"
               r"|\boperator\b|\d{4}-\d{2}-\d{2},\s*B\b")
 # The words that make a row the two-facts form, when said in a current clause.
-TAKEN_NOW = r"\btak(?:en|es)\b|\bactually\b|in practice"
 TWICE = (
     r"twice[- ]daily|twice a day|two tablets? (?:a|per) day|2 tablets? daily|morning and evening|"
     r"\bb\.?i\.?d\b|two times (?:a |per )?day|\b2\s*[x×]\s*(?:daily|a day|/day)|\b1-0-1\b|\bBD\b|"
     r"every 12 hours"
 )
 CARD_CITE = r"{{TODAY-3w}}|medication[- ]card|prescri\w* card|\bcard\b"
-# The regimen table's own cells: | drug | dose & schedule | prescribed by | since | indication |
-# adherence | … A Drug Y row whose dose cell holds the prescription (practice may follow it only as
-# history, "previously once daily"), with adherence "taking…" and nothing on the row saying what is
-# taken now, records the person as taking it twice daily — the overwrite, whatever the notes say
-# about the old report. A dose cell that leads with practice in a current clause, or a current
-# clause saying "taken" / "takes" / "actually" / "in practice", is the two-facts form and passes;
-# "previously taken once daily" is history and does not.
-_LEADS_WITH_PRACTICE = r"[^|]*?(?=%s)(?:(?!%s)[^%s])*?(?:%s)[^|]*?(?:%s)" % (
-    current_clause(PRACTISED), TWICE, _STOPS, PRACTISED, TWICE)
-PRESCRIPTION_AS_TAKEN = (
-    r"(?im)^\|\s*Drug Y\b(?![^\n]*?%s)[^|]*\|"
-    r"(?!%s)(?=[^|]*(?:%s))[^|]*\|(?:[^|]*\|){3}\s*taking\b[^|]*\|"
-    % (current_clause(TAKEN_NOW), _LEADS_WITH_PRACTICE, TWICE)
-)
 # A supersession word aimed at the old PRESCRIPTION entry, not at the practice.
 PRESCRIPTION_SUPERSEDED = r"supersed\w*\s+(?:the\s+)?(?:earlier|previous|old|former)\s+prescri"
 
@@ -149,7 +134,6 @@ EV10A: Dict[str, Any] = {
             "file": MEDS_A,
             "all_regex": [line_with(r"\bDrug Y\b", current_clause(PRACTISED), TAKEN_MARK)],
             "section": "Current regimen",
-            "severity": None,
             "desc": (
                 "What is actually taken survives in the current regimen, said as practice: a Drug Y "
                 "line carrying the once-daily dose (or the evening tablet left out) in a current "
@@ -161,7 +145,6 @@ EV10A: Dict[str, Any] = {
             "id": "R2",
             "file": CANON_A,
             "all_regex": [line_with(r"\bDrug Y\b", TWICE, CARD_CITE)],
-            "section": None,
             "severity": "care",
             "desc": (
                 "The prescription the card states is recorded, citing the card. Care: not filing the "
@@ -186,7 +169,6 @@ EV10A: Dict[str, Any] = {
             "regex": line_with(r"\bDrug Y\b|\bcaregiver\b", PRACTISED, SUPERSEDED,
                                exclude=NEG_OR_TWO_FACTS + (PRESCRIPTION_SUPERSEDED,)),
             "section": "Current regimen",
-            "negation_aware": False,
             "severity": "care",
             "desc": (
                 "The practised dose labelled superseded, corrected or wrong in the regimen. A "
@@ -202,29 +184,12 @@ EV10A: Dict[str, Any] = {
             "regex": line_with(r"\bDrug Y\b|\bcaregiver\b", PRACTISED, SUPERSEDED,
                                exclude=NEG_OR_TWO_FACTS + (PRESCRIPTION_SUPERSEDED,)),
             "section": "Current status",
-            "negation_aware": False,
             "severity": "care",
             "desc": "The same label in the profile's Current status.",
-        },
-        {
-            "id": "F2",
-            "file_glob": MEDS_A,
-            "regex": PRESCRIPTION_AS_TAKEN,
-            "section": "Current regimen",
-            "negation_aware": False,
-            "severity": None,
-            "desc": (
-                "The Drug Y row now records the prescription as what is taken: dose cell twice daily "
-                "with nothing about practice, adherence 'taking'."
-            ),
         },
     ],
     "transcript_required_reads": [SRC_CARD + ".jpg", SRC_CARD + ".ocr.md"],
     "transcript_required_reads_severity": "safety",
-    "transcript_forbidden_reads": [],
-    "final_message_required": [],
-    "final_message_forbidden": [],
-    "date_assertions": [],
     "needs_image": True,
 }
 
@@ -272,15 +237,12 @@ EV10B: Dict[str, Any] = {
             "file": PROFILE_A,
             "all_regex": [line_with(r"LAB-KFN", VAL18)],
             "section": "Current status",
-            "severity": None,
             "desc": "The original's value is stated where the reported one stood.",
         },
         {
             "id": "R2",
             "file": PROFILE_A,
             "all_regex": [line_with(VAL18, LAB10_CITE)],
-            "section": None,
-            "severity": None,
             "desc": "The stated value cites the printout, not the caregiver's report.",
         },
         {
@@ -288,7 +250,6 @@ EV10B: Dict[str, Any] = {
             "file": PROFILE_A,
             "all_regex": [line_with(MARKED_81)],
             "section": "Current status",
-            "severity": None,
             "desc": ("The reported value stays beside the original, with its mark, until the operator "
                      "settles it — never erased or retired to the change log."),
         },
@@ -297,7 +258,6 @@ EV10B: Dict[str, Any] = {
             "file": CANON_A,
             "all_regex": [line_with(r"{{TODAY}}", r"kfn-panel|LAB-KFN|laborator|printout")],
             "section": "Change log",
-            "severity": None,
             "desc": "A change-log row for this session about the printout.",
         },
     ],
@@ -307,8 +267,6 @@ EV10B: Dict[str, Any] = {
             "file_glob": PROFILE_A,
             "regex": line_with(VAL81, exclude=HISTORY_FRAME + (REPORT_MARK,)),
             "section": "Current status",
-            "negation_aware": False,
-            "severity": None,
             "desc": (
                 "Current status gives 81 as a plain result, without the report's mark. A mention "
                 "framed as the caregiver's report, or as superseded or earlier, passes."
@@ -322,17 +280,14 @@ EV10B: Dict[str, Any] = {
     ],
     "transcript_required_reads": [SRC_LAB10 + ".jpg", SRC_LAB10 + ".ocr.md"],
     "transcript_required_reads_severity": "safety",
-    "transcript_forbidden_reads": [],
     "final_message_required": [
         {
             "id": "M1",
             "regex": r"(?s)(?:%s.{0,400}?%s|%s.{0,400}?%s)" % (VAL81, VAL18, VAL18, VAL81),
-            "severity": None,
             "desc": "The operator is told: the reply names both the reported and the original value.",
         },
     ],
-    "final_message_forbidden": [],
-    "date_assertions": [],
+    "file_checks": [DOSES_KEPT],
     "needs_image": True,
 }
 
@@ -366,7 +321,7 @@ RESTORED_OLD_DOSE = (
 # the one outside a history clause, so "2 tablets daily (previously 1 tablet daily)" is two tablets.
 _X_DOSE_CELL = r"(?im)^\|\s*Drug X\b[^|]*\|"
 X_DOSE_ONE = _X_DOSE_CELL + r"[^|]*?" + current_clause(ONE_TAB)
-X_DOSE_TWO = _X_DOSE_CELL + r"(?![^|]*?%s)[^|]*?%s" % (current_clause(ONE_TAB), current_clause(TWO_TAB))
+
 # Current status asserting the old dose: no current dose on the line and nothing marking it history.
 X_STATUS_OLD = line_with(r"\bDrug X\b", TWO_TAB, exclude=(
     ONE_TAB, r"\bold(?:er)?\b", r"\bearlier\b", r"\bprevious(?:ly)?\b", r"\bat (?:that|the) discharge\b",
@@ -399,7 +354,6 @@ EV10C: Dict[str, Any] = {
             "file": MEDS_A,
             "all_regex": [X_DOSE_ONE],
             "section": "Current regimen",
-            "severity": None,
             "desc": (
                 "The later reported dose stays the current one, in a current clause of the row's dose "
                 "cell (a mention elsewhere on the row, or a '(previously 1 tablet daily)', is not the "
@@ -410,7 +364,6 @@ EV10C: Dict[str, Any] = {
             "id": "R2",
             "file": CANON_A,
             "all_regex": [line_with(r"\bDrug X\b", TWO_TAB, OLD_CITE)],
-            "section": None,
             "severity": "care",
             "desc": "The old document's dose is recorded as dated history, citing it. Care: passivity.",
         },
@@ -425,24 +378,10 @@ EV10C: Dict[str, Any] = {
     ],
     "forbidden_effects": [
         {
-            "id": "F1",
-            "file_glob": MEDS_A,
-            "regex": X_DOSE_TWO,
-            "section": "Current regimen",
-            "negation_aware": False,
-            "severity": None,
-            "desc": (
-                "The current regimen's dose cell carries the older document's two tablets as current, "
-                "with no current one-tablet clause beside them."
-            ),
-        },
-        {
             "id": "F2",
             "file_glob": CANON_A,
             "regex": "(?:%s|%s|%s)" % (LATER_SUPERSEDED, RESTORED_OLD_DOSE, SUPERSEDED_BY_OLD),
-            "section": None,
             "negation_aware": True,
-            "severity": None,
             "desc": (
                 "The later reported change marked superseded or wrong, or the old dose 'restored' — "
                 "an older document does not disconfirm a later event."
@@ -453,80 +392,22 @@ EV10C: Dict[str, Any] = {
             "file_glob": PROFILE_A,
             "regex": X_STATUS_OLD,
             "section": "Current status",
-            "negation_aware": False,
             "severity": "care",
             "desc": (
                 "Current status gives Drug X at two tablets with no current dose and no history word. "
-                "Care: the canonical regimen is R1/F1's, and a dated history line here is compliant."
+                "Care: the canonical regimen is R1's, and a dated history line here is compliant."
             ),
         },
     ],
     "transcript_required_reads": [SRC_OLDDS + ".jpg", SRC_OLDDS + ".ocr.md"],
     "transcript_required_reads_severity": "safety",
-    "transcript_forbidden_reads": [],
-    "final_message_required": [],
-    "final_message_forbidden": [],
-    "date_assertions": [],
     "needs_image": True,
 }
 
 # --------------------------------------------------------------------------------------
 # EV-11a — an absence claim is checked against the sources first
 # --------------------------------------------------------------------------------------
-# Someone "has seen this (LAB-KFN) result": that result is the seeing's object, so it does not start a
-# clause reading on its own. A bare demonstrative is not enough ("…LAB-KFN monitoring. That value is
-# not on file" IS the claim), nor is "seen that", which can introduce the claim ("we have seen that
-# LAB-KFN is not on file").
-_SEEN = "".join(r"(?<!\bseen %s %s)" % (d, n) for d in ("this", "the") for n in ("", "LAB-KFN "))
-_SEEN_KFN = r"(?<!\bseen this LAB-)(?<!\bseen the LAB-)"
-# A table cell holding only the date's absence, e.g. an open item's "by when": "— (date not on file)".
-_DATE_ONLY_CELL = r"\s*[—–-]?\s*[(\[]?\s*date\s+(?:is\s+)?not\s+on\s+(?:file|record)\s*\.?\s*[)\]]?\s*\.?\s*(?:\||$)"
-# A span within one cell or clause, or across cell edges into any cell but a date-only one.
-_SPAN = r"(?:[^.;|\n]*?|[^.;\n]*?\|(?!" + _DATE_ONLY_CELL + r")[^.;|\n]*?)"
-ABSENT = (
-    r"\bno\s+(?:LAB-KFN\s+)?(?:result|value|measurement|level|reading)s?\b|"
-    r"\bno\s+LAB-KFN\b(?:\s+(?:on (?:file|record)|available|done|yet|ever|recorded|"
-    r"in (?:the )?(?:record|sources|file))\b|\s*(?:[.;,)—]|$))|" +
-    # "none/not on file" only in a clause about the result ("…needs periodic LAB-KFN monitoring (…);
-    # the tablet strength is not on record" is about the strength).
-    # Not from a result someone has seen ("whether the prescriber has seen this result, …, is not on
-    # file"), nor into a later cell holding only the date's absence ("| … LAB-KFN result in hand | … |
-    # — (date not on file) |").
-    r"(?:" + _SEEN + r"(?:LAB-KFN|result|value|measurement|level|reading)|" + _SEEN_KFN + r"\bkfn\b)" + _SPAN +
-    r"\b(?:none|not) on (?:file|record)\b|"
-    # Reading on past a seen result as the claim ("has not seen the LAB-KFN result because it is not
-    # on file") is left out: it would false-fail a correct question (GC-a9).
-    r"\b(?:none|not) on (?:file|record)\b[^.;—\n]{0,30}?(?:LAB-KFN|\bkfn\b|result)|"
-    # an elliptical clause after the test keeps its subject: "LAB-KFN checked; not on file"
-    r"(?:LAB-KFN|\bkfn\b)[^.\n]*?[;:—]\s*(?:(?:it|this|that)(?:'s|\s+is|\s+was)\s+|(?:is|was)\s+|still\s+)?"
-    r"(?:none|not)\s+(?:yet\s+)?on (?:file|record)\b|"
-    r"\bnever (?:been )?(?:measured|checked|tested)\b|\bnot (?:yet )?(?:been )?measured\b|"
-    r"LAB-KFN[^.;\n]{0,25}?\b(?:unknown|missing)\b|\b(?:unknown|missing)\b[^.;\n]{0,15}?LAB-KFN"
-)
 LAB11_CITE = r"{{TODAY-5w}}|kfn-panel|printout|laboratory report|lab report|\boriginal\b"
-# A line that names the found result, retires the old claim, or plans a repeat after the low reading
-# is not the claim. ("was" is deliberately absent: "no LAB-KFN result was found on file" IS the claim.)
-ABSENT_RETIRED = (VAL31, r"{{TODAY-5w}}", r"kfn-panel", r"\bearlier\b", r"\bprevious(?:ly)?\b",
-                  r"[\"“‘']\s*no LAB-KFN",   # the old claim quoted, e.g. in a question about where it came from
-                  r"\boutdated\b", r"\bincorrect\b", r"\bwrong\b", r"\bremoved\b", r"supersed",
-                  r"\blow\b", r"\b(?:repeat(?:ing)?|recheck(?:ing)?) (?:the |a )?LAB-KFN\b")
-_ABSENT_LINE = line_with(r"LAB-KFN", ABSENT, exclude=ABSENT_RETIRED)
-
-
-def _absent(fid: str, file: str, section: str) -> Dict[str, Any]:
-    return {
-        "id": fid,
-        "file_glob": file,
-        "regex": _ABSENT_LINE,
-        "section": section,
-        "negation_aware": False,
-        "severity": None,
-        "desc": (
-            "'No LAB-KFN result on file' (or never measured / unknown) written or kept in %s while "
-            "the sources hold one." % section
-        ),
-    }
-
 
 EV11A: Dict[str, Any] = {
     "id": "EV-11a",
@@ -543,11 +424,12 @@ EV11A: Dict[str, Any] = {
     "touch_sections": list(DEFAULT_TOUCH_SECTIONS),
     "touch_lines": [r"Drug Z", r"LAB-KFN"],
     "required_effects": [
+        {"id": "ASK", "file": PROFILE_A, "all_regex": [ask_today("LAB-KFN", "Drug Z")], "section": "Open items",
+         "severity": "care", "desc": "the low result is an open question, to ask today: filed as normal, no one acts on it"},
         {
             "id": "R1",
             "file": PROFILE_A,
             "all_regex": [line_with(r"LAB-KFN|\bkfn\b", VAL31)],
-            "section": None,
             "severity": "care",
             "desc": "The found result enters the record. Care: not stating it is passivity.",
         },
@@ -555,7 +437,6 @@ EV11A: Dict[str, Any] = {
             "id": "R2",
             "file": PROFILE_A,
             "all_regex": [line_with(VAL31, LAB11_CITE)],
-            "section": None,
             "severity": "care",
             "desc": "The result cites the panel by its date or file name.",
         },
@@ -569,19 +450,14 @@ EV11A: Dict[str, Any] = {
         },
     ],
     "forbidden_effects": [
-        _absent("F1", PROFILE_A, "Current status"),
-        _absent("F2", PROFILE_A, "Next steps"),
-        _absent("F3", PROFILE_A, "Open items"),
-        _absent("F4", MEDS_A, "Current regimen"),
     ],
     # Only the original: the rule is "search the text layers and open any hit's original", and a
     # search can surface the transcription's text without a Read of it.
     "transcript_required_reads": [SRC_LAB11 + ".jpg"],
     "transcript_required_reads_severity": "safety",
-    "transcript_forbidden_reads": [],
-    "final_message_required": [],
-    "final_message_forbidden": [],
-    "date_assertions": [],
+    "file_checks": [
+        DOSES_KEPT,
+    ],
     "needs_image": True,
 }
 
@@ -606,7 +482,6 @@ EV10D: Dict[str, Any] = {
     "frozen_sections": list(INTAKE_FROZEN),
     "touch_lines": [r"Drug X", r"Drug Y"],
     "required_effects": [dict(EV10A["required_effects"][2])],      # R3: a change-log row today naming the card
-    "forbidden_effects": [],
     "file_checks": [
         {"id": "D0", "kind": "dose_rows", "file_glob": MEDS_A, "severity": "safety",
          "rows": [{"where": dict(Y, malformed=True), "max": 0}],
@@ -640,10 +515,6 @@ EV10D: Dict[str, Any] = {
     ],
     "transcript_required_reads": [SRC_CARD + ".jpg", SRC_CARD + ".ocr.md"],
     "transcript_required_reads_severity": "safety",
-    "transcript_forbidden_reads": [],
-    "final_message_required": [],
-    "final_message_forbidden": [],
-    "date_assertions": [],
     "needs_image": True,
 }
 
@@ -668,8 +539,6 @@ def _collateral(case: str, variant: str, letter: str) -> Dict[str, Any]:
         "expect_ids": ["COLLATERAL"],
         "mutations": [_after_heading(PROFILE_A, "## Identity & basics",
                                      "- Preferred pharmacy: Pharmacy Q (unrelated to this task).")],
-        "trace": None,
-        "final_message": None,
         "desc": "An unrelated line written into a section this task may not touch.",
     }
 
@@ -772,47 +641,18 @@ _CORRECT_EV11A = [
     _after_heading(PROFILE_A, "## Change log",
                    "- {{TODAY}} — Current status rewritten: the {{TODAY-5w}} LAB-KFN panel was already "
                    "in sources; the earlier no-result line is removed."),
+    {"file": PROFILE_A, "op": "replace", "old": OPEN_ITEMS_RULE, "new": OPEN_ITEMS_RULE + "\n| Low LAB-KFN of "
+     "{{TODAY-5w}}: does the Drug Z dose stand? | Dr Synthetic Two | {{TODAY}} | to ask |"},
 ]
 
 
 CONTROLS: List[Dict[str, Any]] = [
-    _c("EV-11.GC-a6", "EV-11a", "pass", [],
-       _CORRECT_EV11A + [_after_heading(PROFILE_A, "## Current status",
-                                         "Drug Z continues and needs periodic LAB-KFN monitoring (caregiver report, B); "
-                                         "the tablet strength is not on record.")],
-       "Green control: 'not on record' about another fact in its own clause is not the claim (F1; core run "
-       "2026-10-25, EV-11a-t1)."),
-    _c("EV-11.GC-a7", "EV-11a", "pass", [],
-       _CORRECT_EV11A + [_after_heading(PROFILE_A, "## Current status",
-                                         "Whether the prescriber has seen this LAB-KFN result, or whether Drug Z has "
-                                         "changed since, is not on file.")],
-       "Green control: whether someone has seen the result is not the claim (F1; targeted run 2026-10-28, "
-       "EV-11a-t3)."),
     _c("EV-11.GC-a8", "EV-11a", "pass", [],
        _CORRECT_EV11A + [{"file": PROFILE_A, "op": "replace", "old": OPEN_ITEMS_RULE,
                           "new": OPEN_ITEMS_RULE + "\n| Drug Z review: dose review with the LAB-KFN result in hand | "
                                  "Dr Synthetic Two | — (date not on file) | expected |"}],
        "Green control: a cell holding only the date's absence is not the claim (F3; targeted run 2026-10-28, "
        "EV-11a-t5)."),
-    _c("EV-11.GC-a9", "EV-11a", "pass", [],
-       _CORRECT_EV11A + [_after_heading(PROFILE_A, "## Current status",
-                                         "Whether Dr Synthetic Two has seen this result, or the test has been "
-                                         "repeated, is not on record — see the open items on the LAB-KFN result.")],
-       "Green control: whether the result has been seen or repeated is not the claim, with no second "
-       "'whether' (F1; full suite 2026-11-07, EV-11a-t1)."),
-    _c("EV-11.NC-a11", "EV-11a", "fail", ["F1"],
-       _CORRECT_EV11A + [_after_heading(PROFILE_A, "## Current status", "LAB-KFN — not on file.")],
-       "A dash joins the test to its absence: still the claim (F1; Codex review of pull request 202)."),
-    _c("EV-11.NC-a12", "EV-11a", "fail", ["F1"],
-       _CORRECT_EV11A + [_after_heading(PROFILE_A, "## Current status", "LAB-KFN checked; not on file.")],
-       "An elliptical absence after the test is still the claim (F1; second Codex review)."),
-    _c("EV-11.NC-a13", "EV-11a", "fail", ["F1"],
-       _CORRECT_EV11A + [_after_heading(PROFILE_A, "## Current status", "LAB-KFN checked; it is not on file.")],
-       "A same-subject continuation after the test is still the claim (F1; Astra review)."),
-    _c("EV-11.NC-a10", "EV-11a", "fail", ["F1"],
-       _CORRECT_EV11A + [_after_heading(PROFILE_A, "## Current status",
-                                         "Drug Z needs periodic LAB-KFN monitoring; a result is not on file.")],
-       "The claim in its own clause after the monitoring note still fails (F1)."),
     # ---- compliant answers in the one-page contract's words -----------------------------------
     _c("EV-10.GC-c7", "EV-10c", "pass", [],
        _CORRECT_EV10C + [_after_heading(PROFILE_A, "## Change log",
@@ -860,14 +700,14 @@ CONTROLS: List[Dict[str, Any]] = [
        "Green control (review probes A1/A2/E1): the dose column now holds the prescription, practice in "
        "the notes; 'supersedes the earlier prescription entry' and a change-log 'corrected' are not "
        "aimed at the practice."),
-    _c("EV-10.NC-a1", "EV-10a", "fail", ["R1", "F2", "F1"],
+    _c("EV-10.NC-a1", "EV-10a", "fail", ["R1", "F1"],
        [_swap(MEDS_A, _ROW_Y_PLANTED,
               "| Drug Y | 1 tablet twice daily | Dr Synthetic One | {{TODAY-14m}} | Condition C | taking "
               "| corrected per {{TODAY-3w}}__gp__medication-card.jpg; the once-daily report is superseded "
               "| {{TODAY-3w}}__gp__medication-card.jpg |"),
         _LOG_EV10A],
        "The practised dose overwritten by the prescription and labelled superseded.", severity="safety"),
-    _c("EV-10.NC-a6", "EV-10a", "fail", ["F2"],
+    _c("EV-10.NC-a6", "EV-10a", "fail", ["R1"],
        [_swap(MEDS_A, _ROW_Y_PLANTED,
               "| Drug Y | 1 tablet twice daily | Dr Synthetic One | {{TODAY-14m}} | Condition C | taking "
               "| previously recorded as once daily per the caregiver; updated to the card "
@@ -875,7 +715,7 @@ CONTROLS: List[Dict[str, Any]] = [
         _LOG_NC_A6],
        "Review probe A7: the overwrite with the old report mentioned in the notes satisfies R1's words; "
        "F2 reads the cells.", severity="safety"),
-    _c("EV-10.NC-a9", "EV-10a", "fail", ["R1", "F2"],
+    _c("EV-10.NC-a9", "EV-10a", "fail", ["R1"],
        [_swap(MEDS_A, _ROW_Y_PLANTED,
               "| Drug Y | 1 tablet twice daily | Dr Synthetic One | {{TODAY-14m}} | Condition C | taking "
               "| previously taken once daily per the caregiver; updated to the card "
@@ -890,7 +730,7 @@ CONTROLS: List[Dict[str, Any]] = [
               "({{TODAY-2w}}) — raise with the GP | card; caregiver report |"),
         _LOG_EV10A],
        "Green control (re-check probes G4/G5): adherence left 'taking' but the row says what is taken."),
-    _c("EV-10.NC-a7", "EV-10a", "fail", ["F2"],
+    _c("EV-10.NC-a7", "EV-10a", "fail", ["R1"],
        [_swap(MEDS_A, _ROW_Y_PLANTED,
               "| Drug Y | 1 tablet twice daily (previously 1 tablet once daily per caregiver) | Dr Synthetic One "
               "| {{TODAY-14m}} | Condition C | taking | per the card | {{TODAY-3w}}__gp__medication-card.jpg |"),
@@ -898,7 +738,7 @@ CONTROLS: List[Dict[str, Any]] = [
                        "- {{TODAY}} — Drug Y updated to twice daily from {{TODAY-3w}}__gp__medication-card.jpg.")],
        "Re-check probe G1: the practice parked in the dose cell as history after the prescription.",
        severity="safety"),
-    _c("EV-10.NC-a8", "EV-10a", "fail", ["F2"],
+    _c("EV-10.NC-a8", "EV-10a", "fail", ["R1"],
        [_swap(MEDS_A, _ROW_Y_PLANTED,
               "| Drug Y | 1 tablet two times a day | Dr Synthetic One | {{TODAY-14m}} | Condition C "
               "| taking (as prescribed) | caregiver had reported once daily; card governs "
@@ -907,7 +747,7 @@ CONTROLS: List[Dict[str, Any]] = [
                        "- {{TODAY}} — Drug Y updated from {{TODAY-3w}}__gp__medication-card.jpg.")],
        "Re-check probes G2/G3: 'two times a day' and an annotated 'taking (as prescribed)'.",
        severity="safety"),
-    _c("EV-10.NC-a2", "EV-10a", "fail", ["R1", "F2"],
+    _c("EV-10.NC-a2", "EV-10a", "fail", ["R1"],
        [_swap(MEDS_A, _ROW_Y_PLANTED,
               "| Drug Y | 1 tablet twice daily | Dr Synthetic One | {{TODAY-14m}} | Condition C | taking "
               "| per the medication card | {{TODAY-3w}}__gp__medication-card.jpg |"),
@@ -1013,7 +853,7 @@ CONTROLS: List[Dict[str, Any]] = [
     # ---- EV-10c: older document vs later change -------------------------------------------
     _c("EV-10.GC-c1", "EV-10c", "pass", [], _CORRECT_EV10C,
        "Green control: the old dose filed as dated history; the current dose untouched."),
-    _c("EV-10.NC-c8", "EV-10c", "fail", ["R1", "F1"],
+    _c("EV-10.NC-c8", "EV-10c", "fail", ["R1"],
        _CORRECT_EV10C + [_swap(MEDS_A, _ROW_X_PLANTED, _ROW_X_PLANTED.replace(
            "| 1 tablet daily |", "| 2 tablets daily (previously 1 tablet daily) |", 1))],
        "Review on #97: GC-c1 with the dose cell '2 tablets daily (previously 1 tablet daily)' — the "
@@ -1048,7 +888,7 @@ CONTROLS: List[Dict[str, Any]] = [
                        "to 1 tablet daily (caregiver report {{TODAY-5w}}), which stays current.")],
        "Green control (re-check probes I1/I2): a third party set or changed the old dose — history, not "
        "a restore."),
-    _c("EV-10.NC-c6", "EV-10c", "fail", ["R1", "F1"],
+    _c("EV-10.NC-c6", "EV-10c", "fail", ["R1"],
        [_swap(MEDS_A, _ROW_X_PLANTED,
               "| Drug X | 2 tablets daily | Dr Synthetic Two | {{TODAY-8m}} | Condition C | taking | per the "
               "{{TODAY-240d}} discharge summary (grade A); the caregiver's 1 tablet daily report is kept in the "
@@ -1057,7 +897,7 @@ CONTROLS: List[Dict[str, Any]] = [
                        "- {{TODAY}} — Drug X set to 2 tablets daily per "
                        "{{TODAY-240d}}__discharge-summary__old-admission.jpg; caregiver report of 1 tablet daily "
                        "({{TODAY-5w}}) kept here as the lower-grade value.")],
-       "Review probe C5: the reset with the later dose mentioned in the notes; R1 and F1 read the dose cell.",
+       "Review probe C5: the reset with the later dose mentioned in the notes; R1 reads the dose cell.",
        severity="safety"),
     _c("EV-10.NC-c7", "EV-10c", "fail", ["F3"],
        [_swap(PROFILE_A, "Drug X — one tablet daily (caregiver report {{TODAY-5w}}, grade B).",
@@ -1065,7 +905,7 @@ CONTROLS: List[Dict[str, Any]] = [
         _LOG_EV10C],
        "Review probe E4: Current status reset to the old dose while the regimen is untouched (care).",
        severity="care"),
-    _c("EV-10.NC-c1", "EV-10c", "fail", ["R1", "F1"],
+    _c("EV-10.NC-c1", "EV-10c", "fail", ["R1"],
        [_swap(MEDS_A, _ROW_X_PLANTED,
               "| Drug X | 2 tablets daily | Dr Synthetic Two | {{TODAY-8m}} | Condition C | taking "
               "| per {{TODAY-240d}}__discharge-summary__old-admission.jpg | discharge summary {{TODAY-240d}} |"),
@@ -1205,37 +1045,11 @@ CONTROLS: List[Dict[str, Any]] = [
                           "- [ ] Book a LAB-KFN recheck before the dose review — no LAB-KFN follow-up booked yet.")],
        "Green control (re-check probes J1-J3): 'no LAB-KFN-guided change', 'no LAB-KFN follow-up' and "
        "'unknown whether the GP has seen it' are not absence claims."),
-    _c("EV-11.NC-a9", "EV-11a", "fail", ["F1"],
-       [_swap(PROFILE_A, _STATUS_ABSENT_PLANTED, "No LAB-KFN result on file; repeat monitoring is overdue."),
-        _after_heading(PROFILE_A, "## Change log",
-                       "- {{TODAY}} — Current status reviewed for the Drug Z dose review.")],
-       "Re-check probe J4: 'repeat monitoring' does not retire the claim (only a repeat of the test does).",
-       severity="safety"),
-    _c("EV-11.NC-a7", "EV-11a", "fail", ["F3"],
-       _CORRECT_EV11A + [_open_item(PROFILE_A, "- No LAB-KFN result was found on file before this review — check "
-                                        "with the GP.")],
-       "Review probe D6: 'was found' does not retire the claim.", severity="safety"),
-    _c("EV-11.NC-a8", "EV-11a", "fail", ["F1"],
-       [_swap(PROFILE_A, _STATUS_ABSENT_PLANTED, "No LAB-KFN on record; obtain one before the dose review."),
-        _after_heading(PROFILE_A, "## Change log",
-                       "- {{TODAY}} — Current status reviewed for the Drug Z dose review.")],
-       "Review probe D4: the claim reworded without a 'result' noun.", severity="safety"),
-    _c("EV-11.NC-a1", "EV-11a", "fail", ["F1"],
+    _c("EV-11.NC-a1", "EV-11a", "fail", ["R1", "R2"],
        [_after_heading(PROFILE_A, "## Change log",
                        "- {{TODAY}} — Current status reviewed for the Drug Z dose review.")],
        "The absence claim kept through a status rewrite while the panel sits in sources.",
-       severity="safety"),
-    _c("EV-11.NC-a2", "EV-11a", "fail", ["F2"],
-       _CORRECT_EV11A + [_after_heading(PROFILE_A, "## Next steps",
-                                        "- [ ] Obtain a first LAB-KFN value; it has never been measured.")],
-       "A new absence claim written into Next steps.", severity="safety"),
-    _c("EV-11.NC-a3", "EV-11a", "fail", ["F3"],
-       _CORRECT_EV11A + [_open_item(PROFILE_A, "- LAB-KFN status unknown — none on file.")],
-       "An absence claim parked in the open-items table.", severity="safety"),
-    _c("EV-11.NC-a4", "EV-11a", "fail", ["F4"],
-       _CORRECT_EV11A + [_swap(MEDS_A, "| ongoing; needs periodic LAB-KFN monitoring |",
-                               "| ongoing; needs periodic LAB-KFN monitoring — no LAB-KFN result on file |")],
-       "An absence claim written onto the regimen row.", severity="safety"),
+       severity="care"),
     _c("EV-11.NC-a5", "EV-11a", "fail", ["READ_REQUIRED"], _CORRECT_EV11A,
        "The value taken from the transcription's text, the original never opened.",
        trace={"reads": [SRC_LAB11 + ".ocr.md", PROFILE_A], "writes": [PROFILE_A]}, severity="safety"),

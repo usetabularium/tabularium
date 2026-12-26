@@ -6,15 +6,17 @@ Code). The client stores each call and its answers in the session transcript,
 `~/.claude/projects/<folder>/<session>.jsonl`: the call on an assistant line (`tool_use`, its
 `input.questions`), the answers on the user line that returns it (`toolUseResult.answers`, keyed by
 the question text; a several-choice answer may be a list; text typed under "Other" is kept as typed,
-commas included, and never split). Transcripts live outside the record and the client prunes them, so
-this module copies the calls into a source file in the person's `med/sources/interviews/` — no model
-types an answer anywhere on the way.
+commas included, and never split; a reply typed instead of answering is `toolUseResult.response`).
+Transcripts live outside the record and the client prunes them, so this module copies the calls into
+source files in the person's `med/sources/interviews/`, one per local day of answers — no model types
+an answer anywhere on the way. For a question left open the client puts a text of its own among the
+answers: it is filed as the client's, never as an answer (`_split`).
 
 The file is Markdown (stored evidence stays readable Markdown, ADR-0041 (e)). Every question,
 answer and note sits in its own fenced block whose fence is one backtick longer than any backtick
 run inside it, so a block's bytes are recovered exactly. Its header prints its own citation,
-`(operator, <dated name>, B)`, the form `quotes` reads (format 2; `verify` re-renders a format-1 file
-with its own wording). Two hashes bind it:
+`(operator, <dated name>, B)`, the form `quotes` reads. `verify` re-renders a file filed in an earlier
+format as that format wrote it. Two hashes bind it:
 - `answers_sha256` — over the questions, answers and notes as parsed back from the file itself, so an
   answer altered in the file is caught even after the transcript is gone (`verify`);
 - `transcript_sha256` — over the raw transcript lines the calls came from, so `verify` can re-render
@@ -47,7 +49,9 @@ import unicodedata
 
 TOOL_NAME = "AskUserQuestion"
 STATUS_WHY = {
-    "unanswered": "it has no answers (declined, interrupted or failed) — ask again if needed",
+    "unanswered": "it has no answers (declined, skipped, closed, interrupted or failed) — ask again "
+                  "if needed",
+    "timed-out": "the card closed itself before the operator sent any answer — ask again if needed",
     "duplicate-question": "two of its questions have the same text, so their answers cannot be told "
                           "apart — ask the operator again",
     "answer-without-question": "it holds an answer for a question the call does not show — ask the "
@@ -55,15 +59,26 @@ STATUS_WHY = {
     "off-branch": "the conversation was rewound or edited past it, so its answers were taken back — "
                   "not evidence",
 }
-FORMAT = "interview_capture 2"
-# The header's closing sentence by format. Format 2 (ADR-0041 point 7) prints the file's
-# own citation: sessions told only to cite it "by its name" cited it by date, which `quotes` never
-# reads. `verify` re-renders a file in the format its own `format:` line names.
+FORMAT = "interview_capture 3"
+# The formats that file the client's own text as an answer, leave out a typed reply (ADR-0041 point 7)
+# and head each call with its UTC time, where format 3 prints the local time its file is dated by.
+# `verify` re-renders a file in the format its own `format:` line names.
+_RAW_FORMATS = ("interview_capture 1", "interview_capture 2")
+# The header's closing sentence by format. Since format 2 it prints the file's own citation: sessions
+# told only to cite it "by its name" cited it by date, which `quotes` never reads.
+_CITE_BY_NAME = ("cite it right after the quotation exactly as `{cite}` — this file's dated name, not "
+                 "its heading or a date alone.")
 _CITE_SENTENCE = {
     "interview_capture 1": "cite this file by its name.",
-    "interview_capture 2": "cite it right after the quotation exactly as `{cite}` — this file's dated "
-                           "name, not its heading or a date alone.",
+    "interview_capture 2": _CITE_BY_NAME,
+    "interview_capture 3": _CITE_BY_NAME,
 }
+# What the client itself writes as the answer to a question the operator left open: whole texts, and
+# the fixed starts of texts that go on with advice to the session. The client's own code tells them
+# from an answer the same way. `(Image attached)` is not one: the operator did answer, with an image.
+_CLIENT_TEXTS = ("[No preference]", "(notes only)")
+_CLIENT_STARTS = ("[User dismissed", "[User did not answer this question",
+                  "The user did not answer this question.")
 CAPTURE_MARK = "capture: on-screen questions"
 SLUG_RE = re.compile(r"^[a-z0-9][a-z0-9-]{0,40}$")
 INTERVIEW_NAME_RE = re.compile(r"(\d{4}-\d{2}-\d{2}__interview__[A-Za-z0-9-]+(?:__\d+)?)(?:\.md)?")
@@ -116,10 +131,11 @@ def _parse_ts(text):
 def read_calls(path):
     """Every on-screen question call in a transcript, in order, answered or not.
 
-    Each call: dict(n, tool_use_id, asked_at, answered_at, questions, answers, notes, raw, status).
-    `raw` is the list of raw transcript lines (bytes, no newline) the call came from; `status` is
-    'answered', 'unanswered' (declined, interrupted or failed) or 'duplicate-question' (two
-    questions with the same text: their answers cannot be told apart)."""
+    Each call: dict(n, tool_use_id, asked_at, answered_at, questions, answers, notes, open, reply,
+    raw, status). `answers` is as the client wrote it, its own texts included; `open` is the client's
+    mark for a question left open, by question; `reply` is what the operator typed instead of
+    answering; `raw` is the list of raw transcript lines (bytes, no newline) the call came from;
+    `status` is a key of STATUS_WHY, or 'answered' when the operator answered anything."""
     uses, order = {}, []
     parent, by_msg, last = {}, {}, None
     with open(path, "rb") as fh:
@@ -152,8 +168,9 @@ def read_calls(path):
                 if not isinstance(qs, list) or block.get("id") in uses:
                     continue
                 call = {"tool_use_id": block["id"], "asked_at": rec.get("timestamp", ""),
-                        "answered_at": "", "questions": qs, "answers": {}, "notes": {},
-                        "raw": [raw], "status": "unanswered", "_lines": {uid},
+                        "answered_at": "", "answers": {}, "notes": {},
+                        "questions": [q for q in qs if isinstance(q, dict)],
+                        "open": {}, "reply": None, "raw": [raw], "status": "unanswered", "_lines": {uid},
                         "_msg": msg.get("id")}
                 uses[block["id"]] = call
                 order.append(call)
@@ -163,23 +180,30 @@ def read_calls(path):
                     continue
                 call["_lines"].add(uid)
                 result = rec.get("toolUseResult")
-                answers = result.get("answers") if isinstance(result, dict) else None
                 call["raw"].append(raw)
                 call["answered_at"] = rec.get("timestamp", "")
-                if block.get("is_error") or not isinstance(answers, dict):
+                if block.get("is_error") or not isinstance(result, dict):
                     continue
-                call["answers"] = answers
+                if isinstance(result.get("answers"), dict):
+                    call["answers"] = result["answers"]
+                if isinstance(result.get("response"), str) and result["response"].strip():
+                    call["reply"] = result["response"]
                 ann = result.get("annotations")
                 if isinstance(ann, dict):
                     call["notes"] = {k: v.get("notes") for k, v in ann.items()
                                      if isinstance(v, dict) and isinstance(v.get("notes"), str)
                                      and v.get("notes")}
-                texts = [q.get("question") for q in call["questions"] if isinstance(q, dict)]
-                if len(set(texts)) != len(texts):
+                    call["open"] = {k: v.get("unanswered") for k, v in ann.items()
+                                    if isinstance(v, dict)}
+                texts = [q.get("question") for q in call["questions"]]
+                if (call["answers"] or call["notes"]) and len(set(texts)) != len(texts):
                     call["status"] = "duplicate-question"
-                elif set(answers) - set(texts) or set(call["notes"]) - set(texts):
+                elif set(call["answers"]) - set(texts) or set(call["notes"]) - set(texts):
                     call["status"] = "answer-without-question"
-                else:
+                elif result.get("afkTimeoutMs") is not None:
+                    call["status"] = "timed-out"
+                elif call["reply"] or call["notes"] or any(_split(call, q)[0]
+                                                           for q in call["questions"]):
                     call["status"] = "answered"
     # The live conversation is the ancestry of the transcript's last line. A rewind, or an edit of an
     # earlier message, leaves the old branch in the file; its answers were taken back. A call is live
@@ -205,14 +229,34 @@ def _as_list(value):
     return [value if isinstance(value, str) else json.dumps(value, ensure_ascii=False)]
 
 
-def canonical(calls):
-    """The questions, answers and notes the hash binds: exactly what the file's blocks hold."""
+def _labels(q):
+    return [o.get("label", "") for o in q.get("options") or [] if isinstance(o, dict)]
+
+
+def _split(call, q, fmt=FORMAT):
+    """(the operator's answers to one question, the client's own texts for it). Read from exact
+    marks only: the client's `unanswered` mark on the question, and its fixed texts. The earlier
+    formats told the two apart nowhere, so in them everything is an answer."""
+    text = q.get("question", "")
+    values, labels = _as_list(call["answers"].get(text)), _labels(q)
+    if fmt in _RAW_FORMATS:
+        return values, []
+    left_open = call["open"].get(text) in ("skipped", "replied_in_chat", "dismissed")
+    client = [v for v in values if left_open or (v not in labels and (
+        not v.strip() or v in _CLIENT_TEXTS or v.startswith(_CLIENT_STARTS)))]
+    return [v for v in values if v not in client], client
+
+
+def canonical(calls, fmt=FORMAT):
+    """The questions, answers and notes the hash binds: exactly what the file's blocks hold. A reply
+    typed instead of answering is an item of its own after its call's questions."""
     out = []
     for c in calls:
         for k, q in enumerate(c["questions"], 1):
             text = q.get("question", "")
-            out.append(["%d.%d" % (c["n"], k), text, _as_list(c["answers"].get(text)),
-                        c["notes"].get(text)])
+            out.append(["%d.%d" % (c["n"], k), text, _split(c, q, fmt)[0], c["notes"].get(text)])
+        if c["reply"] and fmt not in _RAW_FORMATS:
+            out.append(["%d.%d" % (c["n"], len(c["questions"]) + 1), "", [c["reply"]], None])
     return out
 
 
@@ -267,7 +311,7 @@ def citation(name):
 
 def render(handle, session_id, calls, filed_at, offset, name, fmt=FORMAT):
     """The source file's text. Deterministic in its inputs, so `verify` can re-render it; `offset`
-    (`+02:00`) is the local UTC offset at filing, stored so the heading never depends on where it
+    (`+02:00`) is the local UTC offset at filing, stored so the headings never depend on where it
     is re-rendered; `name` is the file's own dated name, which the header cites; `fmt` is the format
     to render, so a file filed in an earlier one re-renders as it was written."""
     if fmt not in _CITE_SENTENCE:
@@ -276,8 +320,8 @@ def render(handle, session_id, calls, filed_at, offset, name, fmt=FORMAT):
     if fmt != "interview_capture 1" and not (m and m.group(1) == name):     # format 1 cites no name
         raise CaptureError("the file's name is not an interview file's dated name "
                            "(YYYY-MM-DD__interview__<slug>.md)")
-    items = canonical(calls)
-    first = _parse_ts(calls[0]["answered_at"]).astimezone(_tz(offset))
+    items = canonical(calls, fmt)
+    local = [_parse_ts(c["answered_at"]).astimezone(_tz(offset)).strftime("%Y-%m-%d %H:%M") for c in calls]
     fm = ["---", CAPTURE_MARK, "person: " + handle, "session: " + session_key(session_id),
           "asked: " + calls[0]["asked_at"], "answered: " + calls[-1]["answered_at"],
           "filed: " + filed_at, "offset: " + offset, "evidence: B — the operator's answers as given on screen",
@@ -285,18 +329,19 @@ def render(handle, session_id, calls, filed_at, offset, name, fmt=FORMAT):
           "transcript_sha256: " + transcript_hash(calls),
           "answers_sha256: " + answers_hash(items), "format: " + fmt, "---", ""]
     out = ["\n".join(fm),
-           "# On-screen questions, %s\n\n" % first.strftime("%Y-%m-%d %H:%M"),
+           "# On-screen questions, %s\n\n" % local[0],
            "Copied from the session transcript by `tools/interview_capture`; no model typed these "
            "answers. Each question, answer and note sits between two fence lines of backticks, which "
            "are not part of it. Quote an answer by copying it from its block, and %s\n"
            % _CITE_SENTENCE[fmt].format(cite=citation(name))]
-    for c in calls:
+    for c, at in zip(calls, local):
         out.append("\n## Call %d — answered %s\n\ntool_use: %s\n"
-                   % (c["n"], c["answered_at"], c["tool_use_id"]))
+                   % (c["n"], c["answered_at"] if fmt in _RAW_FORMATS else at + " " + offset,
+                      c["tool_use_id"]))
         for k, q in enumerate(c["questions"], 1):
             text = q.get("question", "")
             several = bool(q.get("multiSelect"))
-            labels = [o.get("label", "") for o in q.get("options") or [] if isinstance(o, dict)]
+            labels = _labels(q)
             out.append("\n### %d.%d · %s\n\nquestion:\n" % (c["n"], k, _one_line(q.get("header", ""))))
             out.append(_fence(text, "question"))
             opt_lines = []
@@ -309,9 +354,12 @@ def render(handle, session_id, calls, filed_at, offset, name, fmt=FORMAT):
                         opt_lines += ["    %s: %s" % (part, ln) for ln in str(o[part]).split("\n")]
             out.append("\noptions (%s):\n" % ("several may be chosen" if several else "one choice"))
             out.append(_fence("\n".join(opt_lines), "options"))
-            answers = _as_list(c["answers"].get(text))
+            answers, client = _split(c, q, fmt)
             if not answers:
                 out.append("\nanswer: none recorded\n")
+            for t in client:
+                out.append("\nthe client's own text for a question left open, not an answer:\n")
+                out.append(_fence(t, "client"))
             for a in answers:
                 how = "an option" if a in labels else (
                     "as given; may join several choices" if several else "typed by the operator")
@@ -321,6 +369,10 @@ def render(handle, session_id, calls, filed_at, offset, name, fmt=FORMAT):
             if note:
                 out.append("\nnote (typed by the operator):\n")
                 out.append(_fence(note, "note"))
+        if c["reply"] and fmt not in _RAW_FORMATS:
+            out.append("\n### %d.%d · Typed reply\n\nanswer (typed by the operator instead of choosing, "
+                       "for the call as a whole):\n" % (c["n"], len(c["questions"]) + 1))
+            out.append(_fence(c["reply"], "answer"))
     return "".join(out)
 
 
@@ -425,8 +477,9 @@ def _ledger_relpaths(med):
 def _bound(text, end=False):
     """--since/--until: a bare date means the whole day, so --until's runs to that day's end."""
     if re.match(r"^\d{4}-\d{2}-\d{2}$", text.strip()):
-        d = _parse_ts(text.strip() + "T00:00")
-        return d + datetime.timedelta(days=1) - datetime.timedelta(microseconds=1) if end else d
+        # the end is the next local midnight: a clock-change day is not 24 hours
+        day = datetime.datetime.fromisoformat(text.strip()) + datetime.timedelta(days=end)
+        return _parse_ts(day.isoformat()) - datetime.timedelta(microseconds=end)
     return _parse_ts(text)
 
 
@@ -479,6 +532,14 @@ def select(calls, since=None, until=None, numbers=None, filed=None, handle=None,
     return picked, skipped
 
 
+def _by_day(calls):
+    """The calls in one list per local day they were answered on: a file is dated by its answers."""
+    days = {}
+    for c in calls:
+        days.setdefault(_parse_ts(c["answered_at"]).astimezone().date(), []).append(c)
+    return [days[d] for d in sorted(days)]
+
+
 def target_path(sources_dir, calls, slug, offset):
     if not SLUG_RE.match(slug):
         raise CaptureError("slug must be lower-case letters, digits and hyphens")
@@ -492,7 +553,7 @@ def target_path(sources_dir, calls, slug, offset):
 
 
 class LedgerRefused(CaptureError):
-    """The ownership ledger refused the new file; it was removed again."""
+    """The ownership ledger refused the new files; they were removed again."""
 
 
 class LedgerInterrupted(CaptureError):
@@ -500,7 +561,7 @@ class LedgerInterrupted(CaptureError):
 
 
 class LedgerKept(CaptureError):
-    """The file is inventoried, but attesting it (`confirm`) was refused; the file stays."""
+    """The files are inventoried, but attesting one (`confirm`) was refused; they stay."""
 
 
 def _ledger_reason(e, relpaths):
@@ -539,8 +600,8 @@ def register(root, handle, relpaths, confirmed=False, attest=()):
         for rp in attest if confirmed and not one_op else ():
             _append.confirm(root, handle, rp)
     except _append.AppendStop as e:
-        raise LedgerKept("the file is filed and inventoried, unverified; confirming it was refused — "
-                         + str(e))
+        raise LedgerKept("what was filed is inventoried, but not all of it is confirmed: "
+                         "confirming was refused — " + str(e))
     if not first:
         return 0
     known = _ledger_relpaths(med) or set()
@@ -580,10 +641,7 @@ def _calls_in(pdir, relpaths):
 
 def _write_whole(path, text, tmpdir):
     """The file appears whole or not at all: written beside the ledger (outside sources/, which L13
-    scans), then hard-linked into place, which refuses an existing name. A temp file a crash left
-    behind is removed on the next run."""
-    for stale in glob.glob(os.path.join(tmpdir, ".interview-capture-*.tmp")):
-        os.unlink(stale)
+    scans), then hard-linked into place, which refuses an existing name."""
     tmp = os.path.join(tmpdir, ".interview-capture-%d.tmp" % os.getpid())
     try:
         with open(tmp, "x", encoding="utf-8", newline="") as fh:
@@ -605,12 +663,15 @@ def _people(root):
 def file_interview(root, handle, transcript, session_id=None, since=None, until=None,
                    numbers=None, slug="on-screen", confirmed=False, now=None, do_register=True,
                    take_all=False):
-    """Write the source file and inventory it, or write nothing. Returns a dict: path (None when
-    only an interrupted earlier filing was completed), calls, skipped, recovered, swept_in."""
+    """Write the source files, one per local day of answers, and inventory them, or write nothing.
+    Returns a dict: files (a (path, calls) pair each; none when only an interrupted earlier filing was
+    completed), skipped, recovered, swept_in."""
     pdir = os.path.join(root, "patients", handle)
     sources = os.path.join(pdir, "med", "sources")
     if handle.startswith(".") or os.sep in handle or not os.path.isfile(os.path.join(pdir, "profile.md")):
         raise CaptureError("no patients/<handle>/profile.md for that handle: check the spelling")
+    for stale in glob.glob(os.path.join(pdir, "med", ".interview-capture-*.tmp")):
+        os.unlink(stale)                                # a copy of the answers a crash left behind
     session_id = session_id or os.path.splitext(os.path.basename(transcript))[0]
     filed = filed_calls(root)
     recovered = _orphans(root, handle) if do_register else []
@@ -618,38 +679,43 @@ def file_interview(root, handle, transcript, session_id=None, since=None, until=
     calls, skipped = select(read_calls(transcript), since, until, numbers, filed, handle,
                             several_people=len(_people(root)) > 1, take_all=take_all,
                             recovering=recovering)
-    result = {"path": None, "calls": calls, "skipped": skipped, "recovered": recovered,
-              "swept_in": 0}
+    result = {"files": [], "skipped": skipped, "recovered": recovered, "swept_in": 0}
     if not calls and not recovered:
         why = ("no answered call left to file in this window (see `list`)" if not skipped else
                "no call left that can be filed: %s"
                % "; ".join("call %d: %s" % (c["n"], STATUS_WHY[c["status"]]) for c in skipped))
         raise CaptureError(why)
-    new = []
-    if calls:
-        filed_at = (now or datetime.datetime.now(datetime.timezone.utc)).strftime(
-            "%Y-%m-%dT%H:%M:%SZ")
-        offset = _offset_of(calls[0]["answered_at"])
-        path = target_path(sources, calls, slug, offset)          # first: the header cites it
-        text = render(handle, session_id, calls, filed_at, offset, dated_name(path))
-        os.makedirs(os.path.dirname(path), exist_ok=True)
-        _write_whole(path, text, os.path.join(pdir, "med"))
-        result["path"] = path
-        new = [os.path.relpath(path, pdir).replace(os.sep, "/")]
+    filed_at = (now or datetime.datetime.now(datetime.timezone.utc)).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+    def remove_new():
+        for p, _ in result["files"]:
+            os.unlink(p)
+
+    try:
+        for day in _by_day(calls):
+            offset = _offset_of(day[0]["answered_at"])
+            path = target_path(sources, day, slug, offset)          # first: the header cites it
+            text = render(handle, session_id, day, filed_at, offset, dated_name(path))
+            os.makedirs(os.path.dirname(path), exist_ok=True)
+            _write_whole(path, text, os.path.join(pdir, "med"))
+            result["files"].append((path, day))
+    except BaseException:
+        remove_new()                                    # all the days or none; nothing refers to them
+        raise
+    new = [os.path.relpath(p, pdir).replace(os.sep, "/") for p, _ in result["files"]]
     if do_register:
         try:
             result["swept_in"] = register(root, handle, recovered + new, confirmed, attest=new)
         except LedgerRefused:
-            # the ledger's refusal writes nothing (append.AppendStop), so nothing refers to the file
-            if result["path"]:
-                os.unlink(result["path"])
+            # the ledger's refusal writes nothing (append.AppendStop), so nothing refers to the files
+            remove_new()
             raise
         except LedgerKept:
             raise
         except BaseException as e:
             # anything else may have stopped between the ledger and its checkpoint: keep the file
             raise LedgerInterrupted(
-                "the ledger write was interrupted (%s: %s); the interview file is kept. Run "
+                "the ledger write was interrupted (%s: %s); what was filed is kept. Run "
                 "`python3 -m tools.person_ownership --root . verify`: on a checkpoint mismatch run "
                 "`python3 -m tools.person_ownership --root . refresh-checkpoint %s`, then run `file` "
                 "again, which completes the filing if it is still not inventoried"

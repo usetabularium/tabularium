@@ -95,7 +95,7 @@ register. Aim for 40 lines or fewer.
 | 0054 | [Versioning and releases](0054-versioning-and-releases.md) | Accepted 2026-09-13; point 7 superseded by ADR-0022 2026-09-27; point 6 superseded in part by ADR-0066 2026-11-07; point 5 superseded in part by ADR-0065 2026-11-08 |
 | 0055 | [Release adoption as one recoverable operation](0055-release-adoption-as-one-operation.md) | Accepted in part 2026-10-11; companion release notice accepted 2026-10-25 |
 | 0056 | [Durable specifications with selective retrieval](0056-durable-specifications-and-selective-retrieval.md) | Proposed 2026-09-12 |
-| 0057 | [A portable core with small agent-host adapters](0057-portable-core-and-host-adapters.md) | Proposed 2026-09-12 |
+| 0057 | [A portable core with small agent-host adapters](0057-portable-core-and-host-adapters.md) | Accepted 2026-12-07 |
 | 0058 | [Local handout HTML preview](0058-local-handout-html-preview.md) | Accepted 2026-09-12 |
 | 0059 | [Maintained quality-control register](0059-maintained-quality-control-register.md) | Accepted 2026-09-19; register retired 2026-10-04 |
 | 0060 | [Longitudinal eval: does a maintained record beat one session over the raw history?](0060-longitudinal-history-eval.md) | Proposed 2026-10-01; rejected 2026-12-06 |
@@ -109,7 +109,7 @@ register. Aim for 40 lines or fewer.
 | 0069 | The handout verifier opens a private-mode person's filed masked pages (file removed 2026-11-28) | Accepted 2026-11-07; supersedes ADR-0034 in part (point 9); superseded in part by ADR-0075 2026-11-09; superseded by ADR-0082 2026-11-28 |
 | 0070 | [A fact-check pass expires when the record changes](0070-verifier-pass-binds-the-record.md) | Accepted 2026-11-07; supersedes ADR-0034 and ADR-0039 in part |
 | 0071 | [Outside the main care folder: answer in full, send only the write to Claude Code](0071-answer-anywhere-write-in-claude-code.md) | Accepted 2026-11-08; supersedes in part ADR-0050 point 17 |
-| 0072 | [The relay scan matches personal details; nothing crosses word for word](0072-relay-scan-matches-personal-details.md) | Accepted 2026-11-08; supersedes in part ADR-0050 point 8, ADR-0013 points 5 and 6, ADR-0027 point 3, ADR-0029 point 9 and ADR-0049 point 5 |
+| 0072 | [The relay scan matches personal details; nothing crosses word for word](0072-relay-scan-matches-personal-details.md) | Accepted 2026-11-08; supersedes in part ADR-0050 point 8, ADR-0013 points 5 and 6, ADR-0027 point 3, ADR-0029 point 9 and ADR-0049 point 5; point 4 revised 2026-11-27 |
 | 0073 | Private mode reads its number tag strictly, before a second number ships (file removed 2026-11-28) | Accepted 2026-11-08; supersedes in part ADR-0062; superseded in part by ADR-0076 2026-11-10 and by ADR-0077 2026-11-10; superseded by ADR-0082 2026-11-28 |
 | 0074 | Private mode learns a number with no date inside from a page (file removed 2026-11-28) | Accepted 2026-11-09; supersedes in part ADR-0068 and ADR-0062; superseded by ADR-0082 2026-11-28 |
 | 0075 | One private mode: the identity file says what else is kept (file removed 2026-11-28) | Accepted 2026-11-09; supersedes in part ADR-0029 points 13.1–13.3, ADR-0068 and ADR-0069; superseded by ADR-0082 2026-11-28 |
@@ -120,4 +120,4 @@ register. Aim for 40 lines or fewer.
 | 0080 | [Inference first: a check on a model's output is proposed, and the operator decides](0080-inference-first-checks-on-evidence.md) | Accepted 2026-11-15 |
 | 0081 | Private mode is one level: on, it masks every personal detail it is proven for; off, nothing new (file removed 2026-11-28) | Accepted 2026-11-17; supersedes in part ADR-0079 and ADR-0029; superseded by ADR-0082 2026-11-28 |
 | 0082 | [Private mode: masked on this Mac and approved by the operator before any AI-service pass](0082-private-mode.md) | Accepted 2026-11-28; supersedes ADR-0062, 0068, 0069, 0073–0079 and 0081, and ADR-0029 in part |
-| 0083 | [The Claude plugin carries the rules for questions only](0083-claude-plugin-questions-only.md) | Proposed 2026-12-05 |
+| 0083 | [The Claude plugin carries the rules for questions only](0083-claude-plugin-questions-only.md) | Accepted 2026-12-07 |

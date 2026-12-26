@@ -282,18 +282,3 @@ exit implies `OPERATOR_APPROVED`.
 - Approval files are integrity metadata, not an authenticated signature: with both gates they
   detect **accidental and concurrent** tampering, not a same-user writer who coherently rewrites
   source, manifest, pages and approval together — outside the supported threat model.
-
-## Self-test
-
-Synthetic identities only; either invocation runs the full suite and exits zero (the dotted form
-works despite the hyphen in this directory's name, see `tools/private-mode/__init__.py`):
-
-```
-python3 tools/private-mode/test_redact_ids.py
-python3 -m unittest tools.private-mode.test_redact_ids
-```
-
-Every external tool call is mocked, so no real poppler/tesseract/ImageMagick is needed except for
-the ImageMagick pixel-burn geometry probe, which self-skips with an explicit reason when ImageMagick
-is absent (a permitted skip). The only other environment skips: a platform without `os.mkfifo`
-silently loses four FIFO-refusal bites, and a run as root two permission-bit bites.

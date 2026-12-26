@@ -4,10 +4,6 @@
 # the override, so a guard bypass can never be silent — it is recorded in history. (pre-commit runs
 # before the message exists, so this half must live here — git's hook order.)
 #
-# Install into the LOCAL working repo (same pattern as pre-push):
-#   cp checks/git-hooks/commit-msg .git/hooks/commit-msg && chmod +x .git/hooks/commit-msg
-#   (or: checks/install-instance.sh dev, which installs all four)
-#
 # Portable: POSIX sh / bash 3.2 / BSD (lint-enforced; ADR-0020 / ADR-0021). Bite-tested in selftest.sh.
 set -u
 

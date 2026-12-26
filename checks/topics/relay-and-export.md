@@ -4,20 +4,20 @@ Read when: you relay care prose into the development tree, keep the token regist
 add to the private-mode identifier's file, move the tokens of a person's kept details, or prepare an
 export. The registry and the private-mode identifier's file are edited by the operator by hand,
 outside any session; a session never opens either. A care-only install has neither and needs neither
-(ADR-0068): nothing but its relay scan and export reads them, and both stay refused. The command index and the guards are in
+(ADR-0082): nothing but its relay scan and export reads them, and both stay refused. The command index and the guards are in
 [checks/README.md](../README.md).
 
-**The CARE→DEV relay (`checks/relay-scan.sh <file>…`).** Under ADR-0050 incidents flow one way: a
+**The CARE→DEV relay (`release/relay-scan.sh <file>…`).** Under ADR-0050 incidents flow one way: a
 failure seen in CARE becomes a keystone rule, an ADR row or an eval case **written in DEV**, as
 abstract prose — never a file copy, and nothing copied word for word from a care folder.
-`relay-scan.sh` is what proves that prose carries no personal detail before it is pasted (ADR-0072). It gates what DEV **stores**, not what a build session **reads**. Flagged private-mode
+`release/relay-scan.sh` is what proves that prose carries no personal detail before it is pasted (ADR-0072). It gates what DEV **stores**, not what a build session **reads**. Flagged private-mode
 lines are replaced by number before a build session reads the note:
 `awk 'NR==50||NR==63{print "[withheld]";next}{print}' note.md > "$SCRATCH/note.md"`. The scan runs **in CARE**, because CARE is the instance that legitimately holds the
 registry. It matches the personal details: the identity class (names, handles, dates of birth), the
 private-mode identifier from its own file (without that file the scan is blinded) and each kept-details
-line. Real case dates are not kept on the registry: a leftover `PII_CASEREF` line there, or a
-`PII_PRIVATE_CASEREF` line in the private file, is ignored by every reader, so delete it whenever
-convenient. The clinical, brand and consent classes hold
+line. Real case dates are not kept on the registry: a `PII_CASEREF` line there blinds the relay scan like
+any unknown class; a `PII_PRIVATE_CASEREF` line in the private file blinds the relay scan and the
+eval scan and un-verifies the installer's split. Delete either. The clinical, brand and consent classes hold
 words that on their own fit anybody, so the relay leaves them to the export gate, which scans every
 class over what is published. DEV holds no token list of any kind
 (a DEV-side identity scan would have re-created the very artifact the split removes); DEV's main
@@ -29,11 +29,11 @@ duplicated class line, an empty or uncompilable regex in a matched class, no UTF
 input, an unreadable input, or zero inputs. It resolves the registry through the same
 `registry_path()` every other reader uses; it refuses a **substituted** registry rather than scanning
 against one — symlinked, group- or world-readable, or with a class line missing, renamed, duplicated
-(a later duplicate shadows the live value under bash last-assignment-wins) or a sixth class added, or a
+(a later duplicate shadows the live value under bash last-assignment-wins) or a fifth class added, or a
 matched class emptied (an unmatched class's value is the export gate's to check); and
 it **pins a UTF-8 locale** before any input is read, because under a C locale BSD grep silently
 narrows the diacritic atoms — `-i` folding and adjacency then fail with rc=1, so no tripwire fires and
-the scan reads clean. A sixth class added to the registry blinds it until the class is ruled in or out
+the scan reads clean. A fifth class added to the registry blinds it until the class is ruled in or out
 of the relay. **Honest scope:** it catches *tokens*, not a re-identifying clinical picture told in
 fresh words or a line copied from a care file — the abstract-prose relay rule and the CARE author's
 judgment remain the control there. Bites: the relay-scan cases in `selftest.sh`.
@@ -62,9 +62,9 @@ takes the file out of the tree the sessions run in**:
   leading `~` is expanded, and the path must be **absolute** — readers resolve the config from
   different working directories and `check.sh` cds to the linted ROOT, so a relative path would resolve
   *inside the tree under test* (the `checks/OFFSITE-DEST` pattern of ADR-0045).
-- `publish-skeleton.sh` sources it inline (it must run standalone); `snapshot.sh`, `relay-scan.sh` and
+- `release/publish-skeleton.sh` sources it inline (it must run standalone); `snapshot.sh`, `release/relay-scan.sh` and
   `install-instance.sh` resolve it through `registry_path()` in `checks/config-paths.sh`, which each
-  loads from its own directory and refuses to run without. `check.sh` resolves no registry — no guard
+  loads from `checks/` and refuses to run without. `check.sh` resolves no registry — no guard
   reads one since L9/L12/L18 retired.
 - The `PII_REST` composition line and the ALLOW/DENY lists stay in the export script, which is tracked
   product and ships in its own export.
@@ -81,7 +81,7 @@ script, since retired; its bites are in git history, the lane's own run in `self
   other characters split words. Write an accented letter literally and in lower case, never inside a
   bracket expression or as `.`: the awk on macOS and Linux reads a regular expression byte by byte.
 - The name deliberately does **not** match `PII_[A-Z]+=`: every reader that counts the class *set*
-  (`relay-scan.sh`, `evals/harness/containment.py`) must
+  (`release/relay-scan.sh`, `evals/harness/containment.py`) must
   keep counting exactly four with this line present.
 - **Fail closed:** a missing or empty `BRAND_ADJ_PAIRS` is a hard `ABORT: registry: BRAND_ADJ_PAIRS
   missing`, never a silently disabled lane — an old registry or a pre-move banked copy must not export
@@ -107,7 +107,7 @@ registry**, named by a second untracked pointer, **`checks/PRIVATE-MODE-ID`** (o
 path; same rules as `checks/FIREWALL-REGISTRY`). The file holds exactly one class line,
 `PII_PRIVATE_MODE_ID='<pattern>'` — and, for kept details, one `PII_PRIVATE_<CLASS>` line per registry
 class holding a person's kept-detail tokens (below). Who reads it:
-- `relay-scan.sh` and `evals/harness/containment.py` parse both files, scan it as a class of its own
+- `release/relay-scan.sh` and `evals/harness/containment.py` parse both files, scan it as a class of its own
   (and each kept-details line too), and
   report **blinded** without it;
 - the export gate *sources* the registry, so the registry folds the identifier back into its class
@@ -135,7 +135,7 @@ transcript remains at `12572a0`.
 4. Verify: `bash checks/install-instance.sh dev` in the main checkout and `checks/install-instance.sh
    care` in care must each print `private-mode identifier: split verified`. If one prints `split
    NOT verified — …`, fix what it names and run it again; until it verifies, the read-guard keeps
-   protecting the whole registry. Then `bash checks/relay-scan.sh` on any plain text file must print
+   protecting the whole registry. Then `bash release/relay-scan.sh` on any plain text file must print
    `clean (1 files, 2 classes)` (one more per kept-details line), and `python3 -m evals.harness.containment` must
    print `pre_transit_scan    : clean`.
 5. On first setup, start new sessions afterwards — the hook reads its paths when a session starts —
@@ -215,7 +215,7 @@ govern the one surviving gate:
   classes in another, the consent-gated attribute class in a third — and all of them again over
   every file *name*. Any hit aborts before a commit exists; a scan error (rc ≥ 2) aborts too — no
   output from a broken grep is not "clean".
-- *A release is exported from its tag and appended (ADR-0066).* `publish-skeleton.sh vX.Y.Z` reads the
+- *A release is exported from its tag and appended (ADR-0066).* `release/publish-skeleton.sh vX.Y.Z` reads the
   tag's committed tree and note, never the working tree, and refuses a name that is not exactly
   `vMAJOR.MINOR.PATCH`, a missing or lightweight tag, a tag that origin does not carry as it is here or
   whose commit is not on origin's `main`, or a running script that is not the tag's own (its ALLOW list
@@ -246,7 +246,7 @@ govern the one surviving gate:
   into a tracked file — comments, ADRs and bites included; describe the case abstractly. That is why
   every export-gate bite writes its own synthetic registry. (The export script itself holds no token since A2
   and ships in its own ALLOW list.)
-- *The hold.* `checks/PUBLISH-HOLD` gates `--push` and nothing else — a dry build runs under a live
+- *The hold.* `release/PUBLISH-HOLD` gates `--push` and nothing else — a dry build runs under a live
   hold on purpose, so the gate can be exercised any day. Lifting it is an operator act, and a public
   release happens only on the operator's explicit, current request, never inferred from a roadmap line or
   a prior plan. The step-by-step runbook is operator-side and stays in DEV — `docs/FLIP-RUNBOOK.md`,

@@ -36,8 +36,7 @@ repair that changes content gets a fresh preview) → seal → eyeball → INDEX
 
 3. **Freeze the mechanicals before the fact-check — it binds the bytes:** a clean draft render
    (step 5) with its warnings resolved too (style words such as `Vetted`, `grade A–D` and `cal-…`
-   only warn), no arrows or maths signs (`→ ≠ ≥ ≤`: outside the fonts, and B4 does not say which
-   glyph), and every citation opened and checked under `reference-library/README.md` — build-QA does
+   only warn), and every citation opened and checked under `reference-library/README.md` — build-QA does
    not check citations, and L4 only warns.
 
 4. **Author pre-flight (cheap insurance — do it in the drafting session).** Before the operator's
@@ -71,7 +70,7 @@ repair that changes content gets a fresh preview) → seal → eyeball → INDEX
    - **Draft render with a preview** (create `med/analysis/previews/` the first time; `<n>` counts the
      rounds, because a preview is never overwritten):
      `.venv-render/bin/python _templates/handout-assets/render_handout.py <draft>.md --draft --out <scratch>/<stem>.draft.pdf --preview-html <person>/med/analysis/previews/<stem>.draft-<n>.html`
-     → runs the full build-QA (B0–B10) with no seal gate, and saves a local HTML reading copy that embeds
+     → runs the full build-QA (B0–B12) with no seal gate, and saves a local HTML reading copy that embeds
      the same PDF (`handout-assets/README.md` → *Optional local HTML preview*).
      Pass `--out` explicitly: without it the draft PDF lands beside the input. The leaf must stay
      `<stem>.draft.pdf` (`<stem>` = the input basename without `.md`; any other name is refused), and
@@ -82,7 +81,8 @@ repair that changes content gets a fresh preview) → seal → eyeball → INDEX
      sidecar you've drafted).
    - **Operator review.** Give the operator the preview and wait for their go-ahead: a handout reaches
      the fact-check and the seal only after they have seen it, unless they waive the review. A correction
-     goes into the draft and a fresh render.
+     goes into the draft and a fresh render: delete the earlier `.draft.pdf` (or `.draft.txt`) first, and
+     give the preview the next `<n>`.
    - **Move it into its encounter dir** `med/handouts/<audience>/<YYYY-MM-DD>-<slug>/` — the fact-check
      reads the handout only from there. Create the dir and move the approved `.md` in one step, the
      `__TAB-…` ID suffix in its filename matching `id:`. An empty encounter dir reds **L15**: if the move
@@ -135,6 +135,6 @@ repair that changes content gets a fresh preview) → seal → eyeball → INDEX
   — and record it on that line (added if missing) before numbering. A wrong character halts the draft
   render and the seal; in a filename, L8 reds it too.
 - **No render environment yet?** The first handout on this Mac: one yes, saying it is a download of a
-  few minutes, then `bash checks/setup-mac.sh handouts` (its `in Terminal:` and `restart:` lines stop
-  for the operator, as `SETUP.md`, step 2, says). **Env broken?** Rebuild the pinned render venv with
-  `_templates/handout-assets/rebuild-render-env.sh` (ADR-0039 §7 / A2).
+  few minutes, then `bash setup/setup-mac.sh handouts` (its `in Terminal:` and `restart:` lines stop
+  for the operator, as `SETUP.md`, step 2, says). **Env broken?** The same command rebuilds it (on
+  Linux: `_templates/handout-assets/rebuild-render-env.sh`; ADR-0039 §7 / A2).

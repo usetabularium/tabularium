@@ -150,9 +150,11 @@ no one is named before it ends, nothing is filed.
    `python3 -m tools.interview_capture file <handle>` (`--confirmed` when the operator has said whose
    answers these are): it
    copies every answered call not yet filed for anyone into
-   `med/sources/interviews/YYYY-MM-DD__interview__on-screen.md` (`--slug` names it otherwise; a taken
-   name gets `__2`), inventories it as step 3 does, and lists what it filed. It also completes a
-   filing an interruption left half done. Answers given in another session (one opened in a
+   `med/sources/interviews/YYYY-MM-DD__interview__on-screen.md`, one file per day of answers (`--slug`
+   names it otherwise; a taken name gets `__2`), inventories it as step 3 does, and lists what it
+   filed. A question left open in an answered call is filed as open, with the client's own text for
+   it, which is never the operator's answer; a call nobody answered is not filed. It also completes
+   a filing an interruption left half done. Answers given in another session (one opened in a
    worktree, say): pass `--session <its id>` to both `list` and `file`, so the call numbers are
    that session's. A refusal writes nothing and says why; a call whose
    answers cannot be told apart is named, to be asked again, and one the conversation was rewound or

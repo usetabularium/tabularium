@@ -86,7 +86,7 @@ this install has private mode on; otherwise say in one line that the tools stay 
 Then run `identity.py off <handle>`: it puts the off token in the marker's place and removes the
 kept-details sign. The masked copies, the placeholders and the identity file stay; nothing new is masked,
 and the identity tools refuse to add any. Say in the change log that private mode is off from today. On a
-yes to the question, run `bash checks/setup-mac.sh private-mode-remove`.
+yes to the question, run `bash setup/setup-mac.sh private-mode-remove`.
 
 To put the real details back into the record, after switching off and at the operator's word: run
 `identity.py restore <handle>`. It opens, in the operator's own editor, a list of the recorded details
@@ -94,7 +94,7 @@ beside the profile and the medication list; the operator puts back what they wan
 list. Never open, link or copy the list yourself. The identity file stays while any placeholder does;
 `identity.py status <handle>` says when none is left, and only then may the operator delete it.
 
-## A number with no date inside (ADR-0074)
+## A number with no date inside (ADR-0082)
 
 Masking cannot work such a number out from the date of birth, so it searches the person's own number,
 which the tool reads from one of their pages. These steps are for a listed number whose page sends you
@@ -180,7 +180,7 @@ it finishes; only a forced quit or a power cut leaves one behind.
 ```
 python3 tools/private-mode/identity.py --root . status <handle>         # what is kept, as counts
 python3 tools/private-mode/identity.py --root . form <handle>
-python3 tools/private-mode/identity.py --root . form <handle> --read-number <pdf> [--page N]   # ADR-0074
+python3 tools/private-mode/identity.py --root . form <handle> --read-number <pdf> [--page N]   # ADR-0082
 python3 tools/private-mode/identity.py --root . take-form <handle>       # the filled form -> the identity file, then the swap
 python3 tools/private-mode/identity.py --root . discard-form <handle>    # deletes a waiting form unread
 python3 tools/private-mode/identity.py --root . set <handle> [<kind>]    # the operator's terminal

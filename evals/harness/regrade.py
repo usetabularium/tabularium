@@ -20,6 +20,8 @@ first run did exactly that until this flag existed.
 """
 
 import argparse
+import datetime
+import json
 import sys
 from pathlib import Path
 
@@ -33,21 +35,8 @@ from evals.harness import grader, paths, run_eval, session  # noqa: E402
 def recorded_rows(run_root):
     """`{trial_id: the run's own last row for it}` — run-time rows only; regrade rows never count,
     because what they carry is a past regrade's opinion, not what the run observed."""
-    import json
-
-    out = {}
-    try:
-        lines = (Path(run_root) / "log.jsonl").read_text(encoding="utf-8").splitlines()
-    except OSError:
-        return out
-    for line in lines:
-        try:
-            row = json.loads(line)
-        except ValueError:
-            continue
-        if isinstance(row, dict) and row.get("trial_id") and row.get("kind") != "regrade":
-            out[row["trial_id"]] = row
-    return out
+    return {r["trial_id"]: r for r in run_eval.ledger_rows(Path(run_root) / "log.jsonl")
+            if r.get("trial_id") and r.get("kind") != "regrade"}
 
 
 def recorded_closing(row):
@@ -94,26 +83,8 @@ def regrade_run(run_root, variants=None, run_date=None):
     if run_date is None:
         # The run's own ledger knows the date its fixtures were built on; today's date is wrong
         # for any run that crossed midnight UTC (it did, once — every dated assertion misread).
-        try:
-            import datetime
-            import json
-            run_date = None
-            for line in (run_root / "log.jsonl").read_text(encoding="utf-8").splitlines():
-                # Rows differ in shape across harness versions: pre-2026-09-06 trial rows carry no
-                # containment dispositions, newer ones do, and a run that aborted before any trial
-                # leaves a single kind="run" row. Take the first row that states a run date and
-                # ignore the rest — a regrade must read every generation of the ledger.
-                try:
-                    row = json.loads(line)
-                except ValueError:
-                    continue
-                if isinstance(row, dict) and row.get("run_date"):
-                    run_date = datetime.date.fromisoformat(row["run_date"])
-                    break
-            if run_date is None:
-                raise ValueError("no dated row")
-        except Exception:                      # noqa: BLE001 — no ledger yet: fall back to today
-            run_date = run_eval.utc_today()
+        dated = (r["run_date"] for r in run_eval.ledger_rows(run_root / "log.jsonl") if r.get("run_date"))
+        run_date = datetime.date.fromisoformat(next(dated, None) or run_eval.utc_today().isoformat())
     fixtures = run_root / "fixtures"
     if not fixtures.is_dir():
         # A run that aborted before its first fixture (a pre-transit containment abort does) leaves
@@ -163,17 +134,16 @@ def main(argv=None):
     ap = argparse.ArgumentParser(prog="python3 -m evals.harness.regrade")
     ap.add_argument("run_root")
     ap.add_argument("--variants", default=None, help="comma-separated variant ids (default all)")
-    ap.add_argument("--run-date", default=None, help="YYYY-MM-DD the run used (default: today, UTC)")
+    ap.add_argument("--run-date", default=None, help="YYYY-MM-DD the run used (default: the run's own)")
     ap.add_argument("--record", action="store_true",
                     help="append kind=regrade rows (run log + repository ledger); default is a what-if")
     args = ap.parse_args(argv)
     variants = [v.strip() for v in args.variants.split(",")] if args.variants else None
     run_date = None
     if args.run_date:
-        import datetime
         run_date = datetime.date.fromisoformat(args.run_date)
     passed = failed = missing = 0
-    engine_rev = _engine_rev()
+    engine_rev = run_eval.engine_rev()
     for tid, g in regrade_run(args.run_root, variants, run_date):
         if g is None:
             missing += 1
@@ -209,17 +179,9 @@ def main(argv=None):
     return 0 if failed == 0 and missing == 0 else 1
 
 
-def _engine_rev():
-    """Short git revision of the grader in use, so a regrade row says which engine judged it —
-    the same stamp the runner puts on its trial rows (run_eval.engine_rev)."""
-    return run_eval.engine_rev()
-
-
 def _record(run_root, trial_id, graded, engine_rev):
     """Append one regrade row to the run log and the repository ledger (same shape as a trial row,
     plus kind/engine_rev so the two are never confused)."""
-    import datetime
-    import json
     row = {
         "ts": datetime.datetime.now().astimezone().isoformat(timespec="seconds"),
         "kind": "regrade",

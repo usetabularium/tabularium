@@ -54,7 +54,6 @@ Pacjent: *{{Imię i nazwisko}}* ({{wiek}} lat) · Konsultacja *{{DD.MM.RRRR, np.
 
 <!-- HANDOUT-RULES.md standard closing note — keep its sentences as written (the AI-assistance sentence,
      then the stamped scope) and add nothing. Tag it with the metodyka class (the marker line below) — muted and smaller, set apart from
-     the patient data. Do not spell the marker inside this comment: build-QA B3 reads comments too and
-     falls back to plaintext. -->
+     the patient data. -->
 Dokument przygotowano z pomocą asystenta AI, korzystając z **Tabularium** — metodyki osobistej dokumentacji i koordynacji opieki dla pacjentów i opiekunów nieformalnych. Nie jest to wyrób medyczny i nie służy do diagnozowania ani podejmowania decyzji terapeutycznych; decyzje kliniczne należą do wykwalifikowanego personelu medycznego. Treść może zawierać błędy i należy ją zweryfikować z dokumentami źródłowymi. O tym dokumencie (po angielsku): [usetabularium.com/clinicians](https://usetabularium.com/clinicians/)
 {: .metodyka}

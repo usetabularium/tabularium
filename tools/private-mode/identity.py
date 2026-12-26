@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
 """
-Private mode (ADR-0029, ADR-0075) — a person's identity file: the details kept from the AI service
+Private mode (ADR-0029, ADR-0082) — a person's identity file: the details kept from the AI service
 besides the designated number. STDLIB ONLY.
 
 For a private-mode person every further detail the operator records is kept from the AI service
-(ADR-0081): names of the patient, relatives and contacts; the date of birth; ID and document numbers;
+(ADR-0082): names of the patient, relatives and contacts; the date of birth; ID and document numbers;
 addresses, phones, e-mails; case, visit and order numbers. Name and date of birth are always recorded:
 masking compares each page with them. They live in one local-only file in the person's folder
 (IDENTITY_NAME), and sessions write placeholders instead. A class with values is replaced in the record;
@@ -27,7 +27,7 @@ exemption, the age with its reference date (operator, 2026-09-30).
   identity.py [--root DIR] status <handle>             what is kept, as counts
   identity.py [--root DIR] swap <handle>               kept values in the working record -> placeholders
   identity.py [--root DIR] scan                        the residue guard (L10, control C2), category only
-  identity.py [--root DIR] off <handle>                switches private mode off (ADR-0081): the off token in
+  identity.py [--root DIR] off <handle>                switches private mode off: the off token in
                                                        the marker's place; nothing new is masked after it
   identity.py [--root DIR] restore <handle>            with private mode off: a list of the recorded details,
                                                        opened beside the record for the operator to put back
@@ -35,8 +35,8 @@ exemption, the age with its reference date (operator, 2026-09-30).
 `form` and `set` need the private-mode marker on the profile first. Each value carries the date it
 was recorded: the residue guard looks for it in the working record always, elsewhere only in text
 dated on or after that day. The designated identifier is never recorded here: a value holding a run
-in its shape — the shape guard L10 reds, from the schemes the profile names (ADR-0062) — is refused,
-so a phone or a case number is typed with its spaces. One exception (ADR-0074): a number that holds
+in its shape — the shape guard L10 reds, from the schemes the profile names — is refused,
+so a phone or a case number is typed with its spaces. One exception: a number that holds
 no date, which masking cannot work out, is kept under `numbers`, undated, once the tool has read it
 beside its label on a page, the operator has checked it in the form against a picture of that spot,
 and the tool has found it on that page again.
@@ -67,7 +67,7 @@ FORM_NAME = 'fill-in-form' + IDENTITY_NAME   # plain text; the name's end puts i
 PICTURE_NAME = 'number-picture.never-api-identity.png'   # the spot a number was read from; the same rule covers it
 RESTORE_NAME = '.never-api-identity-restore.txt'   # restore's list for the operator; the same rule covers it
 SCHEMA = 'tabularium.never-api-identity'
-VERSION = 2                    # 2: each value carries the date it was recorded (ADR-0075)
+VERSION = 2                    # 2: each value carries the date it was recorded (ADR-0082)
 MAX_BYTES = id_schemes.IDENTITY_MAX_BYTES
 MAX_VALUE = 200
 MAX_VALUES = 50
@@ -101,11 +101,7 @@ class Unreadable(Refused):
 
 # ---- dates and the marker ------------------------------------------------------------------------
 
-def iso_date(text):
-    try:
-        return datetime.date.fromisoformat(text) if re.fullmatch(r'[0-9]{4}-[0-9]{2}-[0-9]{2}', text) else None
-    except ValueError:
-        return None
+iso_date = id_schemes.real_day
 
 
 def marked(profile_text):
@@ -125,7 +121,7 @@ def person_dir(root, handle):
     return d
 
 
-def read_profile(pdir, errors='strict', raw=False):
+def read_profile(pdir, raw=False):
     """The profile's text; its bytes with raw=True (how the number tag is read, as L10 reads it)."""
     p = os.path.join(pdir, 'profile.md')
     if os.path.islink(p) or not os.path.isfile(p):
@@ -134,7 +130,7 @@ def read_profile(pdir, errors='strict', raw=False):
         if raw:
             with open(p, 'rb') as fh:
                 return fh.read()
-        with open(p, encoding='utf-8', errors=errors) as fh:
+        with open(p, encoding='utf-8') as fh:
             return fh.read()
     except (OSError, UnicodeDecodeError):
         raise Refused('the profile cannot be read')
@@ -194,7 +190,7 @@ def validate(data, shape):
         raise Refused('the identity file has an unexpected shape')
     if 'off' in data and (not isinstance(data['off'], str) or iso_date(data['off']) is None):
         raise Refused('the identity file records private mode as off without a real date')
-    numbers = data.get('numbers', {})          # the designated number with no date inside (ADR-0074): undated
+    numbers = data.get('numbers', {})          # the designated number with no date inside (ADR-0082): undated
     if not isinstance(numbers, dict) or len(numbers) > 5 or not all(
             isinstance(k, str) and id_schemes.KEY_RE.fullmatch(k) and isinstance(v, str)
             and re.fullmatch(r'[0-9]{9,15}', v) for k, v in numbers.items()):
@@ -263,8 +259,6 @@ def load(pdir):
         except (UnicodeDecodeError, ValueError):
             raise Refused('the identity file is not valid JSON')
         validate(data, shape)
-    except Unreadable:
-        raise
     except Refused as e:
         raise Unreadable(str(e)) from None
     return data
@@ -338,7 +332,7 @@ def age_text(dob, on):
 # ---- kept values in text: the residue guard's matcher and the swap (control C2) ------------------
 
 PLACEHOLDER_OPEN = '⟨withheld:'
-# the sign the swap writes on the private-mode line while any detail is kept (ADR-0075): every session
+# the sign the swap writes on the private-mode line while any detail is kept (ADR-0082): every session
 # reads the profile, so it learns details are kept even when none of them stands in the profile
 KEPT_SIGN = '⟨withheld:details-kept⟩'
 PLACEHOLDER = {
@@ -369,7 +363,7 @@ CHUNK_SEP = r'[\W_]{0,6}'                     # spaces, punctuation, Markdown em
 BEFORE, AFTER = r'(?<![^\W_])', r'(?![^\W_])'  # letters and digits bound a value; `_x_` is Markdown
 FOLD = {'ł': 'l', 'Ł': 'L', 'đ': 'd', 'Đ': 'D', 'ø': 'o', 'Ø': 'O', 'ı': 'i', 'ß': 's'}
 # never a kept value: the private-mode marker and the placeholders themselves
-PROTECTED = id_schemes.FIXED_PARTS     # the marker, the placeholders and every known tag's fixed part (ADR-0079)
+PROTECTED = id_schemes.FIXED_PARTS     # the marker, the placeholders and every known tag's fixed part (ADR-0082)
 # an integrity key — a run of 32 or more hex digits, such as the ledger's person record ID or a digest:
 # a match lying strictly inside one (a phone's digits) is dropped; a value that is or contains a run
 # is still found
@@ -442,7 +436,7 @@ def patterns(data, upto=None, handle=None):
     """(class, compiled pattern) pairs, longest first, for every kept value recorded on or before
     `upto` (every value when None) — whole values only, so a shared first name or a common street
     never fires. Values too short to look for are left out. A name the person's `handle` spells is left out
-    too, in the forms the handle spells, either word order (ADR-0081): every path names them, so they are kept for
+    too, in the forms the handle spells, either word order (ADR-0082): every path names them, so they are kept for
     masking's comparison only, never replaced; a fuller form (a middle name added) is still replaced."""
     out = []
     for cls in CLASSES:
@@ -534,10 +528,10 @@ def _link_ranges(line):
         i = j
 
 
-def _in_reference(line, s, e, links=None):
+def _in_reference(line, s, e, links):
     """Does the match sit inside a file name or a link target? Then replacing it would break the
     reference: the file must be renamed (an ownership-ledger rename) first."""
-    if any(s < le and ls < e for ls, le in (_link_ranges(line) if links is None else links)):
+    if any(s < le and ls < e for ls, le in links):
         return True
     a, b = s, e
     while a > 0 and line[a - 1] not in TOKEN_STOP:
@@ -796,7 +790,7 @@ def scan_tree(root):
                 text = fh.read()
             if not marked(text):
                 if id_schemes.private_state(pdir) == 'off':
-                    continue                  # ADR-0081: private mode is off; the file resolves the placeholders
+                    continue                  # ADR-0082: private mode is off; the file resolves the placeholders
                 findings.append('an identity file exists but its profile carries no private-mode marker '
                                 '(locator withheld) — restore the marker, or switch private mode off with '
                                 'identity.py off, which writes the off token')
@@ -881,7 +875,7 @@ def plan_swap(pdir, data):
 
 
 def _line_still_reads(old, new):
-    """The swap never breaks the private-mode line (ADR-0079): if the profile's line read cleanly before the swap
+    """The swap never breaks the private-mode line (ADR-0082): if the profile's line read cleanly before the swap
     and would not after it (a kept value standing across a tag's bracket, say), refuse with nothing changed."""
     def reads(text):
         try:
@@ -987,7 +981,7 @@ HANDLE_WARNING = ('warning: the person\'s handle spells their name, so the folde
 
 
 def check_handle(data, handle, tell):
-    """ADR-0081: a recorded name the handle itself spells is allowed, with one plain warning. Every path names
+    """ADR-0082: a recorded name the handle itself spells is allowed, with one plain warning. Every path names
     it, so that spelling is kept for masking's comparison only (patterns leaves it out); stated, never blocked."""
     if any(spells(handle, e['value']) for cls in NAME_CLASSES for e in data['classes'][cls]):
         tell(HANDLE_WARNING)
@@ -1059,7 +1053,7 @@ def form_path(pdir):
 
 
 def form_text(handle):
-    """The blank form: a slot for each kind it offers, with no choice to pass (ADR-0081)."""
+    """The blank form: a slot for each kind it offers, with no choice to pass (ADR-0082)."""
     lines = ['%s: %s\n' % (label, slot) for label, cls, slot, n in FORM_LINES for _ in range(n)]
     return FORM_HEAD % handle + ''.join(lines)
 
@@ -1142,8 +1136,6 @@ def parse_form(text, shape):
     return found
 
 
-
-
 NUMBER_FORM_HEAD = """\
 # The national ID number for %s, as this computer read it from a page. This form stays on this
 # computer. No session can read it, nor the picture of the page beside it.
@@ -1170,7 +1162,7 @@ def _redact():
 
 
 def number_scheme(pdir):
-    """The one scheme of the person's profile whose number holds no date (ADR-0074), and its row."""
+    """The one scheme of the person's profile whose number holds no date (ADR-0082), and its row."""
     try:
         table = id_schemes.load()
         keys = id_schemes.tag_keys(read_profile(pdir, raw=True), table)     # named in the tag, never the default
@@ -1281,7 +1273,7 @@ def cmd_form(root, handle, opener, tell, read=None, page=1, viewer=None):
     """Write the blank form, owner-only, and open it. A form already waiting is
     opened again, never overwritten: it may hold what the operator typed. Takes no value and prints none.
     With `read` (a PDF in the person's folder), the form holds the number read beside its label on
-    `page` instead, and a picture of that spot opens beside it (ADR-0074)."""
+    `page` instead, and a picture of that spot opens beside it (ADR-0082)."""
     pdir = person_dir(root, handle)
     need_marker(pdir, handle)
     path = form_path(pdir)
@@ -1454,7 +1446,7 @@ def cmd_age(root, handle, tell, on=None):
 
 
 def _placeholders_left(pdir):
-    """Does any Markdown file in the person's folder still hold a kept-detail placeholder? (ADR-0081: after
+    """Does any Markdown file in the person's folder still hold a kept-detail placeholder? (ADR-0082: after
     switching off, the identity file stays while one does.) Unreadable counts as yes."""
     for top, dirs, files in os.walk(pdir, onerror=_walk_error):
         for name in files:
@@ -1497,7 +1489,7 @@ def cmd_status(root, handle, tell):
              else 'identity file: no placeholder is left in the person\'s files; the operator may delete it')
 
 
-# ---- switching off (ADR-0081) ---------------------------------------------------------------------
+# ---- switching off (ADR-0082) ---------------------------------------------------------------------
 
 def _tray_holds_documents(pdir):
     tray = os.path.join(pdir, 'med', '_inbox')
@@ -1599,7 +1591,7 @@ def main(argv=None):
     f.add_argument('handle')
     f.add_argument('--no-open', action='store_true')
     f.add_argument('--read-number', metavar='PDF', help="a PDF in the person's folder printing their number "
-                                                     "beside its label (ADR-0074)")
+                                                     "beside its label (ADR-0082)")
     f.add_argument('--page', type=int, default=1)
     k = sub.add_parser('take-form')
     k.add_argument('handle')

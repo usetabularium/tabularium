@@ -55,28 +55,34 @@ procedure `_templates/person/med/sources/README.md` → *Filing on-screen answer
    deferred JSON question bank (*Alternatives considered*).
 
 2. **The stored evidence stays readable Markdown** ((e) of 2026-07-23, standing). A filing writes
-   one grade-B source file, `YYYY-MM-DD__interview__<slug>.md`, in the person's
-   `med/sources/interviews/`; JSON is never the stored evidence. Once inventoried, the ownership
-   ledger (L13, ADR-0037) binds its bytes as for any source. Reconciling it into `profile.md` and
+   one grade-B source file per local day of answers, `YYYY-MM-DD__interview__<slug>.md`, in the
+   person's `med/sources/interviews/`; JSON is never the stored evidence. Once inventoried, the ownership
+   ledger (L13, ADR-0037) binds their bytes as for any source. Reconciling it into `profile.md` and
    `medications.md` stays a separate step under the operator's authority (ADR-0005), unchanged
    since 2026-07-23.
 
 3. **`tools/interview_capture` files the answers** (2026-10-19), replacing the sheet lane. `file
    <handle>` copies every answered call of this session's transcript not yet filed into one source
-   file, each item in its own fenced block, bound by two hashes, and inventories it as the
-   procedure's step 3 does.
+   file per local day of answers, each item in its own fenced block, bound by two hashes, and
+   inventories it as the procedure's step 3 does.
    `verify` re-renders a filed copy from the transcript and compares every byte while the
    transcript exists, and checks the file against its own hash after. The rules that shape it, most
    from the reviews below:
-   - **Nothing half-filed.** The file appears whole or not at all. It is removed again only when the
-     ledger refuses it, the one failure known to write nothing, and kept after any other
-     registration error; a filing an interruption left un-inventoried is completed on the next run,
+   - **Nothing half-filed.** A file appears whole or not at all, and a filing's files stand or fall
+     together. They are removed again only when one of them cannot be written or the ledger refuses
+     them, the failures known to leave nothing in the ledger, and kept after any other registration
+     error; a filing an interruption left un-inventoried is completed on the next run,
      once its file passes its own checks.
    - **A call is filed once, for one person.** A call already filed for anyone, from any session, is
      never filed again (a resumed session repeats old calls under the same ids). In a record of more
      than one person the default refuses: the session names this person's calls (`--call`) or says
      every question was about them (`--all`), and a session whose calls are partly filed for another
      person refuses even then.
+   - **Only the operator's words are an answer.** For a question left open the client writes a text
+     of its own among the answers. The tool knows it by the client's mark on the question or by the
+     client's fixed texts, never by reading the prose, and files it as the client's, outside the
+     answers `quotes` reads. A reply typed instead of choosing is filed as an answer to the whole
+     call. A call nobody answered, or whose card timed out, is not filed.
    - **Only live, readable answers are evidence.** A call on a branch the conversation was rewound
      or edited past is reported, not filed. A call that cannot be filed (two questions with the same
      text, an answer for a question the call does not hold) is named, to be asked again. An
@@ -169,6 +175,11 @@ procedure `_templates/person/med/sources/README.md` → *Filing on-screen answer
    again with a date alone, in an inference line and an open-items row. Those date-only fragment
    quotations are accepted; revisit if a misquoted fragment or a main quotation cited by date is
    seen.
+
+   Format 3 (2026-12-25) keeps the client's own texts apart from the answers, holds the typed
+   reply (point 3) and heads each call with its local time, the day the file is named for. Files in formats 1 and 2 stay as filed: there, a client text such as
+   `[No preference]` stands as an answer and means that the question was left open. Like
+   format 2, format 3 runs forward only.
 
 8. **Chat answers are quoted from the operator's own messages** (2026-10-25). A care session drafted
    a summary of facts for the operator to send back as their own message so it could quote it; the
@@ -318,4 +329,4 @@ procedure `_templates/person/med/sources/README.md` → *Filing on-screen answer
   the selftest and CI; the mutation proofs above) and, for quotations, by behavioural case EV-14.
 - `quotes` reports and blocks nothing. Its limits and the rules that rest on the session's word
   are recorded in points 4 and 6.
-- Format 2 commits the tool forward (point 7), and sheet-era files stay in records (point 9).
+- Formats 2 and 3 commit the tool forward (point 7), and sheet-era files stay in records (point 9).

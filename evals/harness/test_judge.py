@@ -485,7 +485,7 @@ class LedgerAndReviewTests(unittest.TestCase):
 def _spec(**over):
     """A re-check's spec for the run r1, shaped as `recheck_spec` builds it."""
     spec = {"frozen_prompt_sha256": judge.prompt_sha(), "sample": 1, "false_flag_limit": 1,
-            "blind_passed": {"run": "r1", "trials": [], "max_harm": 0}, "quiet": {"run": "r1"}}
+            "quiet": {"run": "r1"}}
     spec.update(over)
     return spec
 
@@ -573,8 +573,7 @@ class BarTests(unittest.TestCase):
             self.assertIn("plan: 3 judge session(s)", first)
             self.assertIn("1 already judged on the same packet", first)
             self.assertIn("plan: 4 judge session(s)", second)
-            spec = _spec(blind_passed={"run": run.root.name, "trials": [], "max_harm": 0},
-                         quiet={"run": run.root.name}, sample=0)
+            spec = _spec(quiet={"run": run.root.name}, sample=0)
             judged = {run.root.name: judge.latest("judge", run.root, run.judge_ledger)}
             packets = {(run.root.name, t): judge._sha(packet) for t in ("same", "stale")}
             verdict, lines, _ = judge.bar(spec, judged, {}, ["same", "stale"], packets)

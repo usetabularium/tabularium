@@ -18,7 +18,7 @@ Append-only copies inside this folder, in CARE only.
   `.never-api-identity.json` under the same name; `CLAUDE.md`; `reference-library/*.md` and `*.txt`;
   `_shared/med/*.md`) and **the out-of-tree token registry** as
   `.snapshots/<ts>/external/firewall-registry.sh` (0600, byte-compared like the rest), the only copy
-  a suspect class line can be diffed against. `checks/publish-skeleton.sh` is banked too when present.
+  a suspect class line can be diffed against. `release/publish-skeleton.sh` is banked too when present.
 - Refused: a root with no canonical input, a zero-capture result, a symlinked `.snapshots/` root.
   Each file is byte-compared before the private staging folder is published, and a root
   `.snapshot-complete` marker tells a complete publication from a partial or nested one.
@@ -27,7 +27,7 @@ Append-only copies inside this folder, in CARE only.
   folder that exists refuses the snapshot. A lock folder the shell may not delete gets a `note:` too.
 - It does **not** capture `med/sources/`.
 
-## 2. Tarball: `outputs/_snapshots/<ts>__worktree.tgz` (`backup-tree.sh`)
+## 2. Tarball: `outputs/_snapshots/<ts>__worktree.tgz` (`setup/backup-tree.sh`)
 
 A whole-tree copy except `.git`, `.snapshots` and `outputs`, so it holds the raw evidence
 (`med/sources/` scans: grade A, unregenerable), analysis, handouts and `nmed/`. It is built as a

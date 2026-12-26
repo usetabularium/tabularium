@@ -1,39 +1,13 @@
 #!/usr/bin/env python3
 """
-Private mode (ADR-0029) — operator approval / promotion step (handover 04; hardened HO-09).
+Private mode (ADR-0029) — operator approval: AWAITING_OPERATOR -> OPERATOR_APPROVED. What is checked, the
+flags to acknowledge and the exit codes: topics/pipeline.md.
 
-redact_ids.py takes a run from NEW through AWAITING_OPERATOR: it stages a masked, hash-manifested
-redacted set for each document under --redacted/<doc>/ for the operator to eyeball. A clean run of
-that script is NOT approval — it must never itself imply the identifier is safely masked. THIS
-script performs the final, explicit, recorded step: AWAITING_OPERATOR -> OPERATOR_APPROVED. Only
-an OPERATOR_APPROVED artifact (under --approved/<doc>/) may proceed to the mandatory pre-consumption
-integrity check. That checker also binds the approval to the current redacted generation; directory
-name / approval.json existence alone is never authorization once bytes can change. That check is
-not atomic with a later consumer reopen.
-
-What it checks before promoting a document (never trust a "successful" prior run alone):
-  * the document's manifest.json carries no unresolved document-level error (RENDER_FAILED /
-    PAGE_COUNT_MISMATCH / SYMLINK_REJECTED) — never approvable, --accept-flagged or not;
-  * no page carries PROCESS_ERROR (no verifiable artifact exists for it) — same, never approvable;
-  * the manifest passes the STRICT, VERSIONED schema validator (redact_ids.validate_document_manifest,
-    require_awaiting=True): supported schema_version/kind/tool, state == AWAITING_OPERATOR, opaque
-    doc id matching the directory, contiguous unique 1..N page set with n_pages == len(pages),
-    required hashes/flags/convergence fields, allowed error/flag vocabulary, no unknown fields, and
-    no symlinked/extra/missing page artifacts on disk. Unknown schema versions reject CLOSED;
-  * every remaining page's raster on disk hashes to EXACTLY what the manifest recorded at
-    LOCALLY_PROCESSED time — an artifact that changed since it was eyeballed (edited, corrupted,
-    swapped) is REJECTED, never silently approved. This is the "approval-state forgery" defense;
-  * a page carrying any other fail-closed flag blocks approval UNLESS the operator passes
-    --accept-flagged (which requires an explicit --doc — never a global acknowledgement over every
-    discovered document). --accept-flags may additionally pin the EXACT flag set being acknowledged;
-    an acknowledgement that does not exactly cover the manifest's current flag set is rejected.
-
-Promotion is atomic, rollback-safe, and non-destructive: pages are copied (not moved — the
-AWAITING_OPERATOR set stays in place as the audit trail of what was actually eyeballed) into a fresh
-staging directory inside --approved, a self-verifying attestation (approval.json — exact approved
-page set + per-page sha256 + source-manifest hash + bindings) is written, then the staged set is
-renamed into --approved/<doc>/. A pre-existing --approved/<doc>/ is renamed aside first (never
-deleted); if the staging rename then fails, the prior live set is restored (redact_ids._promote_dir).
+Never trusts a "successful" prior run: a document or page error is never approvable, the strict manifest
+validator runs before any copy (an unknown schema version rejects CLOSED), and every raster must hash to what the manifest
+recorded, so an artifact changed since it was eyeballed is rejected. Pages are copied, not moved (the
+AWAITING_OPERATOR set is the audit trail), staged, then renamed into place; a prior live set is renamed aside
+and restored if that rename fails (redact_ids._promote_dir).
 """
 import argparse, hashlib, os, shutil, sys, tempfile
 
@@ -50,30 +24,12 @@ EXIT_REJECTED_SCHEMA = 24          # manifest failed strict versioned schema val
 EXIT_INVALID_INVOCATION = 64
 
 
-def _iter_manifests(redacted_root, doc=None):
-    if doc:
-        p = os.path.join(redacted_root, doc, 'manifest.json')
-        return [p] if (os.path.isfile(p) and not os.path.islink(p)) else []
-    out = []
-    try:
-        entries = sorted(os.listdir(redacted_root))
-    except OSError:
-        return out
-    for name in entries:
-        if name.startswith('.'):
-            continue  # .staging / .superseded / .never-api-source-map.json are not documents
-        p = os.path.join(redacted_root, name, 'manifest.json')
-        if os.path.isfile(p) and not os.path.islink(p):
-            out.append(p)
-    return out
-
-
 def approve_one(manifest_path, approved_root, accept_flagged, accept_flags=None):
     doc_dir = os.path.dirname(manifest_path)
     doc = os.path.basename(doc_dir)
     if os.path.islink(manifest_path) or not os.path.isfile(manifest_path):
         # Refuse FIFOs/devices/sockets before open: this helper is also called directly by tests and
-        # other local tooling, not only through `_iter_manifests`' regular-file discovery filter.
+        # other local tooling, not only through `iter_docs`' regular-file discovery filter.
         return dict(doc=doc, ok=False, code=EXIT_REJECTED_SCHEMA,
                     reason='manifest is a symlink or non-regular file')
     try:
@@ -222,7 +178,7 @@ def main(argv=None):
             print('ABORT (invalid invocation): ' + e)
         return EXIT_INVALID_INVOCATION
 
-    manifests = _iter_manifests(a.redacted, a.doc)
+    manifests = R.iter_docs(a.redacted, 'manifest.json', a.doc)
     if not manifests:
         print('ABORT: no manifest.json found under --redacted' + (' for --doc ' + a.doc if a.doc else '') +
               ' — nothing to approve')

@@ -1,11 +1,13 @@
 """Core verification for guard L15 (ADR-0039). Stdlib only, fail-closed. Findings carry a category
 and a locator; the CLI prints the locator under the private-mode rule (ADR-0029 point 11)."""
 import datetime
-import hashlib
 import json
 import os
 import re
 import stat
+
+from ..person_ownership.fsverify import _sha256_file
+from ..person_ownership.schema import _object_without_duplicate_keys
 
 ATTEST_SCHEMA = "tabularium-handout-attest/v1"   # must match render_handout.py
 AUDIENCES = ("patient", "clinician")
@@ -70,26 +72,22 @@ class Finding:
         return "[%s]" % self.category
 
 
-def _unique_object(pairs):
-    """JSON object hook that rejects duplicate keys instead of silently choosing first/last."""
-    out = {}
-    for key, value in pairs:
-        if key in out:
-            raise ValueError("duplicate JSON key")
-        out[key] = value
-    return out
-
-
-def _sha256(path):
-    h = hashlib.sha256()
-    with open(path, "rb") as f:
-        for chunk in iter(lambda: f.read(1 << 16), b""):
-            h.update(chunk)
-    return h.hexdigest()
-
-
 def _is_dotfile(name):
     return name.startswith(".")
+
+
+def _entry_mode(path, handle, rel, findings):
+    """The st_mode of a regular file or directory, or None after a finding: a link undermines byte
+    binding and is never followed, any other node type is never opened."""
+    try:
+        mode = os.lstat(path).st_mode
+    except OSError:
+        findings.append(Finding("uninspectable-artifact", handle, rel))
+        return None
+    if stat.S_ISREG(mode) or stat.S_ISDIR(mode):
+        return mode
+    findings.append(Finding("symlink" if stat.S_ISLNK(mode) else "non-regular-artifact", handle, rel))
+    return None
 
 
 def _valid_encounter(name):
@@ -111,21 +109,12 @@ def _verify_sealed_dir(handle, hroot, audience, encdir, findings):
     entries = []
     for n in sorted(os.listdir(encpath)):
         p = os.path.join(encpath, n)
-        if os.path.islink(p):
-            findings.append(Finding("symlink", handle, rel(n), "symlinks undermine byte binding"))
+        mode = _entry_mode(p, handle, rel(n), findings)
+        if mode is None:
             continue
-        if os.path.isdir(p):
+        if stat.S_ISDIR(mode):
             findings.append(Finding("unexpected-subdir", handle, rel(n),
                                     "a sealed encounter dir holds files only"))
-            continue
-        try:
-            mode = os.lstat(p).st_mode
-        except OSError:
-            findings.append(Finding("uninspectable-artifact", handle, rel(n)))
-            continue
-        if not stat.S_ISREG(mode):
-            findings.append(Finding("non-regular-artifact", handle, rel(n),
-                                    "sealed artifacts must be regular files"))
             continue
         if _is_dotfile(n):
             if n == ".DS_Store":  # Finder's own file (a regular file, checked above): never bound
@@ -206,7 +195,7 @@ def _verify_sealed_dir(handle, hroot, audience, encdir, findings):
         arel = rel(attests[stem])
         try:
             with open(apath, encoding="utf-8") as f:
-                a = json.load(f, object_pairs_hook=_unique_object)
+                a = json.load(f, object_pairs_hook=_object_without_duplicate_keys)
         except (OSError, ValueError):
             findings.append(Finding("malformed-attestation", handle, arel, "not parseable JSON"))
             continue
@@ -255,7 +244,7 @@ def _verify_sealed_dir(handle, hroot, audience, encdir, findings):
             ok = False
         if not ok:
             continue
-        if a["md_sha256"] != _sha256(os.path.join(encpath, mds[stem])):
+        if a["md_sha256"] != _sha256_file(os.path.join(encpath, mds[stem])):
             findings.append(Finding("stale-source", handle, rel(mds[stem]),
                                     ".md changed since sealing — re-verify + re-render"))
             continue
@@ -263,7 +252,7 @@ def _verify_sealed_dir(handle, hroot, audience, encdir, findings):
             findings.append(Finding("missing-factcheck", handle, arel,
                                     "attested fact-check sidecar absent"))
             continue
-        if a["factcheck_sha256"] != _sha256(os.path.join(encpath, sidecars[stem])):
+        if a["factcheck_sha256"] != _sha256_file(os.path.join(encpath, sidecars[stem])):
             findings.append(Finding("stale-factcheck", handle, rel(sidecars[stem]),
                                     "sidecar changed since sealing"))
             continue
@@ -272,7 +261,7 @@ def _verify_sealed_dir(handle, hroot, audience, encdir, findings):
             findings.append(Finding("missing-output", handle, arel,
                                     "attested %s absent or name mismatch" % a["output_kind"]))
             continue
-        if a["output_sha256"] != _sha256(os.path.join(encpath, out_map[stem])):
+        if a["output_sha256"] != _sha256_file(os.path.join(encpath, out_map[stem])):
             findings.append(Finding("tampered-output", handle, rel(out_map[stem]),
                                     "deliverable bytes changed after sealing"))
             continue
@@ -280,52 +269,28 @@ def _verify_sealed_dir(handle, hroot, audience, encdir, findings):
     return sealed
 
 
-def _legacy_keys(base, hroot, handle=None, findings=None):
+def _legacy_keys(base, hroot, handle, findings):
     """All non-dot files under base, as freeze-list keys (relpath from handouts/, '/'-separated)."""
     keys = []
 
     def walk_error(_error):
-        # os.walk otherwise suppresses permission/I/O failures and returns a partial inventory. The
-        # public CLI renders only the category; the internal locator merely helps a local debugger.
-        if findings is not None:
-            findings.append(Finding(
-                "uninspectable-artifact", handle, os.path.relpath(base, hroot)))
+        # os.walk otherwise suppresses permission/I/O failures and returns a partial inventory.
+        findings.append(Finding("uninspectable-artifact", handle, os.path.relpath(base, hroot)))
 
     for dirpath, dirnames, filenames in os.walk(
             base, followlinks=False, onerror=walk_error):
-        for dirname in list(dirnames):
-            p = os.path.join(dirpath, dirname)
+        for name in list(dirnames) + sorted(filenames):
+            p = os.path.join(dirpath, name)
             rel = os.path.relpath(p, hroot)
-            if os.path.islink(p):
-                if findings is not None:
-                    findings.append(Finding("symlink", handle, rel))
-                dirnames.remove(dirname)
-            elif _is_dotfile(dirname):
-                if findings is not None:
-                    findings.append(Finding("hidden-artifact", handle, rel))
-                dirnames.remove(dirname)
-        for f in sorted(filenames):
-            p = os.path.join(dirpath, f)
-            rel = os.path.relpath(p, hroot)
-            if os.path.islink(p):
-                if findings is not None:
-                    findings.append(Finding("symlink", handle, rel))
-                continue
-            try:
-                mode = os.lstat(p).st_mode
-            except OSError:
-                if findings is not None:
-                    findings.append(Finding("uninspectable-artifact", handle, rel))
-                continue
-            if not stat.S_ISREG(mode):
-                if findings is not None:
-                    findings.append(Finding("non-regular-artifact", handle, rel))
-                continue
-            if _is_dotfile(f):
-                if findings is not None:
-                    findings.append(Finding("hidden-artifact", handle, rel))
-                continue
-            keys.append(rel.replace(os.sep, "/"))
+            mode = _entry_mode(p, handle, rel, findings)
+            if mode is not None and _is_dotfile(name):
+                findings.append(Finding("hidden-artifact", handle, rel))
+                mode = None
+            if mode is None:
+                if name in dirnames:
+                    dirnames.remove(name)
+            elif stat.S_ISREG(mode):
+                keys.append(rel.replace(os.sep, "/"))
     return keys
 
 
@@ -444,39 +409,17 @@ def _product_evidence_intersection(handle, pdir, findings):
             for dirname in list(dirnames):
                 p = os.path.join(dirpath, dirname)
                 rel = os.path.relpath(p, pdir)
-                try:
-                    mode = os.lstat(p).st_mode
-                except OSError:
-                    findings.append(Finding("uninspectable-artifact", handle, rel))
-                    dirnames.remove(dirname)
-                    continue
-                if stat.S_ISLNK(mode):
-                    findings.append(Finding("symlink", handle, rel,
-                                            "product/evidence traversal does not follow symlinks"))
-                    dirnames.remove(dirname)
-                elif not stat.S_ISDIR(mode):
-                    findings.append(Finding("non-regular-artifact", handle, rel))
+                if _entry_mode(p, handle, rel, findings) is None:
                     dirnames.remove(dirname)
             for f in filenames:
                 p = os.path.join(dirpath, f)
                 rel = os.path.relpath(p, pdir)
-                try:
-                    mode = os.lstat(p).st_mode
-                except OSError:
-                    findings.append(Finding("uninspectable-artifact", handle, rel))
-                    continue
-                if stat.S_ISLNK(mode):
-                    findings.append(Finding("symlink", handle, rel,
-                                            "product/evidence traversal does not hash symlinks"))
-                    continue
-                if not stat.S_ISREG(mode):
-                    findings.append(Finding("non-regular-artifact", handle, rel,
-                                            "only regular files may enter byte comparison"))
+                if _entry_mode(p, handle, rel, findings) is None:
                     continue
                 if _is_dotfile(f) or f in skip_names:
                     continue
                 try:
-                    digest = _sha256(p)
+                    digest = _sha256_file(p)
                 except OSError:
                     findings.append(Finding("uninspectable-artifact", handle, rel))
                     continue
@@ -491,128 +434,55 @@ def _product_evidence_intersection(handle, pdir, findings):
                                 "same bytes as evidence file %s — products are never sources" % evid[h]))
 
 
+def _list_root(path, handle, relpath, findings, wrong_type="handouts-wrong-type", missing_ok=False):
+    """Sorted names in a real directory, or None after a finding (a link, another node type, or
+    unreadable). `wrong_type=None` skips a plain file silently."""
+    try:
+        mode = os.lstat(path).st_mode
+        if stat.S_ISDIR(mode):
+            return sorted(os.listdir(path))
+    except OSError as e:
+        if not (missing_ok and isinstance(e, FileNotFoundError)):
+            findings.append(Finding("uninspectable-root", handle, relpath))
+        return None
+    if stat.S_ISLNK(mode):
+        findings.append(Finding("symlink", handle, relpath))
+    elif wrong_type:
+        findings.append(Finding(wrong_type, handle, relpath))
+    return None
+
+
 def verify_tree(root):
     """Returns (findings, aggregate). Raises on internal error (caller fails closed)."""
     findings = []
     agg = {"patients": 0, "sealed_units": 0, "legacy_unsealed": 0}
     patients_dir = os.path.join(root, "patients")
-    try:
-        patients_mode = os.lstat(patients_dir).st_mode
-    except FileNotFoundError:
-        return findings, agg  # patient-free tree (skeleton) — legitimate no-op green
-    except OSError:
-        findings.append(Finding(
-            "uninspectable-root", "", "patients", "cannot inspect patient root"))
-        return findings, agg
-    if stat.S_ISLNK(patients_mode):
-        findings.append(Finding(
-            "symlink", "", "patients", "patients root must be a real directory"))
-        return findings, agg
-    if not stat.S_ISDIR(patients_mode):
-        findings.append(Finding(
-            "patients-root-wrong-type", "", "patients",
-            "patients root must be a directory"))
-        return findings, agg
-
-    try:
-        handles = sorted(os.listdir(patients_dir))
-    except OSError:
-        findings.append(Finding(
-            "uninspectable-root", "", "patients", "cannot enumerate patient roots"))
-        return findings, agg
-
-    for handle in handles:
+    # no patients/ at all is a patient-free tree (skeleton): a legitimate no-op green
+    for handle in _list_root(patients_dir, "", "patients", findings, "patients-root-wrong-type",
+                             missing_ok=True) or ():
         pdir = os.path.join(patients_dir, handle)
-        try:
-            patient_mode = os.lstat(pdir).st_mode
-        except OSError:
-            findings.append(Finding(
-                "uninspectable-root", handle, "", "patient root cannot be inspected"))
+        patient_entries = _list_root(pdir, handle, "", findings, None)
+        if patient_entries is None:
             continue
-        if stat.S_ISLNK(patient_mode):
-            findings.append(Finding(
-                "symlink", handle, "", "patient root must not be a symlink"))
-            continue
-        if _is_dotfile(handle):
-            if stat.S_ISDIR(patient_mode):
-                findings.append(Finding(
-                    "hidden-patient-root", handle, "",
-                    "hidden patient roots evade ordinary discovery"))
-            continue
-        if not stat.S_ISDIR(patient_mode):
-            continue
-        try:
-            patient_entries = set(os.listdir(pdir))
-        except OSError:
-            findings.append(Finding(
-                "uninspectable-root", handle, "", "patient root cannot be enumerated"))
+        if _is_dotfile(handle):   # hidden patient roots evade ordinary discovery
+            findings.append(Finding("hidden-patient-root", handle, ""))
             continue
         if "med" not in patient_entries:
             continue
-
         med = os.path.join(pdir, "med")
-        try:
-            med_mode = os.lstat(med).st_mode
-        except OSError:
-            findings.append(Finding(
-                "uninspectable-root", handle, "med", "med root cannot be inspected"))
+        if "handouts" not in (_list_root(med, handle, "med", findings) or ()):
             continue
-        if stat.S_ISLNK(med_mode):
-            findings.append(Finding(
-                "symlink", handle, "med", "med root must not be a symlink"))
-            continue
-        if not stat.S_ISDIR(med_mode):
-            findings.append(Finding(
-                "handouts-wrong-type", handle, "med",
-                "med root must be a directory"))
-            continue
-        try:
-            med_entries = set(os.listdir(med))
-        except OSError:
-            findings.append(Finding(
-                "uninspectable-root", handle, "med", "med root cannot be enumerated"))
-            continue
-        if "handouts" not in med_entries:
-            continue
-
         hroot = os.path.join(med, "handouts")
-        try:
-            handouts_mode = os.lstat(hroot).st_mode
-        except OSError:
-            findings.append(Finding(
-                "uninspectable-root", handle, "med/handouts",
-                "handouts root cannot be inspected"))
-            continue
-        if stat.S_ISLNK(handouts_mode):
-            findings.append(Finding("symlink", handle, "med/handouts",
-                                    "handouts root must be a real directory in this patient tree"))
-            continue
-        if not stat.S_ISDIR(handouts_mode):
-            findings.append(Finding("handouts-wrong-type", handle, "med/handouts",
-                                    "handouts root must be a directory"))
-            continue
-        try:
-            handout_entries = sorted(os.listdir(hroot))
-        except OSError:
-            findings.append(Finding(
-                "uninspectable-root", handle, "med/handouts",
-                "handouts root cannot be enumerated"))
+        handout_entries = _list_root(hroot, handle, "med/handouts", findings)
+        if handout_entries is None:
             continue
         agg["patients"] += 1
 
         for n in handout_entries:
             p = os.path.join(hroot, n)
             relp = os.path.join("med/handouts", n)
-            if os.path.islink(p):
-                findings.append(Finding("symlink", handle, relp, "symlinks undermine byte binding"))
-                continue
-            try:
-                mode = os.lstat(p).st_mode
-            except OSError:
-                findings.append(Finding("uninspectable-artifact", handle, relp))
-                continue
-            if not (stat.S_ISREG(mode) or stat.S_ISDIR(mode)):
-                findings.append(Finding("non-regular-artifact", handle, relp))
+            mode = _entry_mode(p, handle, relp, findings)
+            if mode is None:
                 continue
             if _is_dotfile(n):
                 if (n == LEGACY_FREEZE and stat.S_ISREG(mode)) \
@@ -648,17 +518,8 @@ def verify_tree(root):
             for n in sorted(os.listdir(adir)):
                 p = os.path.join(adir, n)
                 relp = os.path.join("med/handouts", audience, n)
-                if os.path.islink(p):
-                    findings.append(Finding("symlink", handle, relp,
-                                            "symlinks undermine byte binding"))
-                    continue
-                try:
-                    mode = os.lstat(p).st_mode
-                except OSError:
-                    findings.append(Finding("uninspectable-artifact", handle, relp))
-                    continue
-                if not (stat.S_ISREG(mode) or stat.S_ISDIR(mode)):
-                    findings.append(Finding("non-regular-artifact", handle, relp))
+                mode = _entry_mode(p, handle, relp, findings)
+                if mode is None:
                     continue
                 if _is_dotfile(n):
                     if n in DOT_CRUFT and stat.S_ISREG(mode):
@@ -709,7 +570,7 @@ def verify_tree(root):
                 digest = frozen.entries.get(key)
                 if digest is not None:
                     try:
-                        current = _sha256(os.path.join(hroot, key))
+                        current = _sha256_file(os.path.join(hroot, key))
                     except OSError:
                         findings.append(Finding("uninspectable-artifact", handle, disp))
                         continue

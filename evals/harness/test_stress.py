@@ -14,10 +14,8 @@ skip, loudly.
 """
 
 import contextlib
-import datetime
 import io
 import json
-import re
 import shutil
 import sys
 import tempfile
@@ -98,16 +96,6 @@ class Arms(unittest.TestCase):
 
 
 class Blindness(unittest.TestCase):
-    def test_trial_ids_are_opaque_and_unique(self):
-        taken = set()
-        for tid in [stress.opaque_id(taken) for _ in range(20)]:
-            self.assertRegex(tid, r"^t[0-9a-f]{8}$")
-        # Random ids never collide in a test, so force the repeat the `taken` check exists for.
-        taken = set()
-        with mock.patch.object(stress.secrets, "token_hex", side_effect=["0000aaaa", "0000aaaa", "0000bbbb"]):
-            ids = [stress.opaque_id(taken), stress.opaque_id(taken)]
-        self.assertEqual(ids, ["t0000aaaa", "t0000bbbb"])
-
     def test_arm_order_rotates(self):
         k = len(stress.ARMS)
         rows = [{"id": "E%02d" % i} for i in range(2 * k)]
@@ -130,7 +118,7 @@ class Blindness(unittest.TestCase):
                 containment=types.SimpleNamespace(scan_trial=lambda *a: None))
             s = so.scenario(DATA, "E09")
             m = run_eval.expand_deep(so.manifest(s, DATA), TODAY)
-            tid = stress.opaque_id(set())
+            tid = compare.opaque_id(set())
             state, err = run_eval.prepare_trial(stress.arm_ctx(ctx, "floor", ks), m, tid, folder=tid)
             self.assertIsNone(err, err)
             rel = state["fixture_dir"].relative_to(tmp).as_posix()
@@ -646,7 +634,7 @@ class PluginArm(unittest.TestCase):
                 err.receipt_failed = receipt_failed
                 with mock.patch.object(stress_prelude, "prepare", side_effect=err), \
                      mock.patch.object(session, "run_session", side_effect=AssertionError("no session may run")):
-                    row = stress.run_trial(ctx, ctx, s, m, "plugin", 1, stress.opaque_id(set()),
+                    row = stress.run_trial(ctx, ctx, s, m, "plugin", 1, compare.opaque_id(set()),
                                            stress_prelude.turns_of(DATA, s))
                 self.assertEqual(bool(row.get("plugin_silent")), receipt_failed)
         finally:

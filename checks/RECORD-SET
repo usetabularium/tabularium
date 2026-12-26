@@ -10,10 +10,7 @@
 #
 # Paths are REPO-ROOT-RELATIVE and LITERAL — not gitignore patterns. A directory entry ends in `/`;
 # a file entry does not. Never a leading `/`: these strings are fed to `git check-ignore` from the
-# repo root, where a leading slash would read as an absolute path. Anchoring discipline lives on the
-# `.gitignore` side (the 2026-07-31 `_inbox` bug: an unanchored `_inbox/` there also
-# matched `_templates/person/med/_inbox/`); here every entry is already rooted by construction, and
-# the drift check below is what proves the two files still say the same thing.
+# repo root, where a leading slash would read as an absolute path.
 #
 # Blank lines and `#` comments are ignored; a trailing `#` comment is stripped from the path field.
 #
@@ -38,8 +35,6 @@ record  docs/strategy/                   # private packaging/licensing/distribut
 
 # Tooling-SHAPED records: listed as `record` so L19 tolerates them, but EXCLUDED from L20's
 # has_records observable — a tree holding only these is not a records tree (ADR-0050).
-#   NB (2026-09-06, ADR-0050): `checks/publish-skeleton.sh` left this list. It carries no token since
-#   the A2 move and is tracked product now — the release export gate, not a record.
 record  checks/OFFSITE-DEST              # names the operator's cloud ACCOUNT (ADR-0045)
 
 # ── per-instance tooling (untracked; installed, not committed) ────────────────────────────────────
@@ -49,6 +44,5 @@ tooling checks/FIREWALL-REGISTRY         # path of the out-of-tree token registr
 tooling checks/PRIVATE-MODE-ID           # path of the private-mode identifier's own file (ADR-0050 point 9)
 tooling checks/CARE-EXCEPTION            # L19 break-glass (reason/date/expires ≤ 7 days)
 tooling checks/CARE-RELEASE              # the release tag this CARE instance adopted (L19 anchor)
-tooling checks/BOARD-LOG                 # retired 2026-11-08: a care tree's leftover board log (ids and clocks); kept until a release whose note deletes it
 tooling .claude/                         # session tooling, worktrees, local settings
 tooling .DS_Store                        # OS cruft

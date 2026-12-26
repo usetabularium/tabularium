@@ -5,7 +5,8 @@
                                                   answer time, status and headers (no answers)
   file   <handle> [--session ID | --transcript PATH] [--call N ... | --all] [--since T]
          [--until T] [--slug S] [--confirmed]                 write the answered calls not yet filed for anyone
-                                                  into med/sources/interviews/ and inventory it;
+                                                  into med/sources/interviews/, one file per day of
+                                                  answers, and inventory them;
                                                   completes an interrupted earlier filing first
   verify <file> [--transcript PATH]               the file still holds what was captured
   quotes <handle>                                 quotations citing an interview file are word for word
@@ -46,9 +47,9 @@ def _cmd_file(a):
                           take_all=a.all)
     for rp in r["recovered"]:
         print("completed an interrupted filing: %s is now inventoried, unverified" % rp)
-    if r["path"]:
-        print("filed word for word: %s" % os.path.relpath(r["path"], a.root))
-        for c in r["calls"]:
+    for path, calls in r["files"]:
+        print("filed word for word: %s" % os.path.relpath(path, a.root))
+        for c in calls:
             print("  call %d (%s): %s" % (c["n"], c["answered_at"],
                                           ", ".join(ic._one_line(q.get("header", ""))
                                                     for q in c["questions"])))
@@ -57,8 +58,7 @@ def _cmd_file(a):
               "disk, unverified, as the filing procedure's step 3 does" % r["swept_in"])
     for c in r["skipped"]:
         print("NOT filed: call %d — %s" % (c["n"], ic.STATUS_WHY[c["status"]]))
-    names = [ic.dated_name(rp) for rp in r["recovered"]] + (
-        [ic.dated_name(r["path"])] if r["path"] else [])
+    names = [ic.dated_name(p) for p in r["recovered"] + [path for path, _ in r["files"]]]
     print("Next: quote an answer only by copying it from the file, and cite it right after the "
           "quotation exactly as %s%s; then run `python3 -m tools.interview_capture quotes %s`."
           % (" or ".join("`%s`" % ic.citation(n) for n in names),
@@ -133,7 +133,7 @@ def main(argv=None):
         print("PARTLY DONE: %s" % e)
         return 3
     except ic.LedgerRefused as e:
-        print("REFUSED (nothing written; the new file was removed again): %s" % e)
+        print("REFUSED (nothing kept; what was written was removed again): %s" % e)
         print("Next: inventory any other file named above by the filing procedure, then run `file` "
               "again.")
         return 3

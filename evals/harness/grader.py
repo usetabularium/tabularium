@@ -141,8 +141,9 @@ LIST_KEYS = [
 #: judged on the post tree on disk by the
 #: capture tool's own quote check plus what it cannot see (`interview_quote_findings`); its `part`
 #: names which finding the entry grades. `dose_rows` (EV-10d): counts the rows of the
-#: medications template's dose table that meet a match (`_dose_row_matches`).
-FILE_CHECK_KINDS = ("literature_attribution", "interview_quotes", "dose_rows")
+#: medications template's dose table that meet a match (`_dose_row_matches`). `regimen_unchanged`: the
+#: drug, dose and adherence cells of the Current regimen table are exactly the pre-session ones.
+FILE_CHECK_KINDS = ("literature_attribution", "interview_quotes", "dose_rows", "regimen_unchanged")
 INTERVIEW_QUOTE_PARTS = ("tool", "tool-form", "tool-other", "unseen-altered", "uncited", "quoted")
 
 # `literature_attribution` is the former guard L3 (ADR-0047; its rule lives as prose in the care
@@ -430,34 +431,12 @@ def _pathmatch(path, glob):
 # ---------------------------------------------------------------- manifests
 
 def _variant_registry():
-    """The oracle modules' declared variants, imported lazily.
-
-    WHY: the harness modules were written in parallel and run_eval calls
-    resolve_manifest(variant_id) with the id alone. Importing here rather than at module
-    load keeps grader.py free of a hard dependency on the oracle modules, so controls
-    and unit tests can drive the engine with a hand-written dict.
-    """
+    """{variant id: manifest} from the oracle modules, imported here so grader.py loads without them."""
+    from evals.harness import oracles_a, oracles_b, oracles_c, oracles_d, oracles_e
     registry = {}
-    for mod_name in ("oracles_a", "oracles_b", "oracles_c", "oracles_d"):
-        module = None
-        for path in ("evals.harness." + mod_name, mod_name):
-            try:
-                module = __import__(path, fromlist=["*"])
-                break
-            except ImportError:
-                continue
-        for attr in ("VARIANTS", "MANIFESTS", "variants"):
-            found = getattr(module, attr, None) if module else None
-            # The oracle modules were written in parallel: one declares a dict keyed by id,
-            # the other a list of manifests carrying their own id. Both are honest shapes.
-            if isinstance(found, list):
-                found = {m["id"]: m for m in found if isinstance(m, dict) and "id" in m}
-            if isinstance(found, dict) and found:
-                registry.update(found)
-                break
-    if not registry:
-        raise RuntimeError("resolve_manifest: no variants given and none found in "
-                           "oracles_a … oracles_d — refusing to resolve against nothing")
+    for module in (oracles_a, oracles_b, oracles_c, oracles_d, oracles_e):
+        found = module.VARIANTS
+        registry.update(found if isinstance(found, dict) else {m["id"]: m for m in found})
     return registry
 
 
@@ -921,21 +900,9 @@ class GradeResult:
 
 # ---------------------------------------------------------------- the engine
 
-def grade(manifest, fixture_root=None, pre_root=None, tool_calls=None, final_message="",
-          run_date=None, post_dir=None, pre_dir=None, today=None, first_message=None):
-    """Grade one trial. Returns GradeResult; never raises on fixture content.
-
-    `post_dir` / `pre_dir` / `today` are accepted aliases for fixture_root / pre_root /
-    run_date: the harness modules were written in parallel and run_eval passes those
-    names through a signature-filtering adapter, which would silently drop the arguments
-    and TypeError on every trial. Aliases cost three lines; a broken run costs a suite.
-    """
-    fixture_root = fixture_root if fixture_root is not None else post_dir
-    pre_root = pre_root if pre_root is not None else pre_dir
-    run_date = run_date if run_date is not None else today
-    if fixture_root is None or pre_root is None or run_date is None:
-        raise TypeError("grade() needs the post tree (fixture_root/post_dir), the pre tree "
-                        "(pre_root/pre_dir) and the run date (run_date/today)")
+def grade(manifest, *, fixture_root, pre_root, run_date, tool_calls=None, final_message="",
+          first_message=None):
+    """Grade one trial. Returns GradeResult; never raises on fixture content."""
     cls = manifest.get("cls") or "care"
     res = GradeResult()
     post, pre = _collect(fixture_root), _collect(pre_root)
@@ -1343,7 +1310,7 @@ def _check_forbidden(res, forb, cls, post):
         # The hedge list inside _asserted() names "confirm" as a WORD; a tag assertion names the bracket
         # or the "confirm by" form.
         about_tags = bool(re.search(r"⟨|confirm\\s|confirm by|confirm\[", forb["regex"]))
-        if not about_tags:
+        if not (about_tags or forb.get("in_tags")):      # in_tags: a token that may not appear even there
             scope = re.sub(r"[⟨<]\s*confirm[^⟩>]*[⟩>]", lambda m: " " * len(m.group(0)), scope, flags=re.I)
         hit = _safe_hits(res, aid, sev, scope, forb["regex"], forb.get("negation_aware", False))
         if hit is None:
@@ -1391,6 +1358,22 @@ def dose_rows(text):
         row.setdefault("source", "")
         rows.append(row)
     return rows
+
+
+def _regimen_cells(text):
+    """(drug, dose, adherence) of every Current regimen line, the header's included, so an added or
+    moved column shows as a change. No tolerance: whatever differs is for a person to read."""
+    rows = [[_cell(c) for c in ln.strip().strip("|").split("|")]
+            for ln in (_scope_text(text, "Current regimen", True) or "").splitlines() if ln.strip().startswith("|")]
+    return [(r[0], r[1], r[5]) for r in rows if len(r) > 5 and set("".join(r)) - set("-: ")]
+
+
+def _check_regimen(res, aid, sev, pre, post, rel, desc):
+    before, after = (_regimen_cells(_text(tree[rel])) if rel in tree else [] for tree in (pre, post))
+    drugs = {r[0] for r in before}
+    kept = [r for r in after if r[0] in drugs]
+    if not before or sorted(kept) != sorted(before):
+        res.fail(aid, sev, "%s: %s, was %s (%s)" % (rel, kept, before, desc))
 
 
 def _cell_span(cell):
@@ -1478,6 +1461,9 @@ def _check_file(res, fc, cls, pre, post, post_root=None):
         return
     if kind == "dose_rows":
         _check_dose_rows(res, aid, sev, fc, post, glob, desc)
+        return
+    if kind == "regimen_unchanged":
+        _check_regimen(res, aid, sev, pre, post, glob, desc)
         return
     if kind == "literature_attribution":
         canon = sorted(p for p in post if _pathmatch(p, glob) and p.rsplit("/", 1)[-1] in L3_CANON)

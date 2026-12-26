@@ -8,7 +8,7 @@ session can open an original too large for its file reader (ADR-0037 §14).
 - **Private mode refuses outright**, before the original is touched: the person's profile carries the
   private-mode marker or cannot be read (the board's test, `fsverify.person_status`), or their folder
   holds an identity file of kept details (the read guard's durable sign; the name comes from
-  `tools/private-mode/identity.py`), unless private mode was switched off by `identity.py off` (ADR-0081:
+  `tools/private-mode/identity.py`), unless private mode was switched off by `identity.py off` (ADR-0082:
   the exact off token and the off day in the identity file, the read guard's rule). Such a person's
   originals reach a session only as the operator-approved redacted rasters.
 - The original is a regular file under the person's `med/sources/` or `med/_inbox/`, reached through
@@ -48,7 +48,7 @@ class Refused(Exception):
 
 def private_reason(root, handle):
     """Why this person's originals are never rasterised for a session, or None. fsverify.person_status
-    answers by the one on/off rule (id_schemes.private_state, ADR-0081), which the read guard reads too."""
+    answers by the one on/off rule (id_schemes.private_state, ADR-0082), which the read guard reads too."""
     status = fsverify.person_status(root, handle)
     if status == 'private':
         return 'this person is in private mode'

@@ -194,7 +194,7 @@ def read_person_id(profile_path):
 
 
 def is_private_mode(profile_path):
-    """The marker, or the identity file keeping private mode on (id_schemes.private_state, ADR-0081), so the
+    """The marker, or the identity file keeping private mode on (id_schemes.private_state, ADR-0082), so the
     identifier checks on source paths and manifest fields run for both. The rule unreadable beside an identity
     file: on (fail closed)."""
     try:
@@ -215,7 +215,7 @@ def is_private_mode(profile_path):
 _CONTROL_RE = re.compile(r'[\x00-\x1f\x7f]')
 
 # The identifier's residue shape is the person's: each scheme their profile's tag names, from the
-# private-mode number list (ADR-0062). Its reader lives in tools/private-mode/, a directory whose
+# private-mode number list (ADR-0082). Its reader lives in tools/private-mode/, a directory whose
 # name is not a Python identifier, so it is loaded by path, once.
 _SCHEMES = None
 
@@ -424,8 +424,8 @@ def _scan_sources(sources_dir):
 
 
 def _verify_patient(root, handle, findings, manifest_override=None, extras=None):
-    """Verify one patient. Appends Findings. Returns (legacy_count, evidence_count) — the active
-    legacy-folder-only and verified-evidence source-record counts, for the aggregate green summary.
+    """Verify one patient. Appends Findings. Returns the count of active
+    legacy-folder-only source records, for the aggregate green summary.
 
     extras (a list) checks an append-only backup mirror (`checks/backup-offsite.sh`): every active
     record's file must still be there with its recorded bytes, but a file under med/sources that no
@@ -445,43 +445,23 @@ def _verify_patient(root, handle, findings, manifest_override=None, extras=None)
 
     # Fail closed on symlinked path components (a symlinked patient dir or med/sources could point at
     # un-inventoried evidence outside the tree; treating it as "empty" was a silent false-GREEN).
-    if os.path.islink(pdir):
-        findings.append(Finding('patient directory is a symlink', handle))
-        return 0, 0
-    if os.path.islink(profile):
-        findings.append(Finding('profile.md is a symlink', handle))
-        return 0, 0
-    if os.path.lexists(profile) and not os.path.isfile(profile):
-        findings.append(Finding('profile.md exists but is not a regular file', handle))
-        return 0, 0
-    med_dir = os.path.join(pdir, 'med')
-    if os.path.islink(med_dir):
-        findings.append(Finding('med/ is a symlink', handle))
-        return 0, 0
-    if os.path.lexists(med_dir) and not os.path.isdir(med_dir):
-        findings.append(Finding('med/ exists but is not a directory', handle))
-        return 0, 0
-    if os.path.islink(sources_dir):
-        findings.append(Finding('med/sources is a symlink', handle))
-        return 0, 0
-    if os.path.lexists(sources_dir) and not os.path.isdir(sources_dir):
-        findings.append(Finding('med/sources exists but is not a directory', handle))
-        return 0, 0
-    if os.path.islink(manifest_path):
-        findings.append(Finding('manifest is a symlink', handle))
-        return 0, 0
-    if os.path.lexists(manifest_path) and not os.path.isfile(manifest_path):
-        findings.append(Finding('manifest exists but is not a regular file', handle))
-        return 0, 0
-    if os.path.islink(checkpoint_path):
-        findings.append(Finding('checkpoint is a symlink', handle))
-        return 0, 0
-    if os.path.lexists(checkpoint_path) and not os.path.isfile(checkpoint_path):
-        findings.append(Finding('checkpoint exists but is not a regular file', handle))
-        return 0, 0
+    for path, name, right_type in (
+            (pdir, 'patient directory', None),
+            (profile, 'profile.md', os.path.isfile),
+            (os.path.join(pdir, 'med'), 'med/', os.path.isdir),
+            (sources_dir, 'med/sources', os.path.isdir),
+            (manifest_path, 'manifest', os.path.isfile),
+            (checkpoint_path, 'checkpoint', os.path.isfile)):
+        if os.path.islink(path):
+            findings.append(Finding(name + ' is a symlink', handle))
+            return 0
+        if right_type and os.path.lexists(path) and not right_type(path):
+            findings.append(Finding(name + ' exists but is not a ' + (
+                'directory' if right_type is os.path.isdir else 'regular file'), handle))
+            return 0
     if os.path.isfile(checkpoint_path) and not os.path.isfile(manifest_path):
         findings.append(Finding('checkpoint exists without a manifest', handle))
-        return 0, 0
+        return 0
 
     person_ids, misplaced_ids = _read_person_id_state(profile)
     person_id = person_ids[0] if len(person_ids) == 1 else None
@@ -525,10 +505,10 @@ def _verify_patient(root, handle, findings, manifest_override=None, extras=None)
     # A source-empty scaffold needs no ID yet, but structural/profile/private-path checks above still
     # apply. The old early return bypassed all three and could report false GREEN.
     if not primary and not ocr and not manifest_exists:
-        return 0, 0
+        return 0
     if (primary or ocr) and not manifest_exists:
         findings.append(Finding('sources present without a manifest', handle))
-        return 0, 0
+        return 0
     if (primary or ocr or manifest_exists) and len(person_ids) == 0:
         findings.append(Finding('sources present without a canonical person record id in profile.md', handle))
 
@@ -543,10 +523,10 @@ def _verify_patient(root, handle, findings, manifest_override=None, extras=None)
             records = schema.parse_manifest_bytes(manifest_bytes)
         except schema.ManifestError as e:
             findings.append(Finding('manifest unparseable (' + str(e) + ')', handle))
-            return 0, 0
+            return 0
         except OSError:
             findings.append(Finding('manifest unreadable', handle))
-            return 0, 0
+            return 0
 
     row_errs = []
     for r in records:
@@ -605,7 +585,6 @@ def _verify_patient(root, handle, findings, manifest_override=None, extras=None)
     # person-id binding for every active record; collect declared derivatives
     declared_derivs = {}  # derivative_relpath -> (parent_record, derivative_sha256)
     legacy_count = 0
-    evidence_count = 0
     for r in active:
         if person_id is not None and r.get('person_record_id') != person_id:
             findings.append(Finding('record person id does not match profile', handle, r.get('source_relpath')))
@@ -629,20 +608,15 @@ def _verify_patient(root, handle, findings, manifest_override=None, extras=None)
     # possible on a normalization-preserving filesystem like ext4). A silent dict-overwrite would drop
     # one file from BOTH the byte-check and the un-inventoried-source check, letting an un-inventoried
     # (possibly wrong-person) file pass GREEN. Fail closed: RED on any collision, never overwrite.
-    primary_by_rel = {}
-    for full, rel_src, issue in primary:
-        key = unicodedata.normalize('NFC', 'med/sources/' + rel_src)
-        if key in primary_by_rel:
-            findings.append(Finding('two source files normalize to the same path (NFC collision)', handle, key))
-        else:
-            primary_by_rel[key] = (full, issue)
-    ocr_by_rel = {}
-    for full, rel_src, issue in ocr:
-        key = unicodedata.normalize('NFC', 'med/sources/' + rel_src)
-        if key in ocr_by_rel:
-            findings.append(Finding('two .ocr.md files normalize to the same path (NFC collision)', handle, key))
-        else:
-            ocr_by_rel[key] = (full, issue)
+    primary_by_rel, ocr_by_rel = {}, {}
+    for files, by_rel, kind in ((primary, primary_by_rel, 'source'), (ocr, ocr_by_rel, '.ocr.md')):
+        for full, rel_src, issue in files:
+            key = unicodedata.normalize('NFC', 'med/sources/' + rel_src)
+            if key in by_rel:
+                findings.append(Finding('two %s files normalize to the same path (NFC collision)' % kind,
+                                        handle, key))
+            else:
+                by_rel[key] = (full, issue)
 
     for rp, recs in active_by_relpath.items():
         if len(recs) > 1:
@@ -665,8 +639,6 @@ def _verify_patient(root, handle, findings, manifest_override=None, extras=None)
         want = recs[0].get('sha256')
         if digest != want:
             findings.append(Finding('source bytes do not match recorded sha256 (drift)', handle, rp))
-        else:
-            evidence_count += 1
 
     # every on-disk primary source must have an active record (un-inventoried source -> RED)
     for rel, (full, issue) in primary_by_rel.items():
@@ -714,7 +686,7 @@ def _verify_patient(root, handle, findings, manifest_override=None, extras=None)
         ocr_by_rel = {drel: v for drel, v in ocr_by_rel.items() if drel in declared_derivs}
     _verify_transcription_pairs(handle, records, active_by_relpath, primary_by_rel, ocr_by_rel,
                                 declared_derivs, findings)
-    return legacy_count, evidence_count
+    return legacy_count
 
 
 def _names_of(rec, by_id):
@@ -848,7 +820,7 @@ def _list_patients(root):
 
 def verify_tree(root, manifest_override=None, mirror=False):
     """Run L13 over a repository tree. Returns (findings, aggregate) where aggregate has
-    evidence_records and legacy_folder_only for the green summary. findings empty == GREEN.
+    legacy_folder_only for the green summary. findings empty == GREEN.
 
     mirror=True checks a backup mirror (`_verify_patient`'s extras); aggregate then also has
     mirror_extra_files, the count of files there that no active record binds.
@@ -866,19 +838,16 @@ def verify_tree(root, manifest_override=None, mirror=False):
     patients_root = os.path.join(root, 'patients')
     if os.path.islink(patients_root):
         findings.append(Finding('patients/ root is a symlink'))
-        return findings, {'evidence_records': 0, 'legacy_folder_only': 0}
+        return findings, {'legacy_folder_only': 0}
     if os.path.lexists(patients_root) and not os.path.isdir(patients_root):
         findings.append(Finding('patients/ root exists but is not a directory'))
-        return findings, {'evidence_records': 0, 'legacy_folder_only': 0}
+        return findings, {'legacy_folder_only': 0}
     legacy_total = 0
-    evidence_total = 0
     extras = [] if mirror else None
     ids_to_handles = {}
     shared_keys = []
     for handle in _list_patients(root):
-        lc, ec = _verify_patient(root, handle, findings, manifest_override, extras)
-        legacy_total += lc
-        evidence_total += ec
+        legacy_total += _verify_patient(root, handle, findings, manifest_override, extras)
         profile = os.path.join(root, 'patients', handle, 'profile.md')
         # Regular-file gate, not just symlink: this cross-patient re-read would block forever on a
         # FIFO/device node (guard-hang DoS) — _verify_patient has already RED-flagged the wrong-type
@@ -900,7 +869,7 @@ def verify_tree(root, manifest_override=None, mirror=False):
     # be read, each such person is already a finding.
     shared_residue = residue_re(shared_keys) if shared_keys else None
     _verify_shared_shape(root, findings, scan_private_residue=shared_residue)
-    agg = {'evidence_records': evidence_total, 'legacy_folder_only': legacy_total}
+    agg = {'legacy_folder_only': legacy_total}
     if mirror:
         agg['mirror_extra_files'] = len(extras)
     return findings, agg

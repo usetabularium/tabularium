@@ -76,12 +76,12 @@ class FullerSetUp(unittest.TestCase):
 class FullerVerdict(unittest.TestCase):
     """main_fuller's verdict with the runs and the pixel reads stubbed: every part of a detail is checked, and each
     control must give a real page."""
-    GOOD_TEXT = 'Karta Zalecenia %s 500 mg' % C.FULLER_DRUG
+    ON = (10, {'doc': 'd', 'notes': ['FULLER_MASKING'], 'pages': [], 'manifest': {'masking_model': 'm'}},
+          'Karta Zalecenia %s 500 mg' % C.FULLER_DRUG)
 
     def verdict(self, dark=lambda png, geom: True, runs=None):
-        good_doc = {'doc': 'd', 'notes': ['FULLER_MASKING'], 'pages': [], 'manifest': {'masking_model': 'm'}}
         runs = runs or {
-            'on': (10, good_doc, self.GOOD_TEXT),
+            'on': self.ON,
             'off': (10, {'doc': 'd'}, 'Pacjent %s %s' % C.FULLER_NAME),
             'no-inference': (10, {'doc': 'd', 'pages': []}, 'syn %s %s' % C.FULLER_OTHER)}
         client = mock.Mock(model='m')
@@ -91,7 +91,7 @@ class FullerVerdict(unittest.TestCase):
                 mock.patch.object(C, '_fuller_boxes', lambda: {'name': [(1, 1, 5, 5), (10, 1, 5, 5)],
                                                                'phone': [(1, 9, 5, 5)],
                                                                'other': [(1, 30, 5, 5), (10, 30, 5, 5)]}), \
-                mock.patch.object(C, '_number_box', lambda: (20, 20, 5, 5)), \
+                mock.patch.object(C, '_text_box', lambda *a: (20, 20, 5, 5)), \
                 mock.patch.object(C, '_dark', dark), \
                 mock.patch('builtins.print') as p:
             code = C.main_fuller()
@@ -117,21 +117,18 @@ class FullerVerdict(unittest.TestCase):
         self.assertIn('FAIL MODEL_USED', lines)
 
     def test_an_empty_reply_control_with_a_broken_run_or_half_a_name_is_not_a_catch(self):
-        good_doc = {'doc': 'd', 'notes': ['FULLER_MASKING'], 'pages': [], 'manifest': {'masking_model': 'm'}}
-        on, off = (10, good_doc, self.GOOD_TEXT), (10, {'doc': 'd'}, 'Pacjent %s %s' % C.FULLER_NAME)
+        off = (10, {'doc': 'd'}, 'Pacjent %s %s' % C.FULLER_NAME)
         for empty in ((64, {'doc': 'd', 'pages': []}, 'syn %s %s' % C.FULLER_OTHER),
                       (10, {'doc': 'd', 'pages': [{'flags': ['MODEL_REPLY_UNREADABLE']}]}, 'syn %s %s' % C.FULLER_OTHER),
                       (10, {'doc': 'd', 'pages': []}, 'syn %s' % C.FULLER_OTHER[1])):
             with self.subTest(empty=empty[0]):
-                code, lines = self.verdict(runs={'on': on, 'off': off, 'no-inference': empty})
+                code, lines = self.verdict(runs={'on': self.ON, 'off': off, 'no-inference': empty})
                 self.assertIn('MISSED no-inference', lines)
 
     def test_controls_must_give_a_real_page(self):
-        good_doc = {'doc': 'd', 'notes': ['FULLER_MASKING'], 'pages': [], 'manifest': {'masking_model': 'm'}}
-        on = (10, good_doc, self.GOOD_TEXT)
         # the off control's pipeline error, and an unreadable empty-reply page, are not catches
         code, lines = self.verdict(runs={
-            'on': on, 'off': (64, {'doc': 'd'}, 'Pacjent %s %s' % C.FULLER_NAME),
+            'on': self.ON, 'off': (64, {'doc': 'd'}, 'Pacjent %s %s' % C.FULLER_NAME),
             'no-inference': (10, {'doc': 'd', 'pages': [{'flags': ['MODEL_REPLY_UNREADABLE']}]}, '')})
         self.assertEqual(code, C.EXIT_CONTROL, lines)
         self.assertIn('MISSED no-private-mode', lines)

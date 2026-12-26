@@ -39,8 +39,8 @@ releases.
 
 ## Decision
 
-What holds now: the headers of `checks/adopt-release.sh`, `checks/install-instance.sh` (*release*,
-*leftovers*, *release-notice*, */update*) and `checks/release-notice.sh`; `contributing/releases.md`
+What holds now: the headers of `setup/adopt-release.sh`, `checks/install-instance.sh` (*release*,
+*leftovers*, *release-notice*, */update*) and `setup/release-notice.sh`; `contributing/releases.md`
 (*Adopting it*); `tools/claude-hooks/README.md` (*release-notice.py*);
 `tools/claude-skills/update/SKILL.md`; and `README.md` (*Updates*, and the release check's
 disclosure).

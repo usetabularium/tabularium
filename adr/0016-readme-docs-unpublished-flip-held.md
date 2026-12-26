@@ -14,8 +14,8 @@ and it leaked origin detail. "Private until an explicit request" was only rememb
 
 ## Decision
 
-What holds now: the top-level `README.md`, `DENY` in `checks/publish-skeleton.sh`, `.gitignore`,
-`CLAUDE.md` → *Safeguards*, `checks/PUBLISH-HOLD` and `contributing/instances.md` →
+What holds now: the top-level `README.md`, `DENY` in `release/publish-skeleton.sh`, `.gitignore`,
+`CLAUDE.md` → *Safeguards*, `release/PUBLISH-HOLD` and `contributing/instances.md` →
 *Publishing*.
 
 1. **A real top-level `README.md`:** a reusable skeleton needs a front page that explains it.

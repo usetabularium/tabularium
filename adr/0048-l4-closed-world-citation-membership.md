@@ -182,7 +182,7 @@ that "reported, not dropped" means "for the enumerated shapes". None had occurre
 ### Other records
 
 - **The 2026-10-11 drift sweep** is folded in: leg (b)'s standing (*Context*), and the "Not yet
-  built" note in `checks/README.md` has become its *Deferred controls* pointer to that gap.
+  built" note in `checks/README.md` is gone: `README.md` → *Known limitations* states that gap.
 
 ## Alternatives considered
 

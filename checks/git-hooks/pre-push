@@ -1,14 +1,8 @@
 #!/bin/sh
 # Tabularium pre-push guard — ADR-0017's hard block, made INSTANCE-AWARE by ADR-0050 Part B.
 #
-# Until the split this hook blocked EVERY push unconditionally, and it was right to: one working tree
-# held the product and the family's records at once, so "push" and "publish the records" were the
-# same act. ADR-0050 separates them — DEV is the product tree and IS the private skeleton repository
-# (the ADR-0017 reversal is scoped exactly there), CARE is a pull-only checkout that holds the records
-# and never commits. So the rule becomes: a push is allowed only from a tree that is BOTH marked `dev`
-# AND demonstrably record-free. The no-remote rule survives where it actually mattered — for the
-# records, which are never committed anywhere.
-#
+# DEV is the product tree; CARE holds the records and never commits. A push is allowed only from a tree
+# that is BOTH marked `dev` AND demonstrably record-free.
 # THE MARKER NEVER AUTHORISES ON ITS OWN. `.tabularium-instance` only ASSERTS a mode; guard L20
 # DERIVES it from an observable, because a marker that SELECTED the mode failed open in the dangerous
 # direction (ADR-0050 Part B, L20). This hook does the same: it re-derives the observable from
@@ -32,8 +26,7 @@
 # non-deletion ref's tree is checked against the record set read from that ref (HEAD's when it has
 # none), and one that tracks a record path blocks.
 #
-# Install into the LOCAL working repo — `checks/install-instance.sh dev` does this, or by hand:
-#   cp checks/git-hooks/pre-push .git/hooks/pre-push && chmod +x .git/hooks/pre-push
+# Installed by `checks/install-instance.sh dev`, in the main checkout.
 # One hooks directory serves the whole family (`.git/hooks` in the main checkout), so installing from
 # a linked worktree would push that worktree's branch of this file onto every tree — the installer
 # refuses to, and so should you: run it in the main checkout.
@@ -48,7 +41,7 @@ block(){
   echo "  reason: $1" >&2
   echo "  A push is allowed only when .tabularium-instance reads exactly 'dev' AND no checks/RECORD-SET" >&2
   echo "  record path exists in this tree (ADR-0050 Part B). The records are never committed anywhere." >&2
-  echo "To share the de-identified skeleton, use checks/publish-skeleton.sh (a separate export), not this repo." >&2
+  echo "To share the de-identified skeleton, use release/publish-skeleton.sh (a separate export), not this repo." >&2
   exit 1
 }
 
@@ -59,11 +52,8 @@ fi
 
 # ---- 1. the marker: present, a readable regular file, exactly one line, and exactly `dev` ----
 # A LINKED WORKTREE (ADR-0040) has no marker of its own — the marker is untracked and untracked files
-# are per-tree — so it INHERITS its family's, exactly as guard L20 does since 2026-09-10
-# (ADR-0050 point 7). Before that every push from a scratch worktree blocked on "no marker" while the
-# family was plainly DEV, and the fix an operator reaches for (writing a marker in the worktree by
-# hand) is the one that can silently disagree with the family. FAIL CLOSED: an unidentifiable main
-# checkout blocks, and a worktree marker CONTRADICTING the family blocks.
+# are per-tree — so it INHERITS its family's, as guard L20 does (ADR-0050 point 7). FAIL CLOSED: an
+# unidentifiable main checkout blocks, and a worktree marker CONTRADICTING the family blocks.
 MARK=".tabularium-instance"
 MSRC="this tree"
 WTMAIN=""
@@ -74,8 +64,7 @@ elif [ -e "$MARK" ] && { [ ! -f "$MARK" ] || [ ! -r "$MARK" ]; }; then
 fi
 # The derivation is NOT repeated here. `checks/check.sh --instance-mode` answers what checkout
 # family this tree is in and what that family asserts, and this hook consumes that answer (ADR-0050
-# point 7). Three copies of one rule is what let the copies disagree about the same
-# tree, and what made one worktree fix cost three fixes.
+# point 7).
 # FAIL CLOSED: no answer, an unusable answer, or an unreadable check.sh blocks — the marker is the
 # only thing between a push and a records tree.
 IM="$top/checks/check.sh"
@@ -113,9 +102,7 @@ if [ "$im_kind" = "worktree" ]; then
       # rule. A wrong answer here costs a rerun; a records tree is still caught by section 2.
       echo "pre-push (LOUD): the checkout family's marker is unreadable — nothing inherited; this tree's own marker governs" >&2
     fi
-    # marker_state=absent needs no line: the family simply asserts nothing, and the marker check
-    # below says so about this tree. Saying "unreadable" there sent the operator after a corrupt
-    # file that does not exist (round 3, finding 4).
+    # marker_state=absent needs no line: the marker check below says so about this tree.
   else
     echo "pre-push (LOUD): linked worktree, but ${im_reason:-the checkout family cannot be read} — nothing inherited; this tree's own marker governs" >&2
   fi
@@ -132,9 +119,8 @@ marker="$(printf '%s\n' "$mraw" | head -1 | sed 's/^[[:space:]]*//; s/[[:space:]
 # ---- 2. the observable: no record path may exist here, whatever the marker asserts ----
 # The list is read from HEAD first, and only from the working tree when HEAD has no such file (a
 # fresh/unborn checkout, or the published skeleton). The working-tree copy is editable by whoever is
-# pushing: deleting one `record` line there used to shrink the observable for this run, so a records
-# tree could be made pushable by an edit that is not itself being pushed (review round 4, F4). Which
-# source was used is named in every reason below, so a block is never ambiguous about what it read.
+# pushing, so it cannot shrink the observable for this run. Which source was used is named in every
+# reason below.
 SET="checks/RECORD-SET"
 if git cat-file -e "HEAD:$SET" 2>/dev/null; then
   SRC="HEAD"
@@ -165,8 +151,7 @@ recs="$(printf '%s\n' "$parsed" | sed '/^[[:space:]]*$/d')"
 [ -n "$recs" ] || block "$SET (read from $SRC) names no record path — the instance observable is empty"
 
 # Tooling-SHAPED records (L20_SHAPED in check.sh — keep the two lists mirrored): listed `record` so
-# L19 tolerates them, but a tree holding only these is not a records tree. The publish script left
-# this list on 2026-09-06 (ADR-0050): it holds no token and is tracked product, not a record.
+# L19 tolerates them, but a tree holding only these is not a records tree.
 SHAPED="checks/OFFSITE-DEST"
 present=0
 rec_probe(){ # $1 = base directory · sets present=1 on the first record path found under it

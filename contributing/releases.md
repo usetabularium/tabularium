@@ -37,8 +37,19 @@ Withdrawn protections: none | <one line each>
 Guards changed: none | <guard by plain name — added | changed | retired, one line each>
 Rollback: <previous release tag>[, then by hand: <each skill, git hook or settings hook this release adds>]
 
-<what changed, in prose, for the person adopting it>
+<what changed, for the person adopting it: one short paragraph per area, the most important first>
+
+Checked: core run <n> of <n>, <model>, <date>, synthetic records; real masking tools on the release commit: <result>
 ```
+
+**Length: at most 400 words** by `wc -w`, and a PATCH needs far fewer; the last release's note is the model for tone
+(`git tag -l vX.Y.Z --format='%(contents)'`). To get there:
+- Each area says what the adopter now sees or must do, in one to three sentences. One example at most in the
+  whole note, and only for a fault that could have harmed someone.
+- An adoption step is the command or the act, and what goes wrong without it when that is not plain.
+- A withdrawn protection, an extra step and a rollback limit are never cut for length. Cut the reasons, the
+  unchanged behaviour, the message texts and the development-only work first.
+- Check each sentence against the diff before the operator sees the note; show it to them once, finished.
 
 The note is read by the person adopting the release, so it follows the build register's plain-name
 rule (`CONTRIBUTING.md` → *Its register*): no bare guard number, issue, decision or handover id.
@@ -62,7 +73,7 @@ a change in how they behave, a Homebrew upgrade included (run it after one too).
 `REAL_TOOLS_OK`; any other word (`CHECK_FAILED`, `CONTROL_NOT_CAUGHT`, `TOOLS_ABSENT`,
 `TOOLS_WRONG_VERSION`, `SETUP_ERROR`) holds the tag. Every release also runs `real_tools_check.py
 --fuller` on the same commit, with one of the two measured models, zbar and Pillow present (private mode's masking,
-ADR-0081); it must end `REAL_TOOLS_OK` too. It prints tokens and counts only, so its output
+ADR-0082); it must end `REAL_TOOLS_OK` too. It prints tokens and counts only, so its output
 may be pasted anywhere.
 
 ```bash
@@ -71,39 +82,33 @@ git switch --detach origin/main
 bash checks/selftest.sh
 python3 tools/private-mode/real_tools_check.py
 python3 tools/private-mode/real_tools_check.py --fuller    # private mode's masking, with the model
-bash checks/relay-scan.sh <note file outside the tree>
+bash release/relay-scan.sh <note file outside the tree>
 git tag -a vX.Y.Z -F <note file outside the tree>
 git push origin vX.Y.Z
 git switch -
 ```
 
+Whoever ran these, check the tag landed before going on: in `git ls-remote --tags origin vX.Y.Z 'vX.Y.Z^{}'` the
+`^{}` line names the release commit.
+
 **Adopting it — in the care checkout.** One command, from the care checkout's top folder:
 
 ```bash
-bash checks/adopt-release.sh          # the newest vX.Y.Z; to name one: bash checks/adopt-release.sh vX.Y.Z
+bash setup/adopt-release.sh          # the newest vX.Y.Z; to name one: bash setup/adopt-release.sh vX.Y.Z
 ```
 
-It fetches the tags, checks the release out, runs `checks/install-instance.sh care <tag>` and then the
-board, stopping at the first failure. A care session's first start of the day says in one line when a
-newer MINOR or MAJOR release is out (`checks/release-notice.sh`); `/update` runs this command. It refuses in development and over any tracked-file change, and
-prints no remote address. The checkout never replaces or deletes an ignored file — every record is one —
-so a release that would is refused with nothing changed. **An interrupted adoption is finished by
-running the same command with the same tag again**; if the checkout itself stopped partway, that run
-removes only the untracked files that are the release's own, whole or partly written (never a
-`checks/RECORD-SET` path), and prints the line that finishes it. Every recovery it prints is one line chained with `&&` —
-clear the shell's git variables, the checkout, the release's own installer and board, commands every
-release has — so a checkout that fails stops the line before the installer re-pins; when a killed git
-left its index lock and no git is running in the checkout, the line starts by removing it, said why,
-and the script never removes it itself. On a red installer or board it rolls nothing back, by decision
-(ADR-0055), and prints the line back to the previous pin; when the pin already names the release, as
-after a repeated run, it reads the previous release from git's record of where HEAD has been (the
-reflog), or says plainly it has none. The installer refuses a tag that is not checked out, writes the
-pin only once every other step succeeded, and in care removes the skills, git hooks and settings hooks
-of its own that care must not run — a skill or git hook only when its bytes are a release tag's own,
-never by name lists, and never the operator's (an edited copy is kept with a warning). These clean-ups run in the installer of the release
-being installed, so a rollback to a release older than this one still leaves a newer release's
-additions to remove by hand (its release note's `Rollback:` line names them). The note's `Adoption:`
-extra steps stay by hand.
+It fetches the tags, checks the release out, runs `checks/install-instance.sh care <tag>` and then
+the board, stopping at the first failure. A care session's first start of the day says in one line
+when a newer MINOR or MAJOR release is out (`setup/release-notice.sh`); `/update` runs this command.
+It refuses in development and over any tracked-file change. **An interrupted adoption is finished by
+running the same command with the same tag again.** It rolls nothing back by itself (ADR-0055):
+every recovery it prints is one line to run as printed. How it treats ignored files, a partial
+checkout and a leftover index lock: the script's header. On a rollback the installer removes what a
+newer release added and care must not run: a skill or git hook only when unedited (an edited copy is
+kept with a warning), a settings hook when its script is gone. A differing copy of one the older
+release installs in care is overwritten. A rollback to a release whose installer predates that
+clean-up leaves the additions to remove by hand (the newer release's `Rollback:` line names them).
+The note's `Adoption:` extra steps stay by hand.
 
 **A release that changes the record format** ships a one-time migration tool and lists its commands
 under `Adoption:` in the note; the tool is deleted once the care instance has migrated, so a care
